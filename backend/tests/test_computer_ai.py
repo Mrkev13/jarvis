@@ -138,6 +138,21 @@ class ComputerAiTestCase(unittest.TestCase):
             self.q(lambda db: ai_actions.propose_control_computer(db, "lock"))
         self.assertIn("není online", ctx.exception.detail)
 
+    def test_unknown_explicit_pc_is_never_swapped(self):
+        """Review #142: jediné PC „Herní PC“, ale uživatel řekl jiný název → odmítnout, ne připravit vypnutí jiného PC."""
+        for action, kwargs in (("shutdown", {}), ("launch_app", {"app": "wot"})):
+            with self.assertRaises(MutationRefused) as ctx:
+                self.q(lambda db: ai_actions.propose_control_computer(db, action, device="Pracovní notebook", **kwargs))
+            self.assertEqual(ctx.exception.code, "not_found")
+            self.assertEqual(ctx.exception.candidates, [{"name": "Herní PC"}])
+        with self.assertRaises(MutationRefused):
+            self.q(lambda db: ai_actions.propose_manage_computer(db, "cancel_timer", device="Pracovní notebook"))
+        # bez názvu / obecné slovo / část názvu → jediné PC
+        for device in (None, "", "počítač", "PC", "herní"):
+            plan = self.q(lambda db: ai_actions.propose_control_computer(db, "lock", device=device))
+            self.assertEqual(plan["device_name"], "Herní PC", device)
+        self.assertEqual(self.commands(), [], "nic se nezařadilo")
+
     def test_two_pcs_need_a_name(self):
         self._pair("Notebook")
         with self.assertRaises(MutationRefused) as ctx:
