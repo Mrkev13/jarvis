@@ -229,6 +229,8 @@ pub struct Agent {
     pub version: String,
     inbox: VecDeque<Pending>,
     outbox: VecDeque<(i64, CommandResult)>,
+    /// MRK-158: stav nahrávání replayů pro heartbeat (zapnuto, počet nahraných)
+    pub replays: (bool, u64),
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -287,6 +289,7 @@ impl Agent {
             version: version.into(),
             inbox: VecDeque::new(),
             outbox: VecDeque::new(),
+            replays: (false, 0),
         }
     }
 
@@ -318,8 +321,10 @@ impl Agent {
     ) -> TickOutcome {
         let now = clock();
         if self.next_heartbeat.is_none_or(|t| now >= t) {
+            let mut status = exec.status(&cfg.apps);
+            (status.replays_enabled, status.replays_uploaded) = self.replays;
             let hb = Heartbeat {
-                status: exec.status(&cfg.apps),
+                status,
                 apps: cfg.app_refs(),
                 agent_version: self.version.clone(),
             };

@@ -287,7 +287,7 @@ function devicesInitial() {
     seq: 3,
     devices: [{
       id: 1, name: "Herní PC", platform: "windows", agent_version: "0.1.0", created_at: at(60 * 24), revoked: false,
-      status: { cpu_percent: 14.5, ram_percent: 41.3, uptime_minutes: 185, running: ["wot"],
+      status: { cpu_percent: 14.5, ram_percent: 41.3, uptime_minutes: 185, running: ["wot"], replays_enabled: true, replays_uploaded: 3,
         disks: [{ name: "C:", free_gb: 120.5, total_gb: 476 }, { name: "D:", free_gb: 40, total_gb: 931 }] },
       apps: [{ id: "wot", name: "World of Tanks" }, { id: "wgc", name: "Wargaming Game Center" }, { id: "steam", name: "Steam" }, { id: "discord", name: "Discord" }],
       recent: [

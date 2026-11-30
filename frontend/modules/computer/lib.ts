@@ -9,6 +9,8 @@ export type DeviceDisk = { name: string; free_gb: number; total_gb: number };
 export type DeviceStatus = {
   cpu_percent: number | null; ram_percent: number | null; disks: DeviceDisk[]; running: string[];
   uptime_minutes: number | null;
+  /** MRK-158: automatické nahrávání WoT replayů z PC */
+  replays_enabled?: boolean; replays_uploaded?: number;
 };
 export type DeviceCommand = {
   id: number; kind: "launch_app" | "power" | "power_cancel"; payload: Record<string, unknown>;
@@ -98,4 +100,12 @@ export function timeLabel(iso: string | null): string {
 
 export function capitalize(text: string): string {
   return text ? text[0].toLocaleUpperCase("cs-CZ") + text.slice(1) : text;
+}
+
+/** MRK-158: „Replaye z WoT se nahrávají · zatím 3“ / „Nahrávání replayů je v aplikaci vypnuté“. */
+export function replaysLabel(s: DeviceStatus | null | undefined): string | null {
+  if (!s || s.replays_enabled === undefined) return null;
+  if (!s.replays_enabled) return "Nahrávání replayů z WoT je v aplikaci vypnuté.";
+  const n = s.replays_uploaded ?? 0;
+  return n ? `Nové replaye z WoT se nahrávají do knihovny · zatím ${n}.` : "Nové replaye z WoT se po bitvě samy nahrají do knihovny.";
 }

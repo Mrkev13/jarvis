@@ -13,13 +13,14 @@ import {
   LoadingState,
   PageHeader,
   StatusBadge,
+  TextLink,
   fieldClass,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { cx } from "@/lib/ui";
 import {
-  DELAY_OPTIONS, POWER_LABELS, capitalize, codeMinutesLeft, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
+  DELAY_OPTIONS, POWER_LABELS, capitalize, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
   runningNames, timeLabel, uptimeLabel, type Device, type PairingCode, type PowerAction,
 } from "./lib";
 
@@ -188,6 +189,12 @@ function DeviceCard({ device: d, onChanged, onNotice }: {
             );
           })}
         </ul>
+      ) : null}
+
+      {replaysLabel(status) ? (
+        <p className="mt-3 text-xs text-ink-2" data-device-replays="">
+          {replaysLabel(status)} <TextLink href="/wot/replays">Knihovna replayů</TextLink>
+        </p>
       ) : null}
 
       <section className="mt-5" aria-label="Aplikace">

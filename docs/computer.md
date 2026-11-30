@@ -2,7 +2,7 @@
 
 Agent Jarvise na Windows PC: spustí aplikaci, vypne / uspí / zamkne PC (i s časovačem), hlásí stav a nahrává WoT
 replaye. Tenhle dokument popisuje backendový základ (MRK-155): párování, token zařízení, stav a frontu příkazů.
-Aplikace pro Windows je MRK-156, stránka Počítač a Jarvis MRK-157 (níže), replaye MRK-158, postavička MRK-17.
+Aplikace pro Windows je MRK-156, stránka Počítač a Jarvis MRK-157, replaye MRK-158 (níže), postavička MRK-17.
 
 ## Principy bezpečnosti
 
@@ -101,6 +101,24 @@ Napájení běží přes časovač v aplikaci (okamžitá akce počká 3 s na na
     není práce a „WoT“ není grind;
   - „připomeň mi za hodinu vypnout PC“ zůstává připomínka;
   - „zapiš 2 hodiny práce na počítači“ zůstává práce.
+
+## Replaye z PC (MRK-158)
+
+- Agent hlídá složku `replays` klienta WoT každých 20 s. Cestu bere z nastavení, jinak ze složky vedle
+  `WorldOfTanks.exe` ze seznamu aplikací (`agent-core/src/replays.rs`).
+- Při prvním zapnutí nebo změně složky se existující replaye jen označí jako hotové. Nahrávají se jen nové bitvy, ne
+  historie. `temp.wotreplay` (rozehraná bitva) se přeskočí. Soubor se nahraje, až je dopsaný: 10 s bez změny
+  a stejná velikost jako při minulém prohledání. Nejvýš 3 soubory na jedno prohledání.
+- `POST /device/agent/replays?filename=…` (token zařízení, surové tělo):
+  - jádrový most `device_replay_bridge.py` ověří, že je modul World of Tanks dostupný (jinak 409
+    `module_unavailable`), a zavolá stejné `wot_replay_service.upload_replay` jako ruční upload: validace,
+    duplicita podle SHA-256 (409 `duplicate`), parser, párování s čekajícím M-kem;
+  - Aktivita: „Replay nahrán: … (z počítače „…“)“, `user_context=device`.
+- Agent bere nahráno, duplicitu i trvalé odmítnutí (není to replay, moc velký) jako hotové. Síťová chyba a vypnutý
+  modul WoT se zkusí znovu. Odvolaný token nebo jiná relace nenahraje nic.
+- Stav (zapnuto, počet nahraných) jde v heartbeatu, takže ho stránka Počítač ukáže s odkazem na knihovnu replayů.
+  Zapnout, vypnout a změnit složku jde v okně aplikace. Přepínač v Hubu by potřeboval nový druh příkazu (migrace
+  CHECK constraintu), proto není.
 
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`), testy
 `backend/tests/test_computer_devices.py`, `backend/tests/test_computer_ai.py`.

@@ -34,6 +34,9 @@ pub struct Status {
     /// id aplikací ze seznamu agenta, které právě běží
     pub running: Vec<String>,
     pub uptime_minutes: Option<u64>,
+    /// MRK-158: automatické nahrávání WoT replayů (zapnuto, počet nahraných)
+    pub replays_enabled: bool,
+    pub replays_uploaded: u64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

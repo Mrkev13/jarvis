@@ -79,6 +79,7 @@ impl Executor for SystemExecutor {
             disks,
             running,
             uptime_minutes: Some(System::uptime() / 60),
+            ..Default::default() // stav replayů doplní smyčka agenta (Agent::replays)
         }
     }
 }

@@ -91,6 +91,19 @@ function renderRecent(recent) {
   }
 }
 
+// MRK-158: stav automatického nahrávání replayů
+let replaysDirTouched = false;
+function renderReplays(v) {
+  $("replays-enabled").checked = v.replays_enabled;
+  if (!replaysDirTouched) $("replays-dir").value = v.replays_dir_setting || "";
+  const parts = [];
+  if (!v.replays_enabled) parts.push("Vypnuto.");
+  else if (v.replays_dir) parts.push(`Hlídám ${v.replays_dir}.`);
+  if (v.replays_uploaded) parts.push(`Nahráno: ${v.replays_uploaded}${v.replays_last ? ` (poslední ${v.replays_last})` : ""}.`);
+  if (v.replays_enabled && v.replays_error) parts.push(v.replays_error);
+  $("replays-info").textContent = parts.join(" ") || "Nahrají se jen replaye z nových bitev, starší ne.";
+}
+
 async function refresh() {
   let v;
   try {
@@ -125,6 +138,7 @@ async function refresh() {
   show($("power"), !!v.state.pending_power);
   $("power-label").textContent = powerLabel(v.state.pending_power);
   $("autostart").checked = v.autostart;
+  renderReplays(v);
   renderApps(v.apps);
   renderRecent(v.state.recent);
   $("version").textContent = `Verze ${v.version}`;
@@ -157,6 +171,14 @@ $("unpair").addEventListener("click", () => {
 });
 $("power-cancel").addEventListener("click", () => act(() => invoke("cancel_power"), "Časovač zrušen."));
 $("detect").addEventListener("click", () => act(() => invoke("detect_apps"), (n) => `Nalezeno aplikací: ${n}`));
+$("replays-enabled").addEventListener("change", (e) =>
+  act(() => invoke("set_replays", { enabled: e.target.checked, dir: $("replays-dir").value })));
+$("replays-dir").addEventListener("input", () => { replaysDirTouched = true; });
+$("replays-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act(() => invoke("set_replays", { enabled: $("replays-enabled").checked, dir: $("replays-dir").value }), "Složka uložena.")
+    .then(() => { replaysDirTouched = false; });
+});
 $("autostart").addEventListener("change", (e) => act(() => invoke("set_autostart", { enabled: e.target.checked })));
 $("app-form").addEventListener("submit", (e) => {
   e.preventDefault();

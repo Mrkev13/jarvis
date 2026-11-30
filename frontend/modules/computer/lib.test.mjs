@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capitalize, codeMinutesLeft, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
+import { capitalize, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
 
 const sp = (x) => x.replace(/\s/g, " ");
 
@@ -42,4 +42,12 @@ test("capitalize", () => {
   assert.equal(capitalize("zamknout"), "Zamknout");
   assert.equal(capitalize("úklid"), "Úklid");
   assert.equal(capitalize(""), "");
+});
+
+test("replays label", () => {
+  assert.equal(replaysLabel(null), null);
+  assert.equal(replaysLabel({ running: [] }), null);
+  assert.match(replaysLabel({ replays_enabled: false }), /vypnuté/);
+  assert.match(replaysLabel({ replays_enabled: true, replays_uploaded: 0 }), /samy nahrají/);
+  assert.match(replaysLabel({ replays_enabled: true, replays_uploaded: 3 }), /zatím 3/);
 });
