@@ -95,10 +95,16 @@ def command_dict(cmd: DeviceCommand) -> dict:
     }
 
 
-def list_devices(db: Session, now: datetime | None = None) -> list[dict]:
+def list_devices(db: Session, now: datetime | None = None, recent: int = 5) -> list[dict]:
+    """Aktivní zařízení pro stránku Počítač, každé s posledními `recent` příkazy (MRK-157)."""
     now = now or utc_now()
     rows = db.query(Device).filter(Device.revoked_at.is_(None)).order_by(Device.id).all()
-    return [device_dict(d, now) for d in rows]
+    out = []
+    for d in rows:
+        item = device_dict(d, now)
+        item["recent"] = list_commands(db, d.id, recent) if recent else []
+        out.append(item)
+    return out
 
 
 def get_device(db: Session, device_id: int, *, active: bool = True) -> Device:
@@ -242,8 +248,12 @@ def sanitize_status(status: dict | None, app_ids: set[str]) -> dict:
             disks.append({"name": name, "free_gb": free, "total_gb": total})
     running = [a for a in (status.get("running") or []) if isinstance(a, str) and a in app_ids][:MAX_APPS]
     uptime = _num(status.get("uptime_minutes"), 0, 10_000_000)
+    uploaded = _num(status.get("replays_uploaded"), 0, 10_000_000)
     return {"cpu_percent": _num(status.get("cpu_percent"), 0, 100), "ram_percent": _num(status.get("ram_percent"), 0, 100),
-            "disks": disks, "running": running, "uptime_minutes": int(uptime) if uptime is not None else None}
+            "disks": disks, "running": running, "uptime_minutes": int(uptime) if uptime is not None else None,
+            # MRK-158: automatické nahrávání WoT replayů z PC (jen stav pro stránku Počítač)
+            "replays_enabled": status.get("replays_enabled") is True,
+            "replays_uploaded": int(uploaded) if uploaded is not None else 0}
 
 
 def sanitize_apps(apps) -> list[dict]:

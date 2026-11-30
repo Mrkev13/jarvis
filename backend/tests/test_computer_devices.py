@@ -8,9 +8,11 @@ from unittest.mock import patch
 
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ.setdefault("GROQ_API_KEY", "x")
-BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+BACKEND_DIR = os.path.abspath(os.path.join(TESTS_DIR, ".."))
+for _p in (BACKEND_DIR, TESTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import bcrypt  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -19,11 +21,13 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import auth_service  # noqa: E402
+import media_storage  # noqa: E402
+import replay_fixtures as fx  # noqa: E402
 import database  # noqa: E402
 import main  # noqa: E402
 import module_registry as mr  # noqa: E402
 from database import Base  # noqa: E402
-from models import ActivityLog, Device, DeviceCommand, DevicePairingCode, DomainEvent  # noqa: E402
+from models import ActivityLog, Device, DeviceCommand, DevicePairingCode, DomainEvent, WotReplay  # noqa: E402
 from modules.computer import router as computer_router  # noqa: E402
 from modules.computer import service  # noqa: E402
 
@@ -95,7 +99,7 @@ class DeviceServiceTestCase(unittest.TestCase):
         }, APPS + [{"id": "Bad Id!", "name": "x"}, {"id": "wot", "name": "dup"}, {"id": "steam"}], now=NOW)
         self.assertEqual(device.status, {"cpu_percent": None, "ram_percent": 41.3, "uptime_minutes": 95,
                                          "disks": [{"name": "C:", "free_gb": 120.5, "total_gb": 476.0}],
-                                         "running": ["wot"]})
+                                         "running": ["wot"], "replays_enabled": False, "replays_uploaded": 0})
         self.assertEqual(device.apps, APPS)
         self.assertEqual(self.db.query(ActivityLog).filter_by(action_type="heartbeat").count(), 0, "telemetrie bez Aktivity")
 
@@ -388,6 +392,44 @@ class DeviceApiTestCase(unittest.TestCase):
         self.assertEqual(self.client.put("/modules/computer", json={"enabled": False}).status_code, 200)
         self.assertEqual(self.client.get("/devices").status_code, 404)
         self.assertEqual(agent.get("/device/agent/commands", headers=auth).status_code, 404)
+
+    def test_agent_replay_upload(self):
+        """MRK-158: replay z PC = stejné zpracování jako ruční upload, jen s tokenem zařízení a zdrojem v Aktivitě."""
+        import tempfile
+        media = tempfile.mkdtemp(prefix="device-replays-")
+        with patch.object(media_storage, "MEDIA_DIR", media):
+            agent, _device_id, auth = self._pair()
+            url = "/device/agent/replays?filename=20261128_1200_progetto.wotreplay"
+            r = agent.post(url, headers=auth, content=fx.PROGETTO)
+            self.assertEqual(r.status_code, 200, r.text)
+            replay_id = r.json()["replay_id"]
+            dup = agent.post(url, headers=auth, content=fx.PROGETTO)
+            self.assertEqual((dup.status_code, dup.json()["detail"]["error"], dup.json()["detail"]["replay_id"]),
+                             (409, "duplicate", replay_id))
+            bad = agent.post("/device/agent/replays?filename=x.png", headers=auth, content=b"\x89PNG")
+            self.assertEqual(bad.status_code, 400)
+            # bez tokenu / se session cookie ne
+            self.assertEqual(agent.post(url, content=fx.ELC).status_code, 401)
+            self.assertEqual(self.client.post(url, content=fx.ELC).status_code, 401)
+            db = self.Session()
+            try:
+                self.assertEqual(db.query(WotReplay).count(), 1)
+                log = db.query(ActivityLog).filter_by(area="wot", action_type="create", entity_id=replay_id).one()
+                self.assertEqual(log.user_context, "device")
+                self.assertIn("z počítače „Herní PC“", log.summary)
+            finally:
+                db.close()
+            # vypnutý modul WoT → replay se nepřijme (a nic se neuloží)
+            self.assertEqual(self.client.put("/modules/wot", json={"enabled": False}).status_code, 200)
+            off = agent.post("/device/agent/replays?filename=elc.wotreplay", headers=auth, content=fx.ELC)
+            self.assertEqual((off.status_code, off.json()["detail"]["error"]), (409, "module_unavailable"))
+
+    def test_replay_status_in_heartbeat(self):
+        agent, _device_id, auth = self._pair()
+        agent.post("/device/agent/heartbeat", headers=auth,
+                   json={"status": {"replays_enabled": True, "replays_uploaded": 3}, "apps": APPS})
+        status = self.client.get("/devices").json()["devices"][0]["status"]
+        self.assertEqual((status["replays_enabled"], status["replays_uploaded"]), (True, 3))
 
     def test_agent_prefix_matches_router(self):
         self.assertEqual(main.DEVICE_AGENT_PREFIX, computer_router.AGENT_PREFIX + "/")

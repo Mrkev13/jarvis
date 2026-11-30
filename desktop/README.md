@@ -35,6 +35,15 @@ Backend a bezpečnost: [docs/computer.md](../docs/computer.md).
   Volitelně přidáš argumenty a název procesu, podle kterého Hub pozná, že aplikace běží.
 - Hub zná jen id a název aplikace. Cestu a argumenty má jen tohle PC a Hub je poslat nemůže.
 
+## Replaye z World of Tanks (MRK-158)
+
+- Po bitvě Jarvis sám nahraje nový replay do knihovny replayů v Hubu (World of Tanks → Replaye). Ruční upload
+  není potřeba.
+- Nahrávají se jen nové bitvy. Starší replaye, které už ve složce jsou, se při zapnutí přeskočí.
+- Složku najde sám (`replays` vedle `WorldOfTanks.exe`). Jinou nastavíš v okně pod **Replaye z World of Tanks**.
+- Stejný replay se do Hubu nenahraje dvakrát.
+- Když je v Hubu modul World of Tanks vypnutý, replaye počkají.
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).
