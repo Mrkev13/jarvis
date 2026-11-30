@@ -65,21 +65,27 @@ def query_computer_status(db: Session) -> dict:
 
 # ===== návrh příkazu =====
 
+# Obecná slova místo názvu („vypni počítač") = žádný konkrétní název → jediné spárované PC
+_GENERIC_DEVICE_WORDS = frozenset({"pc", "pocitac", "muj pc", "muj pocitac", "computer"})
+
+
 def _pick_device(db: Session, device: str | None) -> Device:
     devices = db.query(Device).filter(Device.revoked_at.is_(None)).order_by(Device.id).all()
     if not devices:
         raise MutationRefused("not_found", "Žádný počítač není spárovaný.")
-    if device:
-        wanted = _fold(device)
+    candidates = [{"name": d.name} for d in devices]
+    wanted = _fold(device) if device else ""
+    if wanted and wanted not in _GENERIC_DEVICE_WORDS:
+        # review #142: výslovně zadaný název musí sedět – nikdy ho tiše nezaměnit za jiné PC (vypnutí!)
         hits = [d for d in devices if wanted in _fold(d.name) or _fold(d.name) in wanted]
         if len(hits) == 1:
             return hits[0]
-        if len(devices) > 1:
-            raise MutationRefused("ambiguous_target", "Který počítač?",
-                                  candidates=[{"name": d.name} for d in devices])
+        if not hits:
+            raise MutationRefused("not_found", f"Počítač „{device}“ není spárovaný.", candidates=candidates)
+        raise MutationRefused("ambiguous_target", "Který počítač?", candidates=[{"name": d.name} for d in hits])
     if len(devices) == 1:
         return devices[0]
-    raise MutationRefused("ambiguous_target", "Který počítač?", candidates=[{"name": d.name} for d in devices])
+    raise MutationRefused("ambiguous_target", "Který počítač?", candidates=candidates)
 
 
 def _pick_app(device: Device, app: str | None) -> dict:
