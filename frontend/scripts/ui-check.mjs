@@ -4222,6 +4222,7 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
       && (await card.locator('[data-device-online="1"]').count()) === 1 && /Herní PC/.test(await card.innerText()));
     check(`počítač ${label}: stav (procesor, běží WoT, disky)`, /15 %/.test(await card.locator("[data-device-status]").innerText())
       && /World of Tanks/.test(await card.locator("[data-device-status]").innerText()) && /C: 121 GB volno/.test(await card.innerText()));
+    check(`počítač ${label}: replaye z PC (MRK-158)`, /zatím 3/.test(await card.locator("[data-device-replays]").innerText().catch(() => "")));
     check(`počítač ${label}: 4 aplikace ke spuštění`, (await card.locator("[data-launch]").count()) === 4);
     check(`počítač ${label}: napájení + časovač`, (await card.locator("[data-power]").count()) === 3 && (await card.locator("[data-power-delay] option").count()) === 6);
     check(`počítač ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);

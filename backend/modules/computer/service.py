@@ -248,8 +248,12 @@ def sanitize_status(status: dict | None, app_ids: set[str]) -> dict:
             disks.append({"name": name, "free_gb": free, "total_gb": total})
     running = [a for a in (status.get("running") or []) if isinstance(a, str) and a in app_ids][:MAX_APPS]
     uptime = _num(status.get("uptime_minutes"), 0, 10_000_000)
+    uploaded = _num(status.get("replays_uploaded"), 0, 10_000_000)
     return {"cpu_percent": _num(status.get("cpu_percent"), 0, 100), "ram_percent": _num(status.get("ram_percent"), 0, 100),
-            "disks": disks, "running": running, "uptime_minutes": int(uptime) if uptime is not None else None}
+            "disks": disks, "running": running, "uptime_minutes": int(uptime) if uptime is not None else None,
+            # MRK-158: automatické nahrávání WoT replayů z PC (jen stav pro stránku Počítač)
+            "replays_enabled": status.get("replays_enabled") is True,
+            "replays_uploaded": int(uploaded) if uploaded is not None else 0}
 
 
 def sanitize_apps(apps) -> list[dict]:

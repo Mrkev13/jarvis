@@ -9,7 +9,7 @@ mod system;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_core::agent::{
     backoff, run_due_power, Agent, AgentState, PowerTimer, TickOutcome, POLL_WAIT_SECONDS,
@@ -17,6 +17,7 @@ use agent_core::agent::{
 use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
 use agent_core::protocol::PairRequest;
+use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -27,12 +28,17 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const KEYRING_SERVICE: &str = "StandaHub Jarvis";
 const KEYRING_USER: &str = "device-token";
 const TRAY_ID: &str = "main";
+const REPLAY_SCAN_EVERY: Duration = Duration::from_secs(20);
 
 struct Shared {
     config: Mutex<AgentConfig>,
     state: Mutex<AgentState>,
     timer: Arc<Mutex<PowerTimer>>,
     config_path: PathBuf,
+    /// MRK-158: nahrávání replayů – trvalý stav (co je hotové) a poslední chyba pro okno
+    replays: Mutex<ReplayState>,
+    replays_path: PathBuf,
+    replays_error: Mutex<Option<String>>,
     /// Generace relace (review #139): párování, odpárování a pauza ji zvýší. Agent provádí každý příkaz pod tímhle
     /// zámkem a jen pro generaci, se kterou poll začal – odpověď staré relace tak nic nespustí ani nenastaví.
     session: Mutex<u64>,
@@ -100,6 +106,8 @@ fn agent_loop(shared: Arc<Shared>) {
     agent.timer = shared.timer.clone();
     let mut failures = 0u32;
     let mut current_session = u64::MAX;
+    let mut watcher = ReplayWatcher::default();
+    let mut next_replay_scan = Instant::now();
     loop {
         let session = *lock(&shared.session);
         if session != current_session {
@@ -117,6 +125,10 @@ fn agent_loop(shared: Arc<Shared>) {
             continue;
         };
         let hub = HttpHub::new(&cfg.hub_url, &token);
+        if Instant::now() >= next_replay_scan {
+            next_replay_scan = Instant::now() + REPLAY_SCAN_EVERY;
+            scan_replays(&shared, &cfg, &hub, &mut watcher, &mut agent, session);
+        }
         match agent.tick(
             &hub,
             &exec,
@@ -136,6 +148,48 @@ fn agent_loop(shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// MRK-158: jedno prohledání složky replayů (každých 20 s mezi obrátkami agenta). Nahrává jen pro aktuální relaci.
+fn scan_replays(
+    shared: &Shared,
+    cfg: &AgentConfig,
+    hub: &HttpHub,
+    watcher: &mut ReplayWatcher,
+    agent: &mut Agent,
+    session: u64,
+) {
+    let dir = replays::replays_dir(cfg);
+    let (enabled, error) = match (&dir, cfg.replays_enabled) {
+        (_, false) => (false, None),
+        (None, true) => (
+            false,
+            Some(
+                "Složka replayů není známá – přidej World of Tanks do aplikací nebo nastav složku."
+                    .to_string(),
+            ),
+        ),
+        (Some(dir), true) => {
+            let mut state = lock(&shared.replays).clone();
+            let before = state.clone();
+            let still_valid = || *lock(&shared.session) == session;
+            let outcome = watcher.scan(dir, &mut state, hub, SystemTime::now(), &still_valid);
+            if state != before && still_valid() {
+                let _ = state.save(&shared.replays_path);
+                *lock(&shared.replays) = state;
+            }
+            match outcome {
+                ScanOutcome::Ok(_) => (true, None),
+                ScanOutcome::NoDir => {
+                    (false, Some(format!("Složka {} neexistuje.", dir.display())))
+                }
+                ScanOutcome::Retry(msg) => (true, Some(msg)),
+                ScanOutcome::Unauthorized => (true, None), // vyřeší obrátka agenta (zastaví se a ukáže odvolání)
+            }
+        }
+    };
+    *lock(&shared.replays_error) = error;
+    agent.replays = (enabled, lock(&shared.replays).uploaded);
 }
 
 fn tray_tooltip(shared: &Shared, paired: bool) -> String {
@@ -189,12 +243,27 @@ struct View {
     apps: Vec<AppEntry>,
     state: AgentState,
     version: &'static str,
+    replays_enabled: bool,
+    /// složka z nastavení (prázdné = automaticky) a skutečně použitá
+    replays_dir_setting: String,
+    replays_dir: Option<String>,
+    replays_uploaded: u64,
+    replays_last: Option<String>,
+    replays_error: Option<String>,
 }
 
 #[tauri::command]
 fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
     let cfg = lock(&shared.config).clone();
+    let replay_state = lock(&shared.replays).clone();
+    let replays_dir = replays::replays_dir(&cfg).map(|d| d.to_string_lossy().into_owned());
     View {
+        replays_enabled: cfg.replays_enabled,
+        replays_dir_setting: cfg.replays_dir.clone().unwrap_or_default(),
+        replays_dir,
+        replays_uploaded: replay_state.uploaded,
+        replays_last: replay_state.last_uploaded,
+        replays_error: lock(&shared.replays_error).clone(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -256,6 +325,21 @@ fn unpair(shared: State<'_, Arc<Shared>>) -> Result<(), String> {
 #[tauri::command]
 fn set_paused(shared: State<'_, Arc<Shared>>, paused: bool) -> Result<(), String> {
     shared.set_paused(Some(paused))
+}
+
+/// MRK-158: zapnutí nahrávání replayů a vlastní složka (prázdná = `replays` vedle WorldOfTanks.exe).
+#[tauri::command]
+fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Result<(), String> {
+    let dir = dir.trim().trim_matches('"').to_string();
+    if !dir.is_empty() && !std::path::Path::new(&dir).is_dir() {
+        return Err("Tahle složka neexistuje.".into());
+    }
+    shared
+        .update_config(|c| {
+            c.replays_enabled = enabled;
+            c.replays_dir = if dir.is_empty() { None } else { Some(dir) };
+        })
+        .map(|_| ())
 }
 
 #[tauri::command]
@@ -392,11 +476,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn config_path() -> PathBuf {
+fn config_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("StandaHub")
-        .join("jarvis-agent.json")
+}
+
+fn config_path() -> PathBuf {
+    config_dir().join("jarvis-agent.json")
 }
 
 fn main() {
@@ -411,6 +498,11 @@ fn main() {
         state: Mutex::new(AgentState::default()),
         timer: Arc::new(Mutex::new(PowerTimer::default())),
         config_path: path,
+        replays: Mutex::new(ReplayState::load(
+            &config_dir().join("jarvis-agent-replays.json"),
+        )),
+        replays_path: config_dir().join("jarvis-agent-replays.json"),
+        replays_error: Mutex::new(None),
         session: Mutex::new(0),
     });
 
@@ -432,7 +524,8 @@ fn main() {
             cancel_power,
             detect_apps,
             add_app,
-            remove_app
+            remove_app,
+            set_replays
         ])
         .setup(move |app| {
             build_tray(app.handle())?;

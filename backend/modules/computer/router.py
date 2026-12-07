@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 import database
+import device_replay_bridge
 from auth_service import client_ip
 from modules.computer import service
 from time_utils import utc_now
@@ -197,3 +198,43 @@ def agent_command_result(command_id: int, body: ResultBody, token: str = Depends
         cmd = service.complete_command(db, _device(db, token), command_id, body.ok, body.message)
         return {"ok": True, "status": cmd.status}
     return _run(go)
+
+
+@agent_router.post("/replays")
+async def agent_replay_upload(request: Request, filename: str | None = None, token: str = Depends(require_device)):
+    """MRK-158: nový .wotreplay z PC jako surové tělo (`filename` jen metadata). Stejné zpracování jako ruční upload
+    (validace, duplicita podle SHA-256 → 409 `duplicate`, parser); vypnutý modul WoT → 409 `module_unavailable`."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > device_replay_bridge.max_bytes():
+        raise HTTPException(status_code=413, detail={"error": "invalid_file", "message": "Replay je moc velký."})
+    body = await request.body()
+
+    def go():
+        db = database.SessionLocal()
+        try:
+            device = service.authenticate(db, token)
+            if device is None:
+                raise HTTPException(status_code=401, detail="Neplatný nebo odvolaný token zařízení.")
+            try:
+                out = device_replay_bridge.upload_from_device(db, body, filename, device.name)
+            except device_replay_bridge.ReplayRejected as exc:
+                db.rollback()
+                detail = {"error": exc.code, "message": exc.message}
+                if exc.replay_id is not None:
+                    detail["replay_id"] = exc.replay_id
+                raise HTTPException(status_code=exc.status, detail=detail) from None
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                device_replay_bridge.discard(out["stored_filename"])
+                existing = device_replay_bridge.find_by_sha(db, out["sha256"])
+                if existing is not None:  # souběžný upload stejného souboru
+                    raise HTTPException(status_code=409, detail={"error": "duplicate", "message": "Tenhle replay už v knihovně je.",
+                                                                 "replay_id": existing}) from None
+                raise
+            return {"ok": True, "replay_id": out["replay_id"]}
+        finally:
+            db.close()
+
+    return await run_in_threadpool(go)
