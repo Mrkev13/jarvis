@@ -196,7 +196,7 @@ def _tank_name_hint(raw: str | None, tank_tag: str | None) -> str | None:
 
 
 def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: str | None = None,
-                  now: datetime | None = None) -> WotReplay:
+                  now: datetime | None = None, user_context: str = "manual", source_label: str | None = None) -> WotReplay:
     """Ověří, odhalí duplicitu, zkusí parser, uloží soubor a založí záznam. Soubor se při chybě commitu maže volající.
     `tank_name` = lidský název z frontendu; technický `tank_tag` z hlavičky zůstává beze změny."""
     validate_upload(data, filename)
@@ -220,8 +220,10 @@ def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: 
     try:
         db.add(r)
         db.flush()
-        log_activity(db, "wot", "create", f"Replay nahrán: {_label(r)}", entity_type="WotReplay", entity_id=r.id,
-                     delta={"event": EVENTS["uploaded"], "parser_status": r.parser_status}, user_context="manual",
+        # MRK-158: replay z PC (agent Jarvis pro PC) – stejný záznam, jen jiný zdroj v Aktivitě
+        summary = f"Replay nahrán: {_label(r)}" + (f" ({source_label})" if source_label else "")
+        log_activity(db, "wot", "create", summary, entity_type="WotReplay", entity_id=r.id,
+                     delta={"event": EVENTS["uploaded"], "parser_status": r.parser_status}, user_context=user_context,
                      dedupe_key=f"{EVENTS['uploaded']}:{r.id}")
         # MRK-106: replay M-ka k čekajícímu milníku z Wargaming API se spáruje sám a doplní statistiky bitvy
         pending = wot_mastery_service.pending_match(db, r)

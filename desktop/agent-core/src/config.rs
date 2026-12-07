@@ -24,7 +24,7 @@ pub struct AppEntry {
     pub detected: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentConfig {
     #[serde(default)]
     pub hub_url: String,
@@ -36,6 +36,30 @@ pub struct AgentConfig {
     pub apps: Vec<AppEntry>,
     #[serde(default)]
     pub paused: bool,
+    /// MRK-158: nahrávat nové WoT replaye do Hubu (výchozí zapnuto)
+    #[serde(default = "default_true")]
+    pub replays_enabled: bool,
+    /// vlastní složka replayů (jinak `replays` vedle WorldOfTanks.exe)
+    #[serde(default)]
+    pub replays_dir: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            hub_url: String::new(),
+            device_name: String::new(),
+            device_id: None,
+            apps: Vec::new(),
+            paused: false,
+            replays_enabled: true,
+            replays_dir: None,
+        }
+    }
 }
 
 /// Stejné pravidlo jako backend (`APP_ID_RE`): `[a-z0-9][a-z0-9_-]{0,39}`.
@@ -226,6 +250,7 @@ mod tests {
             device_id: Some(3),
             apps: vec![app("wot", true)],
             paused: true,
+            ..Default::default()
         };
         cfg.save(&path).unwrap();
         assert_eq!(AgentConfig::load(&path), cfg);

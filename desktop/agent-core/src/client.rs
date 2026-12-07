@@ -26,6 +26,23 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+/// Výsledek nahrání replaye (MRK-158).
+#[derive(Debug, Clone, PartialEq)]
+pub enum UploadOutcome {
+    Uploaded,
+    /// stejný obsah už v knihovně je (409 duplicate) – hotovo
+    Duplicate,
+    /// Hub soubor odmítl (není to replay, moc velký…) – znovu se nezkouší
+    Rejected(String),
+    /// modul World of Tanks je v Hubu vypnutý – zkusí se později
+    ModuleOff,
+}
+
+/// Nahrání replaye z PC (oddělené od `HubApi`, ať testy smyčky nepotřebují upload).
+pub trait ReplayUploader {
+    fn upload_replay(&self, filename: &str, data: &[u8]) -> Result<UploadOutcome, ApiError>;
+}
+
 pub trait HubApi {
     fn heartbeat(&self, body: &Heartbeat) -> Result<(), ApiError>;
     fn poll(&self, wait_seconds: u32) -> Result<Vec<Command>, ApiError>;
@@ -137,6 +154,54 @@ impl HubApi for HttpHub {
             .send_json(result)
             .map(|_| ())
             .map_err(map_err)
+    }
+}
+
+fn error_code(resp: ureq::Response) -> (String, String) {
+    let text = resp.into_string().unwrap_or_default();
+    let v = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+    let d = v.get("detail").cloned().unwrap_or_default();
+    let code = d
+        .get("error")
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    let msg = d
+        .get("message")
+        .and_then(|m| m.as_str())
+        .or_else(|| d.as_str())
+        .unwrap_or("")
+        .to_string();
+    (code, msg)
+}
+
+impl ReplayUploader for HttpHub {
+    fn upload_replay(&self, filename: &str, data: &[u8]) -> Result<UploadOutcome, ApiError> {
+        let resp = self
+            .agent
+            .post(&format!("{}/device/agent/replays", self.base))
+            .query("filename", filename)
+            .set("Authorization", &self.auth())
+            .set("Content-Type", "application/octet-stream")
+            .send_bytes(data);
+        match resp {
+            Ok(_) => Ok(UploadOutcome::Uploaded),
+            Err(ureq::Error::Status(401, r)) => Err(ApiError::Unauthorized(detail(r))),
+            Err(ureq::Error::Status(409, r)) => match error_code(r) {
+                (code, _) if code == "duplicate" => Ok(UploadOutcome::Duplicate),
+                (code, _) if code == "module_unavailable" => Ok(UploadOutcome::ModuleOff),
+                (_, msg) => Ok(UploadOutcome::Rejected(msg)),
+            },
+            Err(ureq::Error::Status(code @ (400 | 413 | 422), r)) => {
+                let (_, msg) = error_code(r);
+                Ok(UploadOutcome::Rejected(if msg.is_empty() {
+                    format!("HTTP {code}")
+                } else {
+                    msg
+                }))
+            }
+            Err(e) => Err(map_err(e)),
+        }
     }
 }
 
