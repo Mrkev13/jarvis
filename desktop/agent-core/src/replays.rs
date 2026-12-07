@@ -8,7 +8,7 @@
 //! - Hotovo = nahráno, duplicita (stejný obsah už v Hubu) nebo trvalé odmítnutí (není to replay, moc velký).
 //!   Síťová chyba / vypnutý modul WoT → zkusí se znovu při dalším prohledání.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -23,7 +23,6 @@ pub const TEMP_NAME: &str = "temp.wotreplay";
 pub const SETTLE: Duration = Duration::from_secs(10);
 pub const MAX_PER_SCAN: usize = 3;
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
-const DONE_CAP: usize = 3000;
 
 /// Trvalý stav (JSON vedle nastavení): co už je hotové a kolik se nahrálo.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -33,8 +32,11 @@ pub struct ReplayState {
     /// složka, pro kterou platí `done` (změna složky = nový výchozí stav)
     #[serde(default)]
     pub dir: Option<String>,
+    /// Vyřízené soubory (přeskočená historie, nahrané, duplicity). Bez stropu – review #143: kruhový seznam
+    /// zapomínal stále existující historii a ta se pak nahrávala. Prořezává se jen o soubory, které ve složce
+    /// už nejsou (`prune`), takže velikost je omezená obsahem složky.
     #[serde(default)]
-    pub done: VecDeque<String>,
+    pub done: BTreeSet<String>,
     #[serde(default)]
     pub uploaded: u64,
     #[serde(default)]
@@ -59,16 +61,17 @@ impl ReplayState {
     }
 
     fn mark_done(&mut self, name: &str) {
-        if !self.done.iter().any(|d| d == name) {
-            self.done.push_back(name.to_string());
-            while self.done.len() > DONE_CAP {
-                self.done.pop_front();
-            }
-        }
+        self.done.insert(name.to_string());
     }
 
     fn is_done(&self, name: &str) -> bool {
-        self.done.iter().any(|d| d == name)
+        self.done.contains(name)
+    }
+
+    /// Zapomenout jen soubory, které ve složce už nejsou (smazané / přesunuté replaye).
+    fn prune(&mut self, files: &[FileInfo]) {
+        let present: HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        self.done.retain(|n| present.contains(n.as_str()));
     }
 }
 
@@ -192,6 +195,7 @@ impl ReplayWatcher {
             self.sizes.clear();
             return ScanOutcome::Ok(0);
         }
+        state.prune(&files);
         let mut uploaded = 0;
         for f in self.ready(&files, state, now) {
             if !still_valid() {
@@ -408,6 +412,52 @@ mod tests {
             ScanOutcome::Unauthorized
         );
         assert!(!state.is_done("c.wotreplay"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn large_history_is_never_uploaded_even_after_restart() {
+        // review #143: 3 001 starých replayů, opakovaná prohledání i restart watcheru (stav z disku) → 0 uploadů
+        let dir = tmpdir("large");
+        let state_path = dir.join("state.json.d").join("state.json");
+        for i in 0..3001 {
+            fs::write(dir.join(format!("battle_{i:05}.wotreplay")), b"x").unwrap();
+        }
+        let hub = FakeHub::default();
+        let mut state = ReplayState::default();
+        let mut w = ReplayWatcher::default();
+        let later = SystemTime::now() + Duration::from_secs(3600); // vše „dopsané"
+        for _ in 0..4 {
+            assert_eq!(
+                w.scan(&dir, &mut state, &hub, later, &|| true),
+                ScanOutcome::Ok(0)
+            );
+        }
+        state.save(&state_path).unwrap();
+        let mut restored = ReplayState::load(&state_path);
+        let mut w2 = ReplayWatcher::default();
+        for _ in 0..3 {
+            assert_eq!(
+                w2.scan(&dir, &mut restored, &hub, later, &|| true),
+                ScanOutcome::Ok(0)
+            );
+        }
+        assert!(
+            hub.uploads.borrow().is_empty(),
+            "historie se nenahrála: {:?}",
+            hub.uploads.borrow().len()
+        );
+        // nová bitva se nahraje právě jednou; smazaný starý soubor se z evidence vyřadí
+        fs::write(dir.join("new_battle.wotreplay"), b"new").unwrap();
+        fs::remove_file(dir.join("battle_00000.wotreplay")).unwrap();
+        w2.scan(&dir, &mut restored, &hub, later, &|| true);
+        assert_eq!(
+            w2.scan(&dir, &mut restored, &hub, later, &|| true),
+            ScanOutcome::Ok(1)
+        );
+        assert_eq!(hub.uploads.borrow().len(), 1);
+        assert!(!restored.is_done("battle_00000.wotreplay"));
+        assert_eq!(restored.done.len(), 3001);
         let _ = fs::remove_dir_all(dir);
     }
 
