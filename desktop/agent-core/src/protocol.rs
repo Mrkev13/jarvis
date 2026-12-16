@@ -70,3 +70,11 @@ pub struct CommandResult {
     pub ok: bool,
     pub message: Option<String>,
 }
+
+/// MRK-163: ranní pozdrav z Hubu (`GET /device/agent/greeting`). `text` = None → ještě moc brzy, zkusit později.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Greeting {
+    pub date: String,
+    #[serde(default)]
+    pub text: Option<String>,
+}

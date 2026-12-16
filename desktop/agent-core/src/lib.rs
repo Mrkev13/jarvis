@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod client;
 pub mod config;
+pub mod greeting;
 pub mod mascot;
 pub mod protocol;
 pub mod replays;

@@ -15,6 +15,7 @@ async function refresh() {
     jarvis.setAttribute("aria-label", `${v.title} – otevřít Hub`);
     bubble.hidden = !v.bubble;
     bubble.textContent = v.bubble || "";
+    bubble.classList.toggle("long", (v.bubble || "").length > 90); // ranní pozdrav (MRK-163)
   } catch {
     jarvis.dataset.mood = "warning";
   }

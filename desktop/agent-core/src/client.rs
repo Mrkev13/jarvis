@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::protocol::{
-    Command, CommandResult, CommandsResponse, Heartbeat, PairRequest, PairResponse,
+    Command, CommandResult, CommandsResponse, Greeting, Heartbeat, PairRequest, PairResponse,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +41,11 @@ pub enum UploadOutcome {
 /// Nahrání replaye z PC (oddělené od `HubApi`, ať testy smyčky nepotřebují upload).
 pub trait ReplayUploader {
     fn upload_replay(&self, filename: &str, data: &[u8]) -> Result<UploadOutcome, ApiError>;
+}
+
+/// MRK-163: ranní pozdrav pro bublinu postavičky (oddělené od `HubApi`, ať testy smyčky nic nového nepotřebují).
+pub trait GreetingApi {
+    fn greeting(&self) -> Result<Greeting, ApiError>;
 }
 
 pub trait HubApi {
@@ -154,6 +159,19 @@ impl HubApi for HttpHub {
             .send_json(result)
             .map(|_| ())
             .map_err(map_err)
+    }
+}
+
+impl GreetingApi for HttpHub {
+    fn greeting(&self) -> Result<Greeting, ApiError> {
+        let resp = self
+            .agent
+            .get(&format!("{}/device/agent/greeting", self.base))
+            .set("Authorization", &self.auth())
+            .call()
+            .map_err(map_err)?;
+        resp.into_json::<Greeting>()
+            .map_err(|e| ApiError::Network(e.to_string()))
     }
 }
 
