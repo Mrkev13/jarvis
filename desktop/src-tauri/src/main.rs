@@ -1,7 +1,8 @@
 //! Jarvis pro PC (MRK-156) – ikona v oznamovací oblasti, okno nastavení a agent na pozadí.
 //!
 //! Vlákna: `agent` (heartbeat + long-poll příkazů z Hubu, backoff po chybě) a `power` (každou sekundu časovač
-//! napájení + popisek ikony). Token zařízení je jen ve Správci pověření Windows, nastavení v %APPDATA%.
+//! napájení, popisek ikony a postavička na ploše – MRK-17). Token zařízení je jen ve Správci pověření Windows,
+//! nastavení v %APPDATA%.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod system;
@@ -12,16 +13,17 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_core::agent::{
-    backoff, run_due_power, Agent, AgentState, PowerTimer, TickOutcome, POLL_WAIT_SECONDS,
+    backoff, note, run_due_power, Agent, AgentState, PowerTimer, TickOutcome, POLL_WAIT_SECONDS,
 };
 use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
+use agent_core::mascot::{self, MascotView};
 use agent_core::protocol::PairRequest;
 use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -29,6 +31,7 @@ const KEYRING_SERVICE: &str = "StandaHub Jarvis";
 const KEYRING_USER: &str = "device-token";
 const TRAY_ID: &str = "main";
 const REPLAY_SCAN_EVERY: Duration = Duration::from_secs(20);
+const MASCOT: &str = "mascot";
 
 struct Shared {
     config: Mutex<AgentConfig>,
@@ -173,9 +176,20 @@ fn scan_replays(
             let mut state = lock(&shared.replays).clone();
             let before = state.clone();
             let still_valid = || *lock(&shared.session) == session;
+            let uploaded_before = state.uploaded;
             let outcome = watcher.scan(dir, &mut state, hub, SystemTime::now(), &still_valid);
             if state != before && still_valid() {
                 let _ = state.save(&shared.replays_path);
+                if state.uploaded > uploaded_before {
+                    // MRK-17: bublina postavičky a „Poslední příkazy“ v okně
+                    let last = state.last_uploaded.clone().unwrap_or_default();
+                    note(
+                        &shared.state,
+                        "Replay",
+                        &format!("Nahrán do Hubu: {last}"),
+                        true,
+                    );
+                }
                 *lock(&shared.replays) = state;
             }
             match outcome {
@@ -214,11 +228,60 @@ fn tray_tooltip(shared: &Shared, paired: bool) -> String {
     }
 }
 
+/// MRK-17: postavička je vidět, když je zapnutá a neběží hra ani nic přes celou obrazovku. Pozici po přetažení
+/// uloží do nastavení (čte se jednou za sekundu – během tažení se nic neukládá opakovaně).
+fn sync_mascot(shared: &Shared, app: &AppHandle, shown: &mut Option<bool>) {
+    let Some(w) = app.get_webview_window(MASCOT) else {
+        return;
+    };
+    let (enabled, saved) = {
+        let cfg = lock(&shared.config);
+        (cfg.mascot_enabled, cfg.mascot_pos)
+    };
+    let visible = enabled && !system::fullscreen_busy();
+    if *shown != Some(visible) {
+        let _ = if visible { w.show() } else { w.hide() };
+        *shown = Some(visible);
+    }
+    if visible {
+        if let Ok(pos) = w.outer_position() {
+            if saved != Some((pos.x, pos.y)) {
+                let _ = shared.update_config(|c| c.mascot_pos = Some((pos.x, pos.y)));
+            }
+        }
+    }
+}
+
+/// Výchozí místo postavičky: vpravo dole nad hlavním panelem (nebo uložená pozice, pokud je na některém monitoru).
+fn place_mascot(w: &WebviewWindow, saved: Option<(i32, i32)>) {
+    let monitors = w.available_monitors().unwrap_or_default();
+    if let Some((x, y)) = saved {
+        let on_screen = monitors.iter().any(|m| {
+            let (p, s) = (m.position(), m.size());
+            x >= p.x && y >= p.y && x < p.x + s.width as i32 && y < p.y + s.height as i32
+        });
+        if on_screen {
+            let _ = w.set_position(PhysicalPosition::new(x, y));
+            return;
+        }
+    }
+    if let (Ok(Some(m)), Ok(size)) = (w.primary_monitor(), w.outer_size()) {
+        let (p, s, scale) = (m.position(), m.size(), m.scale_factor());
+        let margin = (24.0 * scale) as i32;
+        let taskbar = (56.0 * scale) as i32;
+        let x = p.x + s.width as i32 - size.width as i32 - margin;
+        let y = p.y + s.height as i32 - size.height as i32 - taskbar;
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
 fn power_loop(shared: Arc<Shared>, app: AppHandle) {
     let exec = system::SystemExecutor::new();
     let mut last_tip = String::new();
+    let mut mascot_shown = None;
     loop {
         run_due_power(&shared.timer, &exec, &shared.state, Instant::now());
+        sync_mascot(&shared, &app, &mut mascot_shown);
         let tip = tray_tooltip(&shared, load_token().is_some());
         if tip != last_tip {
             if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -250,6 +313,10 @@ struct View {
     replays_uploaded: u64,
     replays_last: Option<String>,
     replays_error: Option<String>,
+    mascot_enabled: bool,
+    /// adresa Hubu pro prohlížeč z nastavení (prázdné = automaticky) a skutečně použitá
+    hub_web_url_setting: String,
+    hub_web_url: Option<String>,
 }
 
 #[tauri::command]
@@ -264,6 +331,9 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         replays_uploaded: replay_state.uploaded,
         replays_last: replay_state.last_uploaded,
         replays_error: lock(&shared.replays_error).clone(),
+        mascot_enabled: cfg.mascot_enabled,
+        hub_web_url_setting: cfg.hub_web_url.clone().unwrap_or_default(),
+        hub_web_url: cfg.web_url(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -338,6 +408,50 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
         .update_config(|c| {
             c.replays_enabled = enabled;
             c.replays_dir = if dir.is_empty() { None } else { Some(dir) };
+        })
+        .map(|_| ())
+}
+
+/// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
+#[tauri::command]
+fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
+    let paused = lock(&shared.config).paused;
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    mascot::view(&lock(&shared.state), load_token().is_some(), paused, now)
+}
+
+/// MRK-17: klik na postavičku – chat s Jarvisem v Hubu ve výchozím prohlížeči; bez adresy otevře nastavení.
+#[tauri::command]
+fn open_hub(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    match lock(&shared.config).web_url() {
+        Some(url) => system::open_url(&format!("{url}/ai")),
+        None => {
+            show_window(&app);
+            Ok(())
+        }
+    }
+}
+
+/// MRK-17: zapnutí postavičky a adresa Hubu pro prohlížeč (prázdná = adresa API bez portu).
+#[tauri::command]
+fn set_mascot(
+    shared: State<'_, Arc<Shared>>,
+    enabled: bool,
+    web_url: String,
+) -> Result<(), String> {
+    let web_url = web_url.trim().to_string();
+    let web_url = if web_url.is_empty() {
+        None
+    } else {
+        Some(client::normalize_hub_url(&web_url)?)
+    };
+    shared
+        .update_config(|c| {
+            c.mascot_enabled = enabled;
+            c.hub_web_url = web_url;
         })
         .map(|_| ())
 }
@@ -437,9 +551,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Otevřít Jarvise", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pozastavit / obnovit", true, None::<&str>)?;
     let cancel = MenuItem::with_id(app, "cancel", "Zrušit časovač napájení", true, None::<&str>)?;
+    let mascot = MenuItem::with_id(
+        app,
+        "mascot",
+        "Jarvis na ploše: zobrazit / skrýt",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Ukončit", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &pause, &cancel, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &pause, &cancel, &mascot, &sep, &quit])?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Jarvis pro PC")
         .menu(&menu)
@@ -454,6 +575,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 "cancel" => {
                     lock(&shared.timer).cancel();
                     lock(&shared.state).pending_power = None;
+                }
+                "mascot" => {
+                    let _ = shared.update_config(|c| c.mascot_enabled = !c.mascot_enabled);
                 }
                 "quit" => app.exit(0),
                 _ => {}
@@ -525,10 +649,16 @@ fn main() {
             detect_apps,
             add_app,
             remove_app,
-            set_replays
+            set_replays,
+            mascot_state,
+            open_hub,
+            set_mascot
         ])
         .setup(move |app| {
             build_tray(app.handle())?;
+            if let Some(w) = app.get_webview_window(MASCOT) {
+                place_mascot(&w, lock(&shared.config).mascot_pos);
+            }
             let hidden = std::env::args().any(|a| a == "--hidden");
             if !hidden || load_token().is_none() {
                 show_window(app.handle());
@@ -548,6 +678,11 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                if window.label() == MASCOT {
+                    // Alt+F4 na postavičce = vypnout ji (zapnout jde v okně nebo z ikony v liště)
+                    let shared = window.app_handle().state::<Arc<Shared>>();
+                    let _ = shared.update_config(|c| c.mascot_enabled = false);
+                }
             }
         })
         .run(tauri::generate_context!())

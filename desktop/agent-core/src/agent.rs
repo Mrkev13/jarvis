@@ -447,6 +447,19 @@ impl Agent {
     }
 }
 
+/// Událost mimo příkazy z Hubu do „Posledních příkazů“ a bubliny postavičky (např. nahraný replay, MRK-17).
+pub fn note(state: &Mutex<AgentState>, label: &str, message: &str, ok: bool) {
+    push_recent(
+        &mut lock(state),
+        RecentCommand {
+            label: label.into(),
+            ok,
+            message: message.into(),
+            at_unix: unix_now(),
+        },
+    );
+}
+
 fn push_recent(state: &mut AgentState, item: RecentCommand) {
     state.recent.push_front(item);
     state.recent.truncate(RECENT_MAX);

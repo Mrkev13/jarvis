@@ -1,4 +1,4 @@
-# Jarvis pro PC (MRK-156)
+# Jarvis pro PC (MRK-156, MRK-17)
 
 Malá aplikace pro Windows. Běží na pozadí s ikonou v oznamovací oblasti a provádí potvrzené příkazy ze
 Standa Hubu:
@@ -43,6 +43,23 @@ Backend a bezpečnost: [docs/computer.md](../docs/computer.md).
 - Složku najde sám (`replays` vedle `WorldOfTanks.exe`). Jinou nastavíš v okně pod **Replaye z World of Tanks**.
 - Stejný replay se do Hubu nenahraje dvakrát.
 - Když je v Hubu modul World of Tanks vypnutý, replaye počkají.
+
+## Jarvis na ploše (MRK-17)
+
+- Malá postavička Jarvise vpravo dole nad hlavním panelem. Tažením ji přesuneš a pozici si pamatuje.
+- **Klik** otevře chat s Jarvisem v Hubu (`/ai`) ve výchozím prohlížeči. Adresa Hubu pro prohlížeč je
+  automaticky adresa API bez portu (`https://…:8443` → `https://…`). Jinou nastavíš v okně pod **Jarvis na ploše**.
+- **Výraz:**
+  - klid = připojeno;
+  - zelený úsměv = příkaz se povedl nebo se nahrál replay (s bublinou na 8 s);
+  - červené křížky = příkaz selhal;
+  - tečky nad hlavou = běží časovač napájení (bublina „Vypnutí za … min“);
+  - žlutý vykřičník = Hub nedostupný, PC nespárované nebo odvolané.
+- **Ve hře** a v jiné aplikaci přes celou obrazovku nebo v režimu prezentace se sama schová
+  (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
+- Vypnout jde v okně (**Jarvis na ploše**), z ikony v liště (**Jarvis na ploše: zobrazit / skrýt**) nebo Alt+F4 na
+  postavičce.
+- Omezený pohyb (Windows: Nastavení → Usnadnění → Efekty animace) vypne vznášení a mrkání.
 
 ## Napájení
 
