@@ -88,6 +88,22 @@ pub fn detect_apps() -> Vec<AppEntry> {
     platform::detect_apps()
 }
 
+/// MRK-17: běží hra / aplikace přes celou obrazovku / prezentace → postavička se schová.
+pub fn fullscreen_busy() -> bool {
+    platform::fullscreen_busy()
+}
+
+/// MRK-17: otevře adresu Hubu ve výchozím prohlížeči. Jen http(s) – adresa je z místního nastavení, ne z Hubu.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://"))
+        || url.contains(char::is_whitespace)
+    {
+        return Err("Neplatná adresa Hubu.".into());
+    }
+    platform::open_url(url)
+}
+
 #[cfg(windows)]
 mod platform {
     use std::os::windows::process::CommandExt;
@@ -173,6 +189,30 @@ mod platform {
         path.is_file().then_some(path)
     }
 
+    pub fn fullscreen_busy() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        let mut state = 0;
+        // SAFETY: funkce jen zapíše stav do předané proměnné
+        let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+        hr == 0
+            && matches!(
+                state,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            )
+    }
+
+    pub fn open_url(url: &str) -> Result<(), String> {
+        Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     pub fn detect_apps() -> Vec<AppEntry> {
         let mut apps = Vec::new();
         // World of Tanks – běžná umístění klienta; jinak Wargaming Game Center
@@ -239,5 +279,13 @@ mod platform {
 
     pub fn detect_apps() -> Vec<AppEntry> {
         Vec::new()
+    }
+
+    pub fn fullscreen_busy() -> bool {
+        false
+    }
+
+    pub fn open_url(_url: &str) -> Result<(), String> {
+        Err("otevření prohlížeče umí jen Windows".into())
     }
 }

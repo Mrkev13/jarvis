@@ -1,0 +1,29 @@
+/* MRK-17: postavička na průhledném okně (150 × 196). Barvy výrazů stejné jako JarvisEyes v Hubu. */
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none;
+  font-family: "Segoe UI", system-ui, sans-serif; }
+body { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.bubble { box-sizing: border-box; max-width: 146px; margin: 0 0 4px; padding: 6px 8px; border-radius: 10px;
+  background: rgba(5, 9, 17, .92); border: 1px solid rgba(46, 220, 255, .45); color: #e6edf7; font-size: 11.5px;
+  line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
+.bubble[hidden] { display: none; }
+.jarvis { position: relative; width: 112px; height: 112px; padding: 0; border: 0; background: transparent;
+  cursor: pointer; border-radius: 50%; --c: #2edcff; }
+.jarvis:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.jarvis img, .jarvis .eyes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.jarvis img { filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .55)); }
+.eyes g { display: none; fill: none; stroke: var(--c); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 5px var(--c)); }
+.eyes g.dots { fill: var(--c); stroke: none; }
+.jarvis[data-mood="idle"] .m-idle, .jarvis[data-mood="thinking"] .m-thinking, .jarvis[data-mood="success"] .m-success,
+.jarvis[data-mood="warning"] .m-warning, .jarvis[data-mood="error"] .m-error { display: inline; }
+.jarvis[data-mood="success"] { --c: #34d399; }
+.jarvis[data-mood="warning"] { --c: #fbbf24; }
+.jarvis[data-mood="error"] { --c: #fb7185; }
+@media (prefers-reduced-motion: no-preference) {
+  .jarvis { animation: float 4s ease-in-out infinite; }
+  .jarvis[data-mood="idle"] .m-idle { animation: blink 6s infinite; transform-origin: 90px 84px; }
+  .bubble { animation: pop .18s ease-out; }
+}
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes blink { 0%, 96%, 100% { transform: scaleY(1); } 98% { transform: scaleY(.1); } }
+@keyframes pop { from { transform: scale(.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
