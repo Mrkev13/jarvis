@@ -197,6 +197,19 @@ One additive table, `wot_replays`:
 
 Indexes: `uploaded_at`, `played_at`, `linked_milestone_id`. Full downgrade (milestones and grinds are untouched).
 
+## Tank name without the browser (MRK-159)
+
+The browser upload sends a human tank name resolved from the Tankopedia manifest. Replays from the PC app (MRK-158)
+send only the file, so the backend fills `tank_name` itself, never over a name you typed:
+
+- at upload: from the tank table synced from the Wargaming API (`wot_vehicle_mastery`, tag + nation), no network;
+- in the hourly WoT step: every replay that still has only a tag gets the name from that table, and the rest from the
+  whole Tankopedia (`encyclopedia/vehicles`, ~10 pages, at most once a day per process). This covers tanks the linked
+  account never played, e.g. replays from a second account.
+
+The tank image still comes from the local manifest. A tank added to the game after the last
+`fetch-game-assets.mjs` run shows its name with a monogram until the manifest is refreshed on the server.
+
 ## Test data
 
 `backend/tests/replay_fixtures.py` builds synthetic replays (Progetto 65 / Útesy, ELC EVEN 90 / Karelia, a header-only

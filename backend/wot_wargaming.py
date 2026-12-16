@@ -33,6 +33,7 @@ NICKNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,24}$")
 TIMEOUT = 15
 MAX_BYTES = 4 * 1024 * 1024
 VEHICLE_BATCH = 100  # encyclopedia/vehicles: nejvýš 100 tank_id na požadavek
+MAX_VEHICLE_PAGES = 30  # celá Tankopedie má ~10 stránek po 100; strop proti nekonečné smyčce
 
 
 class WargamingError(Exception):
@@ -89,6 +90,10 @@ class Client:
         self.transport = transport or requests.request
 
     def _get(self, method: str, params: dict, http: str = "GET") -> Any:
+        return self._call(method, params, http)["data"]
+
+    def _call(self, method: str, params: dict, http: str = "GET") -> dict:
+        """Celá odpověď API se stavem ok (`data` + případně `meta`); chyby jako `WargamingError` s kódem."""
         url = f"{self.cfg.api_root}/{method}/"
         payload = {"application_id": self.cfg.application_id, **params}
         try:
@@ -118,7 +123,7 @@ class Client:
             raise WargamingError(_API_ERRORS.get(str(err.get("message", "")), "invalid_response"))
         if data.get("status") != "ok" or "data" not in data:
             raise WargamingError("invalid_response")
-        return data["data"]
+        return data
 
     def account_id(self) -> int:
         """Přesná shoda přezdívky (bez ohledu na velikost písmen, jak ji vrací API)."""
@@ -214,6 +219,27 @@ class Client:
                         "tag": _text(v.get("tag"), 100), "tier": v.get("tier") if _int(v.get("tier"), 1, 11) else None,
                         "nation": _text(v.get("nation"), 20), "type": _text(v.get("type"), 20),
                     }
+        return out
+
+    def all_vehicle_names(self) -> dict[str, str]:
+        """MRK-159: celá Tankopedie (po stránkách) → {„národ:tag" malými písmeny: název}. Pro replaye tanků, které
+        propojený účet nehrál (druhý účet, nový tank), takže nejsou v `wot_vehicle_mastery`."""
+        out: dict[str, str] = {}
+        page, total = 1, 1
+        while page <= min(total, MAX_VEHICLE_PAGES):
+            body = self._call("encyclopedia/vehicles", {"fields": "name,tag,nation", "limit": str(VEHICLE_BATCH),
+                                                        "page_no": str(page)})
+            data, meta = body.get("data"), body.get("meta")
+            if not isinstance(data, dict):
+                raise WargamingError("invalid_response")
+            total = _int((meta or {}).get("page_total") if isinstance(meta, dict) else None, 1, 10**4) or 1
+            for v in data.values():
+                if not isinstance(v, dict):
+                    continue
+                name, tag, nation = _text(v.get("name"), 100), _text(v.get("tag"), 100), _text(v.get("nation"), 20)
+                if name and tag and nation:
+                    out[f"{nation}:{tag}".lower()] = name
+            page += 1
         return out
 
 
