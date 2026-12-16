@@ -35,6 +35,16 @@ def _text(value, limit: int = 60) -> str | None:
     return value.strip()[:limit] if isinstance(value, str) and value.strip() else None
 
 
+def _invested(a: dict) -> float | None:
+    """MRK-160: podíl kapitálu v trhu v %. `invested_pct` ze standa-trading v6, jinak dopočet z positions_value/total
+    (starší API). Mimo 0–100 = nesmysl → None."""
+    value = _num(a.get("invested_pct"))
+    if value is None:
+        pv, total = _num(a.get("positions_value")), _num(a.get("total"))
+        value = pv / total * 100 if pv is not None and total else None
+    return round(value, 2) if value is not None and 0 <= value <= 100.5 else None
+
+
 def _strategies(rep: dict, summary: list) -> list[dict]:
     """Účty z reportu (kapitál, výnos) doplněné stavem ze summary (aktivní / vypnutá pojistkou)."""
     state = {a.get("name"): a for a in summary if isinstance(a, dict) and isinstance(a.get("name"), str)}
@@ -45,11 +55,13 @@ def _strategies(rep: dict, summary: list) -> list[dict]:
         name = a["name"][:60]
         row = rows.setdefault(name, {"name": name, "label": "SPY (benchmark)" if name == tn.BENCHMARK else name,
                                      "benchmark": name == tn.BENCHMARK, "total": None, "return_pct": None,
-                                     "active": True, "disabled_reason": None})
+                                     "invested_pct": None, "active": True, "disabled_reason": None})
         if row["total"] is None:
             row["total"] = _num(a.get("total"))
         if row["return_pct"] is None:
             row["return_pct"] = _num(a.get("return_pct"))
+        if row["invested_pct"] is None:
+            row["invested_pct"] = _invested(a)
         src = state.get(name, a)
         if "active" in src:
             row["active"] = bool(src.get("active"))
