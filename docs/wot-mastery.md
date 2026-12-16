@@ -36,6 +36,23 @@ Ověřeno v oficiální referenci (developers.wargaming.net, 2026-11-24):
 5. **Opakovaná M na tanku, který už M má, API nepozná.** Zapisují se jako dřív: ručně nebo z replaye. Tabulka je
    ukáže jako „M ×N“ (počet M milníků toho tanku).
 
+## Další účty (druhý účet hráče)
+
+Hlavní účet je v env `WOT_NICKNAME`. Další účty (nejvýš 3) se přidají na stránce **Statistiky** nebo **M-ka** tlačítkem
+*+ Další účet* – stačí přezdívka ve hře. Není to přihlášení přes Wargaming: jde jen o veřejná data (odznaky, statistiky
+po bitvách, osobní hodnocení). Kredity a zlato zůstávají u hlavního účtu (propojení MRK-105 je jedno).
+
+- Tabulka `wot_accounts` (migrace `0038_wot_accounts`), datové tabulky mají `account_ref`: `0` = hlavní účet,
+  jinak `wot_accounts.id`. Stávající řádky patří hlavnímu účtu.
+- Přidání ověří přezdívku přes `account/list` (přesná shoda) a hned udělá výchozí synchronizaci (stará M bez milníků).
+  Pak se účet synchronizuje každou hodinu spolu s hlavním (`sync_all`); chyba API se uloží k účtu a přepínač ji ukáže.
+- Nové M na dalším účtu je milník jako u hlavního (poznámka „Účet: …“) a počítá se do cíle „M-ka celkem“.
+- Párování replaye s čekajícím M kontroluje hráče z hlavičky replaye: M se spáruje jen s replayem téhož účtu
+  a replay cizího hráče se nespáruje vůbec.
+- Odebrání účtu smaže jeho odznaky a snímky statistik. Milníky, replaye a cíle zůstanou.
+- REST: `GET/POST /wot/accounts`, `DELETE /wot/accounts/{id}`; `GET /wot/mastery?account=`, `POST /wot/mastery/refresh?account=`,
+  `GET /wot/stats?account=` (neznámé id = hlavní účet).
+
 ## Cíl „M-ka celkem“
 
 Zdroj `wot_ace_mastery_count` se nemění: počítá všechny M milníky (MRK-82, včetně opakovaných). Automaticky
@@ -47,7 +64,8 @@ zjištěná M jsou milníky, takže se započítají sama (Standa, 2026-11-24: c
   (`ace`, `first`, `second`, `third`, `none`, `without_ace`), plus `limit`.
 - Vrací spočítaný výsledek ze snapshotu, bez API a bez počítání v LLM. Odpoví třeba na „Které osmičky ještě nemám
   na M?“.
-- AI kontext WoT má navíc jeden souhrnný řádek (počty podle odznaku, M čekající na replay).
+- AI kontext WoT má navíc jeden souhrnný řádek (počty podle odznaku, M čekající na replay) a řádek za každý další
+  účet. `get_wot_mastery` s parametrem `account` (přezdívka) odpoví za další účet.
 
 ## Konfigurace (jen server, `.env.production`)
 

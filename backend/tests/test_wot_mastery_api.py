@@ -27,6 +27,7 @@ from test_wot_milestones import WotBase  # noqa: E402
 
 APP_ID = "0123456789abcdef0123456789abcdef"
 ACCOUNT = 500123
+ACCOUNT2 = 500777
 ENV = {"WG_APPLICATION_ID": APP_ID, "WG_REGION": "eu", "WOT_NICKNAME": "tester_1"}
 NOW = datetime(2026, 9, 14, 20, 0)
 VEHICLES = {
@@ -60,6 +61,10 @@ class FakeWg:
     def __init__(self):
         self.marks = {1: 3, 2: 4, 3: 0}
         self.battles = {1: 120, 2: 300, 3: 15}
+        # druhý účet hráče: jiné tanky a odznaky
+        self.accounts = {"Tester_1": ACCOUNT, "Druhy_Ucet": ACCOUNT2}
+        self.marks2 = {1: 4, 3: 2}
+        self.battles2 = {1: 40, 3: 80}
         self.error = None
         self.private = False
         self.calls = []
@@ -74,11 +79,15 @@ class FakeWg:
         method_path = url.split("/wot/", 1)[1].rstrip("/")
         if method_path == "account/list":
             assert kw["params"]["type"] == "exact"
-            return Resp(200, {"status": "ok", "data": [{"account_id": ACCOUNT, "nickname": "Tester_1"}]})
+            found = [{"account_id": aid, "nickname": nick} for nick, aid in self.accounts.items()
+                     if nick.lower() == kw["params"]["search"].lower()]
+            return Resp(200, {"status": "ok", "data": found})
         if method_path == "tanks/stats":
+            aid = int(kw["params"]["account_id"])
+            marks, battles = (self.marks, self.battles) if aid == ACCOUNT else (self.marks2, self.battles2)
             rows = None if self.private else [
-                {"tank_id": t, "mark_of_mastery": m, "all": {"battles": self.battles[t]}} for t, m in self.marks.items()]
-            return Resp(200, {"status": "ok", "data": {str(ACCOUNT): rows}})
+                {"tank_id": t, "mark_of_mastery": m, "all": {"battles": battles[t]}} for t, m in marks.items()]
+            return Resp(200, {"status": "ok", "data": {str(aid): rows}})
         if method_path == "encyclopedia/vehicles" and "tank_id" not in kw["params"]:
             # MRK-159: celá Tankopedie po stránkách (tady 2 stránky)
             page = int(kw["params"]["page_no"])
@@ -222,7 +231,9 @@ class PairingTestCase(MasteryBase):
         self.api.marks[1] = 4
         self.sync()
 
-    def upload(self, data=fx.PROGETTO):
+    def upload(self, data=None):
+        data = data or fx.build(fx.header(player="Tester_1"), fx.results())  # hráč = hlavní účet (WOT_NICKNAME)
+
         def go(db):
             r = wrs.upload_replay(db, data, "x.wotreplay", tank_name="Progetto M35 mod. 46")
             db.commit()
@@ -237,6 +248,12 @@ class PairingTestCase(MasteryBase):
         self.assertEqual((m.map_name, m.damage, m.kills, m.played_on.isoformat(), m.notes),
                          ("Útesy", 5205, 5, "2026-09-14", None))
         self.assertFalse(self.q(lambda db: svc.overview(db)["summary"]["pending_replays"]))
+
+    def test_replay_of_another_player_is_not_paired(self):
+        self.pending_progetto()
+        _, linked = self.upload(fx.build(fx.header(player="Cizi_hrac"), fx.results()))
+        self.assertIsNone(linked)
+        self.assertEqual(self.q(lambda db: svc.overview(db)["summary"]["pending_replays"]), 1)
 
     def test_later_battle_is_a_repeated_ace_not_paired(self):
         self.pending_progetto(detected=NOW - timedelta(days=5))

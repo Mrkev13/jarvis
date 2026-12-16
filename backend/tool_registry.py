@@ -146,9 +146,9 @@ def _read_study_material(db, material_id: int, query: str | None = None):
 
 
 def _wot_mastery(db, tier: int | None = None, nation: str | None = None, mastery: str | None = None,
-                 limit: int | None = None):
+                 limit: int | None = None, account: str | None = None):
     from wot_mastery_service import query  # lazy: keeps the registry import light
-    return query(db, tier=tier, nation=nation, mastery=mastery, limit=limit or 50)
+    return query(db, tier=tier, nation=nation, mastery=mastery, limit=limit or 50, account=account)
 
 
 # MRK-60: notifikace a historie cílů, které nesou Finance data, AI nedostane (finance_ai_policy.py).
@@ -174,12 +174,13 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     # MRK-106: highest mastery badge per tank from the Wargaming API snapshot (computed, no LLM math)
     _read(
         "get_wot_mastery",
-        "WoT mastery badge per tank (M/I/II/III) from Wargaming API; filter e.g. tier 8 without_ace.",
+        "WoT mastery badge per tank (M/I/II/III); account = other account nick.",
         {
             "tier": _INT,
             "nation": {"type": "string", "description": "e.g. ussr, germany, SSSR"},
             "mastery": {"type": "string", "enum": ["ace", "first", "second", "third", "none", "without_ace"]},
             "limit": _LIMIT,
+            "account": {"type": "string"},
         },
         func=_wot_mastery, areas=[AREA_WOT], takes_db=True,
     ),

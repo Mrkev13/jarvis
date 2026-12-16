@@ -228,7 +228,7 @@ def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: 
                      delta={"event": EVENTS["uploaded"], "parser_status": r.parser_status}, user_context=user_context,
                      dedupe_key=f"{EVENTS['uploaded']}:{r.id}")
         # MRK-106: replay M-ka k čekajícímu milníku z Wargaming API se spáruje sám a doplní statistiky bitvy
-        pending = wot_mastery_service.pending_match(db, r)
+        pending = wot_mastery_service.pending_match(db, r, result.metadata.get("player_name"))
         if pending is not None:
             wot_mastery_service.fill_from_replay(db, pending, r)
             db.refresh(r)

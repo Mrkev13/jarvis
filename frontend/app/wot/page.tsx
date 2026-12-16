@@ -29,6 +29,7 @@ import {
   PageHeader,
   PageSection,
   StatGrid,
+  TextLink,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
 import { apiFetch, jsonBody } from "@/lib/api";
@@ -577,6 +578,17 @@ export default function WotPage() {
             ) : (
               <LoadingState lines={1} label="Načítám dnešní statistiky…" />
             )}
+            {/* další účty (druhý účet hráče) – jen ty, které dnes hrály */}
+            {todayStats.data?.other_accounts?.some((o) => o.battles > 0) ? (
+              <ul className="mt-3 space-y-1 text-sm" data-wot-other-accounts>
+                {todayStats.data.other_accounts.filter((o) => o.battles > 0).map((o) => (
+                  <li key={o.id} className="flex flex-wrap items-baseline gap-x-2 text-ink-2">
+                    <TextLink href={`/wot/stats?period=today&account=${o.id}`}>{o.label}</TextLink>
+                    <span className="tabular-nums">{o.battles.toLocaleString("cs-CZ")} bitev · výhry {pct(o.win_rate)} · Ø damage {compactNumber(o.avg_damage)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </Card>
 
           {/* ===== SPLNĚNÉ GRINDY ===== */}

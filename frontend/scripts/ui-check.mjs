@@ -4211,6 +4211,58 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// ===== 43b. Druhý WoT účet: přidání přezdívkou, přepínač na statistikách a M-kách, odebrání s potvrzením =====
+{
+  await wotReset();
+  for (const [w, label] of [[1366, "desktop"], [390, "mobil"]]) {
+    const { ctx, page, errors } = await open("/wot/stats", { width: w, height: w < 500 ? 844 : 900, setup: (p) => withGameAssets(p) });
+    const sw = page.locator("[data-wot-accounts]");
+    await sw.waitFor({ timeout: 6000 }).catch(() => undefined);
+    check(`wot účty ${label}: hlavní účet vybraný`, (await sw.locator('[data-wot-account="0"]').getAttribute("aria-pressed")) === "true");
+    if (w > 500) {
+      await sw.getByRole("button", { name: "+ Další účet" }).click();
+      const form = page.locator("[data-wot-account-form]");
+      await form.getByLabel("Přezdívka ve hře").fill("Nikdo_Takovy");
+      await form.getByRole("button", { name: "Přidat" }).click();
+      check("wot účty: neznámá přezdívka = chyba", await eventually(async () => /nenašel/.test(await sw.innerText()), 4000));
+      await form.getByLabel("Přezdívka ve hře").fill("nicitel_tanku0330");
+      await form.getByRole("button", { name: "Přidat" }).click();
+      check("wot účty: přidaný účet je vybraný", await eventually(async () => page.url().includes("account=")
+        && (await sw.getByRole("button", { name: "nicitel_tanku0330" }).getAttribute("aria-pressed")) === "true", 4000));
+      check("wot účty: statistiky dalšího účtu bez zdrojů", await eventually(async () => (await page.locator("[data-wot-stats]").count()) === 1
+        && (await page.locator('[data-testid^="wot-resource-chart-"]').count()) === 0, 4000));
+      // období zachová účet
+      await page.locator("[data-wot-periods]").getByRole("button", { name: "Měsíc" }).click();
+      check("wot účty: období drží účet", await eventually(async () => page.url().includes("period=month") && page.url().includes("account=")
+        && (await page.locator('[data-wot-stats="month"]').count()) === 1, 4000));
+    } else {
+      check("wot účty mobil: přidaný účet v přepínači", await eventually(async () => (await sw.getByRole("button", { name: "nicitel_tanku0330" }).count()) === 1, 4000));
+      await sw.getByRole("button", { name: "nicitel_tanku0330" }).click();
+      check("wot účty mobil: přepnuto", await eventually(async () => page.url().includes("account=")
+        && (await page.locator("[data-wot-stats]").count()) === 1, 4000));
+    }
+    check(`wot účty ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}wot-accounts-stats-${label}.png`, fullPage: true });
+    check(`wot účty ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  const { ctx, page, errors } = await open("/wot/mastery", { width: 1366, height: 900, setup: (p) => withGameAssets(p) });
+  const sw = page.locator("[data-wot-accounts]");
+  await sw.getByRole("button", { name: "nicitel_tanku0330" }).click();
+  check("wot účty: M-ka dalšího účtu", await eventually(async () => (await page.locator("[data-mastery-row]").count()) === 3, 4000));
+  await page.screenshot({ path: `${OUT}wot-accounts-mastery.png`, fullPage: true });
+  await sw.getByRole("button", { name: "Odebrat účet" }).click();
+  const dialog = page.getByRole("dialog");
+  check("wot účty: odebrání se potvrzuje", await eventually(async () => (await dialog.count()) === 1, 3000));
+  await dialog.getByRole("button", { name: "Odebrat" }).click();
+  check("wot účty: po odebrání zpět hlavní účet", await eventually(async () => !page.url().includes("account=")
+    && (await sw.getByRole("button", { name: "nicitel_tanku0330" }).count()) === 0
+    && (await page.locator("[data-mastery-row]").count()) === 6, 4000));
+  check("wot účty M-ka: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+  await wotReset();
+}
+
 // ===== 44. MRK-157: Počítač – stav PC, spuštění aplikace, napájení s potvrzením, párovací kód, odvolání =====
 {
   await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);

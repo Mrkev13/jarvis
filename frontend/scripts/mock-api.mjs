@@ -432,7 +432,18 @@ function resetWot() {
     replays: fixture("wot-replays").items,
     // MRK-106: odznaky všech tanků (tvar wot_mastery_service.overview); refresh „najde“ nové M na IS-3
     mastery: WOT_MASTERY(),
+    // další WoT účty (druhý účet hráče); id 0 = hlavní účet z env serveru
+    accounts: [],
   });
+}
+function wotAccounts() {
+  return [{ id: 0, label: "Hlavní účet", nickname: null, primary: true, last_sync_at: null, last_result: null },
+    ...wotState.accounts.map((a) => ({ id: a.id, label: a.nickname, nickname: a.nickname, primary: false,
+      last_sync_at: wotNow(), last_result: "ok", message: null }))];
+}
+function wotAccountRef(url) {
+  const id = Number(url.searchParams.get("account") || 0);
+  return wotState.accounts.some((a) => a.id === id) ? id : 0;
 }
 function WOT_MASTERY() {
   const t = (tank_id, name, tier, nation, nation_label, type_label, mark, battles, ace_count = mark === 4 ? 1 : 0) => ({
@@ -448,11 +459,15 @@ function WOT_MASTERY() {
     t(6, "T-34", 5, "ussr", "SSSR", "ST", 1, 60),
   ];
 }
-function wotMasteryOverview() {
-  const rows = [...wotState.mastery].sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || b.mark - a.mark || a.name.localeCompare(b.name));
+function wotMasteryOverview(account = 0) {
+  // další účet: jiné odznaky (tvar stejný) – tanky 1, 3 a 5, Löwe s M
+  const source = account ? wotState.mastery.filter((r) => [1, 3, 5].includes(r.tank_id))
+    .map((r) => ({ ...r, ...(r.tank_id === 5 ? { mark: 4, mark_label: "M", ace_count: 1, battles: 95 } : { mark: 1, mark_label: "III", battles: 30 }) }))
+    : wotState.mastery;
+  const rows = [...source].sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || b.mark - a.mark || a.name.localeCompare(b.name));
   const by_mark = { M: 0, I: 0, II: 0, III: 0, "–": 0 };
   for (const r of rows) by_mark[r.mark_label] += 1;
-  return { config: { configured: true, region: "eu" },
+  return { config: { configured: true, region: "eu" }, account, accounts: wotAccounts(),
     summary: { tanks: rows.length, with_ace: by_mark.M, by_mark, last_synced_at: new Date(Date.now() - 2 * 3600e3).toISOString(),
       pending_replays: rows.filter((r) => r.pending_replay).length },
     tanks: rows };
@@ -1027,8 +1042,30 @@ createServer(async (req, res) => {
     }
   }
   // MRK-153: statistiky po bitvách (tvar wot_stats_service.stats) – deterministická syntetická data podle období
-  if (url.pathname === "/wot/stats" && req.method === "GET") return respond(200, wotStatsMock(url.searchParams.get("period") || "week"), 150);
-  if (url.pathname === "/wot/mastery" && req.method === "GET") return respond(200, wotMasteryOverview(), 150);
+  if (url.pathname === "/wot/stats" && req.method === "GET") {
+    const account = wotAccountRef(url);
+    const out = { ...wotStatsMock(url.searchParams.get("period") || "week"), account };
+    // další účet: bez zdrojů (jen u hlavního účtu), jiné tanky
+    if (account) Object.assign(out, { resources: { credits: [], gold: [], free_xp: [], bonds: [] }, tanks: out.tanks.slice(0, 1) });
+    return respond(200, out, 150);
+  }
+  if (url.pathname === "/wot/mastery" && req.method === "GET") return respond(200, wotMasteryOverview(wotAccountRef(url)), 150);
+  if (url.pathname === "/wot/accounts" && req.method === "GET") return respond(200, { accounts: wotAccounts() }, 100);
+  if (url.pathname === "/wot/accounts" && req.method === "POST") {
+    const nick = String(body?.nickname ?? "").trim();
+    if (!/^[A-Za-z0-9_]{3,24}$/.test(nick)) return respond(400, { detail: { code: "invalid_nickname", message: "Přezdívka má 3–24 znaků (písmena, číslice, podtržítko)." } });
+    if (nick.toLowerCase() === "nikdo_takovy") return respond(404, { detail: { code: "not_found", message: "Účet s touhle přezdívkou Wargaming nenašel." } }, 300);
+    if (wotState.accounts.some((a) => a.nickname.toLowerCase() === nick.toLowerCase())) return respond(409, { detail: { code: "duplicate", message: "Tenhle účet už v Hubu je." } });
+    const a = { id: ++wotState.seq, nickname: nick };
+    wotState.accounts.push(a);
+    return respond(200, { id: a.id, accounts: wotAccounts() }, 300);
+  }
+  if (url.pathname.startsWith("/wot/accounts/") && req.method === "DELETE") {
+    const id = Number(url.pathname.split("/").pop());
+    if (!wotState.accounts.some((a) => a.id === id)) return respond(404, { detail: { code: "not_found", message: "Účet nenalezen." } });
+    wotState.accounts = wotState.accounts.filter((a) => a.id !== id);
+    return respond(200, { accounts: wotAccounts() }, 150);
+  }
   if (url.pathname === "/wot/mastery/refresh" && req.method === "POST") {
     // první obnova „najde“ M na IS-3 → milník čekající na replay (jako wot_mastery_service._record_ace)
     const is3 = wotState.mastery.find((r) => r.tank_id === 3);
