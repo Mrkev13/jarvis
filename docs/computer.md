@@ -120,5 +120,15 @@ Napájení běží přes časovač v aplikaci (okamžitá akce počká 3 s na na
   Zapnout, vypnout a změnit složku jde v okně aplikace. Přepínač v Hubu by potřeboval nový druh příkazu (migrace
   CHECK constraintu), proto není.
 
+## Postavička na ploše (MRK-17)
+
+Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy navrchu, bez tlačítka na hlavním panelu.
+- Výraz a bublinu počítá `agent-core/src/mascot.rs` ze stavu agenta (čistá logika s testy). Okno si ho čte
+  příkazem `mascot_state`.
+- Klik otevře `<adresa Hubu>/ai` (`open_hub`). Adresa je jen z místního nastavení, Hub ji poslat nemůže.
+- Ve hře a na celé obrazovce se postavička skryje (`system::fullscreen_busy`).
+- Hub zatím nic nového nevystavuje: postavička ukazuje jen stav a události agenta (příkazy, replaye, časovač).
+  Upozornění z Hubu (připomínky, nové M-ko) by potřebovala endpoint pro agenta a jsou navazující krok.
+
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`), testy
 `backend/tests/test_computer_devices.py`, `backend/tests/test_computer_ai.py`.

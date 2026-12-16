@@ -42,6 +42,14 @@ pub struct AgentConfig {
     /// vlastní složka replayů (jinak `replays` vedle WorldOfTanks.exe)
     #[serde(default)]
     pub replays_dir: Option<String>,
+    /// MRK-17: postavička Jarvise na ploše (výchozí zapnuto), uložená pozice a adresa Hubu pro prohlížeč
+    #[serde(default = "default_true")]
+    pub mascot_enabled: bool,
+    #[serde(default)]
+    pub mascot_pos: Option<(i32, i32)>,
+    /// prázdné = adresa API bez portu (`https://server:8443` → `https://server`)
+    #[serde(default)]
+    pub hub_web_url: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -58,6 +66,9 @@ impl Default for AgentConfig {
             paused: false,
             replays_enabled: true,
             replays_dir: None,
+            mascot_enabled: true,
+            mascot_pos: None,
+            hub_web_url: None,
         }
     }
 }
@@ -130,6 +141,26 @@ impl AgentConfig {
             serde_json::to_vec_pretty(self).expect("config serializes"),
         )?;
         std::fs::rename(tmp, path)
+    }
+
+    /// MRK-17: adresa Hubu v prohlížeči (klik na postavičku). Z nastavení, jinak adresa API bez portu.
+    pub fn web_url(&self) -> Option<String> {
+        if let Some(url) = self
+            .hub_web_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
+            return Some(url.trim_end_matches('/').to_string());
+        }
+        let api = self.hub_url.trim().trim_end_matches('/');
+        let (scheme, rest) = api.split_once("://")?;
+        let host = rest.split('/').next()?;
+        let host = match host.rsplit_once(':') {
+            Some((h, port)) if !h.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
+            _ => host,
+        };
+        (!host.is_empty()).then(|| format!("{scheme}://{host}"))
     }
 
     pub fn app(&self, id: &str) -> Option<&AppEntry> {
@@ -238,6 +269,27 @@ mod tests {
             bad,
         ]);
         assert_eq!(apps.len(), 1);
+    }
+
+    #[test]
+    fn web_url_from_api_or_setting() {
+        let mut cfg = AgentConfig {
+            hub_url: "https://server.example.ts.net:8443".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.web_url().as_deref(),
+            Some("https://server.example.ts.net")
+        );
+        cfg.hub_url = "http://localhost:8000/".into();
+        assert_eq!(cfg.web_url().as_deref(), Some("http://localhost"));
+        cfg.hub_web_url = Some(" https://hub.example/ ".into());
+        assert_eq!(cfg.web_url().as_deref(), Some("https://hub.example"));
+        assert_eq!(AgentConfig::default().web_url(), None);
+        assert!(
+            AgentConfig::default().mascot_enabled,
+            "postavička je ve výchozím stavu zapnutá"
+        );
     }
 
     #[test]

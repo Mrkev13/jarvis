@@ -104,6 +104,14 @@ function renderReplays(v) {
   $("replays-info").textContent = parts.join(" ") || "Nahrají se jen replaye z nových bitev, starší ne.";
 }
 
+// MRK-17: postavička na ploše
+let webUrlTouched = false;
+function renderMascot(v) {
+  $("mascot-enabled").checked = v.mascot_enabled;
+  if (!webUrlTouched) $("web-url").value = v.hub_web_url_setting || "";
+  $("web-url-info").textContent = v.hub_web_url ? `Klik na Jarvise otevře ${v.hub_web_url}/ai` : "Adresa se doplní po spárování.";
+}
+
 async function refresh() {
   let v;
   try {
@@ -139,6 +147,7 @@ async function refresh() {
   $("power-label").textContent = powerLabel(v.state.pending_power);
   $("autostart").checked = v.autostart;
   renderReplays(v);
+  renderMascot(v);
   renderApps(v.apps);
   renderRecent(v.state.recent);
   $("version").textContent = `Verze ${v.version}`;
@@ -178,6 +187,14 @@ $("replays-form").addEventListener("submit", (e) => {
   e.preventDefault();
   act(() => invoke("set_replays", { enabled: $("replays-enabled").checked, dir: $("replays-dir").value }), "Složka uložena.")
     .then(() => { replaysDirTouched = false; });
+});
+$("mascot-enabled").addEventListener("change", (e) =>
+  act(() => invoke("set_mascot", { enabled: e.target.checked, webUrl: $("web-url").value })));
+$("web-url").addEventListener("input", () => { webUrlTouched = true; });
+$("mascot-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act(() => invoke("set_mascot", { enabled: $("mascot-enabled").checked, webUrl: $("web-url").value }), "Adresa uložena.")
+    .then(() => { webUrlTouched = false; });
 });
 $("autostart").addEventListener("change", (e) => act(() => invoke("set_autostart", { enabled: e.target.checked })));
 $("app-form").addEventListener("submit", (e) => {
