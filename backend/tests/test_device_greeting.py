@@ -74,3 +74,8 @@ class GreetingApiTestCase(unittest.TestCase):
         with patch("time_utils.utc_now", return_value=night), patch("today_service.utc_now", return_value=night):
             body = agent.get("/device/agent/greeting", headers=auth).json()
         self.assertEqual(body, {"date": "2026-12-17", "text": None})
+
+    def test_revoked_device_gets_no_greeting(self):
+        agent, device_id, auth = self._pair()
+        self.assertEqual(self.client.post(f"/devices/{device_id}/revoke").status_code, 200)
+        self.assertEqual(agent.get("/device/agent/greeting", headers=auth).status_code, 401)
