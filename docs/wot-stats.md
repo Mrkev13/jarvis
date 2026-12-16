@@ -30,6 +30,18 @@ Jedna veličina = jeden graf (různá měřítka, nikdy dvě osy): hodnocení, k
 mění skokem při synchronizaci), bitvy po dnech (sloupce). Jedna barva řady (`#d28e05`, dataviz validace na
 tmavém povrchu), tooltip při najetí / dotyku, tabulka pod každým grafem.
 
+## Týdenní report (MRK-165)
+
+V neděli od 20:00 (Europe/Prague) založí hodinový krok WoT `wot weekly report` jedno oznámení „Týden ve WoT“
+(`wot_weekly_report`, klíč `wot_weekly:<pondělí>` = nejvýš jedno za týden). Jde do zvonečku a přes Web Push,
+pokud `WOT_WEEKLY_PUSH` není vypnuté. Obsah je spočítaný ze stejných dat jako období „Týden“, bez AI:
+
+- bitvy, % výher a průměrný damage za každý účet, který v týdnu hrál, a jeho nejlepší tank;
+- nová M-ka (milníky s odznakem M odehrané v posledních 7 dnech);
+- změna kreditů, zlata a Free XP hlavního účtu.
+
+Týden bez jediné bitvy nic nepošle. Kód: `backend/wot_weekly_report.py`, testy `test_wot_weekly_report.py`.
+
 ## Později
 
 WN8 – Wargaming API ho nedává; potřebuje komunitní tabulku očekávaných hodnot (samostatný issue).
