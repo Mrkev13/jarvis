@@ -299,6 +299,19 @@ function devicesInitial() {
 }
 let devicesState = devicesInitial();
 
+// MRK-164: čas v aplikacích z PC – 7 dní, dnes = poslední den, týden se počítá jen z ukázkových hodnot
+function mockAppTime() {
+  const mins = [[95, 20], [0, 0], [140, 35], [60, 0], [210, 45], [30, 15], [85, 25]]; // [WoT, Discord]
+  const days = mins.map(([wot, discord], i) => {
+    const d = new Date(Date.now() - (6 - i) * 86400000);
+    const apps = [{ name: "World of Tanks", minutes: wot }, { name: "Discord", minutes: discord }].filter((a) => a.minutes > 0);
+    return { date: d.toISOString().slice(0, 10), minutes: wot + discord, apps };
+  });
+  const week = { minutes: 0, apps: [{ name: "World of Tanks", minutes: 325 }, { name: "Discord", minutes: 85 }] };
+  week.minutes = week.apps.reduce((a, x) => a + x.minutes, 0);
+  return { days, today: { minutes: days[6].minutes, apps: days[6].apps }, week };
+}
+
 function devicesView() {
   const now = new Date().toISOString();
   for (const d of devicesState.devices) {
@@ -1026,7 +1039,7 @@ createServer(async (req, res) => {
   if (url.pathname === "/wot/grinds/completed" && req.method === "GET") return respond(200, wotState.completed);
   // MRK-157: Počítač – stavová simulace spárovaného PC (tvar backend/modules/computer service.list_devices)
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
-  if (url.pathname === "/devices" && req.method === "GET") return respond(200, { devices: devicesView() }, 120);
+  if (url.pathname === "/devices" && req.method === "GET") return respond(200, { devices: devicesView(), app_time: mockAppTime() }, 120);
   if (url.pathname === "/devices/pairing-code" && req.method === "POST") {
     return respond(200, { code: "K7PX-M2QA", expires_at: new Date(Date.now() + 10 * 60000).toISOString() }, 150);
   }

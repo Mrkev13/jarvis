@@ -18,7 +18,7 @@ from pydantic import BaseModel
 import database
 import device_replay_bridge
 from auth_service import client_ip
-from modules.computer import service
+from modules.computer import app_time, service
 from time_utils import utc_now
 
 AGENT_PREFIX = "/device/agent"
@@ -64,7 +64,7 @@ def devices_list():
     def go(db):
         now = utc_now()
         service.expire_stale(db, now)
-        return {"devices": service.list_devices(db, now)}
+        return {"devices": service.list_devices(db, now), "app_time": app_time.summary(db, now)}
     return _run(go)
 
 

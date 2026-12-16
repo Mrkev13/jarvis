@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capitalize, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
+import { capitalize, codeMinutesLeft, dayShares, durationLabel, shortDayLabel, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
 
 const sp = (x) => x.replace(/\s/g, " ");
 
@@ -50,4 +50,13 @@ test("replays label", () => {
   assert.match(replaysLabel({ replays_enabled: false }), /vypnuté/);
   assert.match(replaysLabel({ replays_enabled: true, replays_uploaded: 0 }), /samy nahrají/);
   assert.match(replaysLabel({ replays_enabled: true, replays_uploaded: 3 }), /zatím 3/);
+});
+
+test("MRK-164: app time labels and bar shares", () => {
+  assert.deepEqual([0, 45, 60, 130].map(durationLabel), ["0 min", "45 min", "1 h", "2 h 10 min"]);
+  assert.equal(shortDayLabel("2026-12-14"), "po 14. 12.");
+  assert.equal(shortDayLabel("2026-12-20"), "ne 20. 12.");
+  const day = (date, minutes) => ({ date, minutes, apps: [] });
+  assert.deepEqual(dayShares([day("2026-12-14", 30), day("2026-12-15", 120), day("2026-12-16", 0)]), [0.25, 1, 0]);
+  assert.deepEqual(dayShares([day("2026-12-14", 0)]), [0]);
 });

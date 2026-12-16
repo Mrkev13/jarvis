@@ -4,6 +4,8 @@
   `revoked_at` (token okamžitě přestane platit); řádek se nemaže – příkazy na něj odkazují (historie).
 - `DevicePairingCode` – jednorázový párovací kód (v DB jen hash), platí 10 minut, použije se jednou.
 - `DeviceCommand` – potvrzený příkaz pro počítač s krátkou platností; agent si ho vyzvedne a nahlásí výsledek.
+- `DeviceAppSession` (MRK-164, migrace 0039) – interval, kdy na PC běžela aplikace ze seznamu (ze změn `running`
+  v heartbeatu, ne každý heartbeat). Z intervalů se počítá čas ve hrách za den a týden.
 """
 from __future__ import annotations
 
@@ -63,3 +65,19 @@ class DeviceCommand(Base):
     completed_at = Column(DateTime, nullable=True)
     result_message = Column(String(300), nullable=True)
     user_context = Column(String(20), nullable=True)
+
+
+class DeviceAppSession(Base):
+    __tablename__ = "device_app_sessions"
+    __table_args__ = (
+        Index("ix_device_app_sessions_device_open", "device_id", "ended_at"),
+        Index("ix_device_app_sessions_started", "started_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False)
+    app_id = Column(String(40), nullable=False)
+    app_name = Column(String(80), nullable=False)
+    started_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)  # poslední heartbeat, kdy aplikace ještě běžela
+    ended_at = Column(DateTime, nullable=True)       # None = běží (nebo PC zmlklo a interval zavře další heartbeat)

@@ -20,11 +20,11 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { cx } from "@/lib/ui";
 import {
-  DELAY_OPTIONS, POWER_LABELS, capitalize, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
+  DELAY_OPTIONS, POWER_LABELS, capitalize, dayShares, durationLabel, shortDayLabel, type AppTime, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
   runningNames, timeLabel, uptimeLabel, type Device, type PairingCode, type PowerAction,
 } from "./lib";
 
-type DevicesResponse = { devices: Device[] };
+type DevicesResponse = { devices: Device[]; app_time?: AppTime };
 
 /**
  * Počítač (MRK-157): spárovaná PC s aplikací „Jarvis pro PC“ (desktop/). Stav, spuštění aplikace ze seznamu PC,
@@ -91,9 +91,61 @@ export default function ComputerPage() {
           {devices.map((d) => (
             <DeviceCard key={d.id} device={d} onChanged={() => void res.reload()} onNotice={setNotice} />
           ))}
+          {res.data?.app_time ? <AppTimeCard time={res.data.app_time} /> : null}
         </div>
       )}
     </ContentContainer>
+  );
+}
+
+/**
+ * MRK-164: kolik času běžely aplikace ze seznamu PC (hry) – dnes, tento týden a posledních 7 dní. Počítá backend
+ * z intervalů heartbeatu (výpadek PC se nepočítá), bez AI.
+ */
+function AppTimeCard({ time }: { time: AppTime }) {
+  const shares = dayShares(time.days);
+  const empty = time.week.minutes === 0 && time.days.every((d) => d.minutes === 0);
+  return (
+    <Card data-app-time="">
+      <CardHeader title="Čas v aplikacích" description="Jak dlouho na PC běžely aplikace ze seznamu (hry). Vypnuté PC se nepočítá." />
+      {empty ? (
+        <p className="mt-3 text-sm text-ink-2" data-app-time-empty="">
+          Zatím nic – čas se začne počítat, jakmile na spárovaném PC poběží aplikace ze seznamu.
+        </p>
+      ) : (
+        <>
+          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-[var(--radius-control)] border border-line-subtle bg-surface-2 p-3">
+              <dt className="text-xs text-ink-muted">Dnes</dt>
+              <dd className="mt-1 font-display text-xl font-semibold tabular-nums text-ink" data-app-time-today="">{durationLabel(time.today.minutes)}</dd>
+            </div>
+            <div className="rounded-[var(--radius-control)] border border-line-subtle bg-surface-2 p-3">
+              <dt className="text-xs text-ink-muted">Tento týden</dt>
+              <dd className="mt-1 font-display text-xl font-semibold tabular-nums text-ink" data-app-time-week="">{durationLabel(time.week.minutes)}</dd>
+            </div>
+          </dl>
+          {time.week.apps.length ? (
+            <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-2" aria-label="Tento týden podle aplikací" data-app-time-apps="">
+              {time.week.apps.slice(0, 6).map((a) => (
+                <li key={a.name}><span className="text-ink">{a.name}</span> <span className="tabular-nums">{durationLabel(a.minutes)}</span></li>
+              ))}
+            </ul>
+          ) : null}
+          <ul className="mt-4 space-y-1.5 text-sm" aria-label="Posledních 7 dní" data-app-time-days="">
+            {time.days.map((d, i) => (
+              <li key={d.date} className="grid grid-cols-[4.5rem_1fr_5.5rem] items-center gap-2"
+                title={d.apps.map((a) => `${a.name} ${durationLabel(a.minutes)}`).join(", ") || undefined}>
+                <span className="text-xs text-ink-muted">{shortDayLabel(d.date)}</span>
+                <span className="h-2 rounded-full bg-surface-2" aria-hidden="true">
+                  <span className="block h-2 rounded-full bg-accent" style={{ width: `${Math.round(shares[i] * 100)}%` }} />
+                </span>
+                <span className="text-right tabular-nums text-ink-2">{d.minutes ? durationLabel(d.minutes) : "–"}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
   );
 }
 
