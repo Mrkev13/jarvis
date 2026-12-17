@@ -19,8 +19,16 @@ ukazuje, jestli změna výběru pomohla obecně, ne jen na jednom opraveném př
 - `recall` – podíl vzpomínek z `must`, které se vybraly;
 - `violation_rate` – podíl vzpomínek z `must_not`, které se vybraly (nemají).
 
-`baseline` v datech = dnešní stav. Test padá, když `passed` nebo `recall` klesne, nebo `violation_rate` stoupne.
-Zlepšení se zapíše posunem `baseline` v tomtéž PR.
+`baseline` v datech = dnešní stav a `cases` = z kolika případů se počítala. Test (`baseline_problems`) rozlišuje
+dvě situace:
+
+- **Změna sady** (jiný počet případů v části než `baseline.cases`): test spadne se zprávou „přepočítej baseline“
+  a novými hodnotami. Baseline se přepočítá v tomtéž commitu a v PR se uvedou staré i nové hodnoty.
+- **Změna výběru** (stejná sada): baseline se nesmí zhoršit. Test padá, když `passed` nebo `recall` klesne, nebo
+  `violation_rate` stoupne. Zlepšení se zapíše posunem `baseline` v tomtéž PR.
+
+Případy s `known_gap` se do metrik **počítají** (rozhodnutí MRK-116). Metriky tak ukazují skutečný stav výběru
+a oprava mezery je vidět jako zlepšení. Že mezera pořád trvá, hlídá samostatně `test_known_gaps_are_still_gaps`.
 
 ## Přidání případu
 
@@ -28,7 +36,11 @@ Zlepšení se zapíše posunem `baseline` v tomtéž PR.
    (MRK-60).
 2. Chybí-li vzpomínka, přidej ji do `memories` (unikátní `id`).
 3. Nový případ jde **nejdřív do `holdout`**; do `tune` se přesouvá jen při vědomém ladění.
-4. Když dnes neprojde, označ ho `known_gap` s důvodem a nech baseline beze změny.
+4. Když dnes neprojde, označ ho `known_gap` s důvodem.
+5. Přepočítej baseline dané části: spusť test, ze zprávy „přepočítej baseline“ (nebo z řádku `MEMORY_SELECTION`)
+   opiš nové `cases`, `passed`, `recall` a `violation_rate` do `baseline` a do PR napiš staré → nové hodnoty.
+   Případ s `known_gap` metriky sníží – to je v pořádku, je to nová informace, ne regrese výběru.
+   Ukázku postupu hlídá `test_adding_a_known_gap_case_follows_the_documented_procedure`.
 
 ## Známé mezery (stav 2026-11-15)
 

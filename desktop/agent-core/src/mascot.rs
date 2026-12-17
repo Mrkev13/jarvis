@@ -8,6 +8,9 @@ use crate::agent::AgentState;
 /// Jak dlouho po události (příkaz, replay) se ukazuje bublina.
 pub const BUBBLE_SECONDS: u64 = 8;
 const BUBBLE_MAX: usize = 90;
+/// MRK-163: ranní pozdrav je delší a čte se déle než potvrzení příkazu.
+pub const GREETING_SECONDS: u64 = 40;
+const GREETING_MAX: usize = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,15 +32,19 @@ pub struct MascotView {
 }
 
 fn short(text: &str) -> String {
-    let t: String = text.chars().take(BUBBLE_MAX).collect();
-    if text.chars().count() > BUBBLE_MAX {
+    cut(text, BUBBLE_MAX)
+}
+
+fn cut(text: &str, max: usize) -> String {
+    let t: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
         format!("{t}…")
     } else {
         t
     }
 }
 
-/// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, jinak klid.
+/// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak ranní pozdrav, jinak klid.
 pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> MascotView {
     if !paired {
         return MascotView {
@@ -81,6 +88,17 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
             mood: Mood::Thinking,
             bubble: Some(format!("{} za {when}", action.label())),
             title: "Jarvis – běží časovač napájení".into(),
+        };
+    }
+    let greeting = state
+        .greeting
+        .as_ref()
+        .filter(|(_, at)| now_unix.saturating_sub(*at) <= GREETING_SECONDS);
+    if let Some((text, _)) = greeting {
+        return MascotView {
+            mood: Mood::Success,
+            bubble: Some(cut(text, GREETING_MAX)),
+            title: "Jarvis – přehled dne".into(),
         };
     }
     if paused {
@@ -193,5 +211,34 @@ mod tests {
             at_unix: 5,
         });
         assert!(view(&long, true, false, 5).bubble.unwrap().ends_with('…'));
+    }
+
+    #[test]
+    fn greeting_shows_after_events_and_fades() {
+        let mut st = connected();
+        st.greeting = Some(("Dobré ráno. Dnes: 08:00 Matika.".into(), 1000));
+        let v = view(&st, true, false, 1010);
+        assert_eq!(v.mood, Mood::Success);
+        assert_eq!(v.bubble.as_deref(), Some("Dobré ráno. Dnes: 08:00 Matika."));
+        assert_eq!(
+            view(&st, true, false, 1000 + GREETING_SECONDS + 1).bubble,
+            None
+        );
+        // čerstvý příkaz a časovač napájení mají přednost
+        st.recent.push_front(event(true, 1005));
+        assert_eq!(
+            view(&st, true, false, 1006).bubble.as_deref(),
+            Some("Spuštěno")
+        );
+        st.pending_power = Some((PowerAction::Lock, 30));
+        assert_eq!(
+            view(&st, true, false, 1020).bubble.as_deref(),
+            Some("Zamknutí za 30 s")
+        );
+        // dlouhý pozdrav se zkrátí víc než na 90 znaků
+        let mut long = connected();
+        long.greeting = Some(("a".repeat(300), 0));
+        let b = view(&long, true, false, 0).bubble.unwrap();
+        assert!(b.ends_with('…') && b.chars().count() == GREETING_MAX + 1);
     }
 }

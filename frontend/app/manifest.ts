@@ -17,5 +17,11 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
     ],
+    // MRK-167: rychlé akce (dlouhé podržení ikony na Androidu). Akce na PC se nepošle sama – stránka ji nechá potvrdit.
+    shortcuts: [
+      { name: "Zamknout PC", short_name: "Zamknout PC", url: "/devices?akce=zamknout", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+      { name: "Pusť World of Tanks", short_name: "Pusť WoT", url: "/devices?akce=wot", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+      { name: "Stav serveru", short_name: "Stav serveru", url: "/server", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+    ],
   };
 }

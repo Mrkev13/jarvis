@@ -135,3 +135,25 @@ export function dayShares(days: AppTime["days"]): number[] {
   const max = Math.max(0, ...days.map((d) => d.minutes));
   return days.map((d) => (max > 0 ? d.minutes / max : 0));
 }
+
+/**
+ * MRK-167: rychlá akce ze zkratky na ploše telefonu (`/devices?akce=zamknout|wot`). Nic se nepošle samo – stránka
+ * ukáže potvrzovací dialog. PC: první online, jinak první spárované. WoT: aplikace `wot`, jinak podle názvu.
+ */
+export type QuickActionKind = "zamknout" | "wot";
+export type QuickAction =
+  | { ok: true; kind: QuickActionKind; device: Device; app?: DeviceApp; title: string; confirmLabel: string }
+  | { ok: false; message: string };
+
+export function quickAction(param: string | null, devices: Device[]): QuickAction | null {
+  if (param !== "zamknout" && param !== "wot") return null;
+  const device = devices.find((d) => d.online) ?? devices[0];
+  if (!device) return { ok: false, message: "Rychlá akce: žádný spárovaný počítač." };
+  if (!device.online) return { ok: false, message: `Rychlá akce: počítač „${device.name}“ je offline.` };
+  if (param === "zamknout") {
+    return { ok: true, kind: param, device, title: `Zamknout počítač „${device.name}“?`, confirmLabel: "Zamknout" };
+  }
+  const app = device.apps.find((a) => a.id === "wot") ?? device.apps.find((a) => /world of tanks/i.test(a.name));
+  if (!app) return { ok: false, message: `Rychlá akce: na „${device.name}“ není World of Tanks v seznamu aplikací.` };
+  return { ok: true, kind: param, device, app, title: `Spustit ${app.name} na „${device.name}“?`, confirmLabel: "Spustit" };
+}

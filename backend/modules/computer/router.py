@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 import database
+import device_greeting_bridge
 import device_replay_bridge
 from auth_service import client_ip
 from modules.computer import app_time, service
@@ -178,6 +179,15 @@ def agent_heartbeat(body: HeartbeatBody, token: str = Depends(require_device)):
     def go(db):
         service.heartbeat(db, _device(db, token), body.status, body.apps, body.agent_version)
         return {"ok": True, "server_time": utc_now().isoformat() + "Z"}
+    return _run(go)
+
+
+@agent_router.get("/greeting")
+def agent_greeting(token: str = Depends(require_device)):
+    """MRK-163: krátký pozdrav pro bublinu postavičky (jednou denně, agent si hlídá datum sám)."""
+    def go(db):
+        _device(db, token)
+        return device_greeting_bridge.greeting(db)
     return _run(go)
 
 

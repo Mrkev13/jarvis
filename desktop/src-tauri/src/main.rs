@@ -17,6 +17,7 @@ use agent_core::agent::{
 };
 use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
+use agent_core::greeting::GreetingTracker;
 use agent_core::mascot::{self, MascotView};
 use agent_core::protocol::PairRequest;
 use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
@@ -111,10 +112,12 @@ fn agent_loop(shared: Arc<Shared>) {
     let mut current_session = u64::MAX;
     let mut watcher = ReplayWatcher::default();
     let mut next_replay_scan = Instant::now();
+    let mut greeting = GreetingTracker::default();
     loop {
         let session = *lock(&shared.session);
         if session != current_session {
             agent.reset(); // dávka i výsledky staré relace (jiný token / pauza) se zahodí
+            greeting.reset();
             current_session = session;
             failures = 0;
         }
@@ -131,6 +134,9 @@ fn agent_loop(shared: Arc<Shared>) {
         if Instant::now() >= next_replay_scan {
             next_replay_scan = Instant::now() + REPLAY_SCAN_EVERY;
             scan_replays(&shared, &cfg, &hub, &mut watcher, &mut agent, session);
+        }
+        if cfg.mascot_enabled {
+            greet(&shared, &cfg, &hub, &mut greeting);
         }
         match agent.tick(
             &hub,
@@ -151,6 +157,20 @@ fn agent_loop(shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// MRK-163: ranní pozdrav – jednou denně bublina s přehledem dne z Hubu. Chyba se jen přeskočí (zkusí se za 5 min),
+/// spojení hlídá hlavní smyčka.
+fn greet(shared: &Shared, cfg: &AgentConfig, hub: &HttpHub, tracker: &mut GreetingTracker) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let Ok(Some(due)) = tracker.poll(hub, cfg.last_greeting_date.as_deref(), now) else {
+        return;
+    };
+    lock(&shared.state).greeting = Some((due.text, now));
+    let _ = shared.update_config(|c| c.last_greeting_date = Some(due.date));
 }
 
 /// MRK-158: jedno prohledání složky replayů (každých 20 s mezi obrátkami agenta). Nahrává jen pro aktuální relaci.
