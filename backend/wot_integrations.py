@@ -16,6 +16,7 @@ from wot_accounts_router import router as accounts_router
 from wot_mastery_router import router as mastery_router
 from wot_stats_router import router as stats_router
 import wot_stats_service
+import wot_weekly_report
 from text_utils import format_date_cz, format_num_cz, join_parts
 from time_utils import to_local
 
@@ -173,6 +174,7 @@ INTEGRATIONS = ModuleIntegrations(
                        build=context_wot, covered_tools=("get_wot_resources", "get_wot_grinds"), name_hints=tank_names),
     ),
     hourly=(ScheduledStep("wot mastery sync", hourly_mastery),  # MRK-146: každou hodinu (nejvýš 1× za 50 min), bez klíčů nic
-            ScheduledStep("wot resources sync", hourly_resources)),  # MRK-105: jen s propojeným účtem
+            ScheduledStep("wot resources sync", hourly_resources),  # MRK-105: jen s propojeným účtem
+            ScheduledStep("wot weekly report", wot_weekly_report.weekly_report)),  # MRK-165: neděle večer, po syncu
     routers=(mastery_router, account_router, stats_router, accounts_router),
 )

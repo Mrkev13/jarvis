@@ -42,12 +42,13 @@ class EnvConfigTestCase(unittest.TestCase):
             self.assertTrue(weekly_review_service.review_enabled())
             self.assertIs(env_bool("DAILY_BRIEFING_ENABLED", False), True)
         with patch.dict(os.environ, {"DAILY_BRIEFING_PUSH": "off", "WEEKLY_REVIEW_PUSH": "0", "OPS_ALERT_PUSH": "no",
-                                     "ATTENDANCE_PUSH": "false"}):
+                                     "ATTENDANCE_PUSH": "false", "WOT_WEEKLY_PUSH": "off"}):
             self.assertEqual(delivery_service.deliverable_types(), ("reminder",))
         with patch.dict(os.environ, {"DAILY_BRIEFING_PUSH": "", "WEEKLY_REVIEW_PUSH": "", "OPS_ALERT_PUSH": "",
-                                     "ATTENDANCE_PUSH": ""}):
-            self.assertEqual(delivery_service.deliverable_types(),  # MRK-57 ops alerts, MRK-149 docházka
-                             ("reminder", "daily_briefing", "weekly_review", "ops_alert", "attendance_prompt"))
+                                     "ATTENDANCE_PUSH": "", "WOT_WEEKLY_PUSH": ""}):
+            self.assertEqual(delivery_service.deliverable_types(),  # MRK-57 ops alerts, MRK-149 docházka, MRK-165 WoT
+                             ("reminder", "daily_briefing", "weekly_review", "ops_alert", "attendance_prompt",
+                              "wot_weekly_report"))
 
 
 if __name__ == "__main__":
