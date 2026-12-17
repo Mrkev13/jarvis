@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 import wot_mastery_service
 import wot_wargaming
 from activity_service import log_activity
-from models import WotAccount, WotAccountSnapshot, WotTankSnapshot, WotVehicleMastery
+from models import WotAccount, WotAccountMastery, WotAccountSnapshot, WotTankSnapshot
 from time_utils import utc_now
 
 MAX_EXTRA_ACCOUNTS = 3
@@ -60,7 +60,7 @@ def remove(db: Session, account_id: int, *, user_context: str = "manual") -> Non
     a = db.get(WotAccount, account_id)
     if a is None:
         raise AccountsError(404, "not_found", "Účet nenalezen.")
-    for model in (WotVehicleMastery, WotTankSnapshot, WotAccountSnapshot):
+    for model in (WotAccountMastery, WotTankSnapshot, WotAccountSnapshot):
         db.query(model).filter(model.account_ref == a.id).delete(synchronize_session=False)
     nickname = a.nickname
     db.delete(a)

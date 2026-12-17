@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
 
+from sqlalchemy import and_, or_
 from sqlalchemy import update as _sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -76,6 +77,15 @@ def deliverable_types() -> tuple[str, ...]:
     if env_bool("WOT_WEEKLY_PUSH", True):
         types.append("wot_weekly_report")  # MRK-165: týden ve WoT v neděli večer (spočítané, bez AI)
     return tuple(types)
+
+
+def watch_push_rules(db: Session) -> set[str]:
+    """MRK-170: pravidla Proactive Engine, jejichž důležitá upozornění jdou ven (WATCH_ALERT_PUSH vypne všechna)."""
+    if not env_bool("WATCH_ALERT_PUSH", True):
+        return set()
+    import proactive_engine
+
+    return proactive_engine.pushable_rule_ids(db)
 
 
 def external_delivery_enabled() -> bool:
@@ -306,24 +316,46 @@ def notification_message(n: Notification) -> dict:
     return msg
 
 
+def push_since(n: Notification) -> datetime:
+    """Od kdy je upozornění „čerstvé“ pro push: vznik, eskalace závažnosti (`raised_at`, MRK-170) nebo konec
+    odložení – podle toho, co nastalo nejpozději. Stáří pro ENQUEUE_LOOKBACK i MAX_AGE se počítá odsud."""
+    since = max(n.created_at, n.raised_at or n.created_at)
+    if n.snoozed_until is not None and n.snoozed_until > since:
+        since = n.snoozed_until
+    return since
+
+
 def enqueue_deliveries(db: Session, providers: list[DeliveryProvider], now: datetime | None = None) -> int:
     """Pro nedávné nevyřešené reminder notifikace založí chybějící doručení. Idempotentní (unikátní klíč)."""
     if not providers:
         return 0
     now = now or utc_now()
-    notes = (
-        db.query(Notification)
-        .filter(Notification.notification_type.in_(deliverable_types()), Notification.resolved == False,  # noqa: E712
-                Notification.created_at >= now - ENQUEUE_LOOKBACK)
-        .order_by(Notification.id)
-        .all()
-    )
+    wanted = Notification.notification_type.in_(deliverable_types())
+    watch_rules = watch_push_rules(db)
+    if watch_rules:
+        # MRK-170: důležitá upozornění pravidel Proactive Engine se zapnutým pushem
+        wanted = or_(wanted, and_(Notification.rule_id.in_(sorted(watch_rules)), Notification.severity == "important"))
+    lookback = now - ENQUEUE_LOOKBACK
+    notes = [
+        n for n in (
+            db.query(Notification)
+            .filter(wanted, Notification.resolved == False,  # noqa: E712
+                    or_(Notification.snoozed_until.is_(None), Notification.snoozed_until <= now),
+                    or_(Notification.expires_at.is_(None), Notification.expires_at > now),
+                    # hrubé síto v SQL, přesně podle push_since níže (eskalace / konec odložení)
+                    or_(Notification.created_at >= lookback, Notification.raised_at >= lookback,
+                        Notification.snoozed_until >= lookback))
+            .order_by(Notification.id)
+            .all()
+        )
+        if push_since(n) >= lookback
+    ]
     created = 0
     for provider in providers:
         targets = provider.targets(db)
         for n in notes:
             for target_id, since in targets:
-                if since is not None and n.created_at < since:
+                if since is not None and push_since(n) < since:
                     continue  # zařízení se přihlásilo až po zaznění → staré připomínky na něj neposílat
                 key = f"{n.dedupe_key}|{provider.channel}|{target_id}"[:250]
                 if db.query(Delivery.id).filter(Delivery.dedupe_key == key).first():
@@ -373,7 +405,16 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
     if n is None or n.resolved:
         _finish(db, d, "skipped", now, error="notification_resolved")  # uživatel už vyřídil v aplikaci
         return "skipped"
-    if n.created_at and now - n.created_at > MAX_AGE:
+    if n.snoozed_until is not None and n.snoozed_until > now:
+        # MRK-170: odloženo až po založení doručení → pokus posunout na konec odložení (pak se znovu ověří)
+        d.next_attempt_at = n.snoozed_until
+        db.commit()
+        return "postponed"
+    if n.expires_at is not None and n.expires_at <= now:
+        # platnost upozornění odložení neprodlužuje (review #158) – nezávisle na čerstvosti pro push
+        _finish(db, d, "skipped", now, error="expired")
+        return "skipped"
+    if n.created_at and now - push_since(n) > MAX_AGE:
         _finish(db, d, "skipped", now, error="expired")
         return "skipped"
     provider = providers.get(d.channel)
@@ -421,7 +462,7 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
 def process_deliveries(db: Session, providers: list[DeliveryProvider], now: datetime | None = None) -> dict:
     now = now or utc_now()
     stats = {"recovered": _recover_stale_sending(db, now), "sent": 0, "retry": 0, "failed": 0, "skipped": 0,
-             "errors": 0}
+             "postponed": 0, "errors": 0}
     by_channel = {p.channel: p for p in providers}
     ids = [
         did for (did,) in db.query(Delivery.id)

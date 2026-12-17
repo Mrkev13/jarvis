@@ -43,7 +43,9 @@ Hlavní účet je v env `WOT_NICKNAME`. Další účty (nejvýš 3) se přidají
 po bitvách, osobní hodnocení). Kredity a zlato zůstávají u hlavního účtu (propojení MRK-105 je jedno).
 
 - Tabulka `wot_accounts` (migrace `0038_wot_accounts`), datové tabulky mají `account_ref`: `0` = hlavní účet,
-  jinak `wot_accounts.id`. Stávající řádky patří hlavnímu účtu.
+  jinak `wot_accounts.id`. Stávající řádky patří hlavnímu účtu. Odznaky tanků: hlavní účet v `wot_vehicle_mastery`
+  (unikát `tank_id`), další účty ve `wot_account_mastery` (unikát účet + tank); tabulku vybírá
+  `wot_mastery_service.mastery_model` (MRK-173 – produkční migrace musí být jen aditivní, unikát se neměnil).
 - Přidání ověří přezdívku přes `account/list` (přesná shoda) a hned udělá výchozí synchronizaci (stará M bez milníků).
   Pak se účet synchronizuje každou hodinu spolu s hlavním (`sync_all`); chyba API se uloží k účtu a přepínač ji ukáže.
 - Nové M na dalším účtu je milník jako u hlavního (poznámka „Účet: …“) a počítá se do cíle „M-ka celkem“.

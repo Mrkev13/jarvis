@@ -11,6 +11,7 @@ from modules.computer import app_time, service
 from modules.computer.models import Device
 from modules.computer.router import agent_router, router
 from modules.computer.service import EVENTS
+from modules.computer.watch import GAMING_BEFORE_EXAM_RULE
 from time_utils import utc_now
 
 # „Co se změnilo“: párování / odvolání PC a výsledky příkazů
@@ -58,6 +59,7 @@ INTEGRATIONS = ModuleIntegrations(
     changes=(CHANGES,),
     context=(ContextSection("computer", KEYWORDS, order=95, build=context_computer),),
     routers=(router, agent_router),
+    watch_rules=(GAMING_BEFORE_EXAM_RULE,),  # MRK-171: zkoušky přes core bridge exam_watch_bridge
 )
 
 __all__ = ["EVENTS", "INTEGRATIONS"]

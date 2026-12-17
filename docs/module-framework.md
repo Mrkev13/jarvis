@@ -26,7 +26,7 @@ Related: [module-feature-flags.md](module-feature-flags.md) (flags, runtime stat
 
 | File | Role |
 |---|---|
-| `backend/module_contracts.py` | Typed contribution dataclasses (`SearchSource`, `TodaySource`, `EntityRef`, `DashboardSection`, `ContextSection`, `QuickAddRule`, `QuickAddKind`, `ScheduledStep`) and `ModuleIntegrations`. Leaf of the import graph. |
+| `backend/module_contracts.py` | Typed contribution dataclasses (`SearchSource`, `TodaySource`, `EntityRef`, `DashboardSection`, `ContextSection`, `QuickAddRule`, `QuickAddKind`, `ScheduledStep`, `WatchRule`) and `ModuleIntegrations`. Leaf of the import graph. |
 | `backend/<module>_integrations.py` | The module's providers: `INTEGRATIONS = ModuleIntegrations(...)`. Code moved unchanged from the aggregators. |
 | `backend/core_integrations.py` | Contributions of **core** (reminders, memory, notifications). Always on, not a `ModuleDef`. |
 | `backend/module_registry.py` | `ModuleDef(..., integrations=<module>_integrations.INTEGRATIONS)`, `ModuleAccess.contributions(kind)`, `all_contributions(kind)`. |
@@ -53,6 +53,7 @@ cycles.
 | `quick_add_rules: (QuickAddRule(priority, kind, detect(text) -> confidence \| None),)` | one classification rule; lower priority wins, first match | rules are static (see below) | rule ordering, "disabled kind → unknown", confidence policy |
 | `quick_add_kinds: (QuickAddKind(kind, parse, to_tool_call, display, context=, output=),)` | parse into a `Draft`; validate → `(WRITE tool, args)`; Czech preview; optional extra data (`context(db)`) and response keys (`output(ctx)`) | `quick_add` | response shape, pending-action prepare/confirm, `QuickAddInvalid` |
 | `hourly: (ScheduledStep(name, run(db)),)` | idempotent, bounded step of the hourly job | module available | scheduling, commit/rollback per step, infrastructure steps |
+| `watch_rules: (WatchRule(id, label, description, area, evaluate, …),)` (MRK-170) | deterministic alerts `evaluate(WatchContext) -> list[WatchAlert]`; severity, interval, cooldown, push, params | module available | dedupe, auto-resolve, snooze, cooldown, history, per-rule on/off and params, push – [proactive-engine.md](proactive-engine.md) |
 | `routers: (APIRouter,)` (MRK-21) | the module's REST routes under its `api_prefixes` | always mounted; disabled → 404 via `require_module_available` | `main.py` mounts every registered router; app-level auth + module gate apply (tested) |
 | `timeline: (TimelineSource,)` (MRK-13) | the module's items of one Prague day as `TimelineItem`s (timed or day-section); optional `free_blocks(req, min_minutes)` | `today` | `timeline_service.get_day_timeline` collects, orders, sections, caps and adds free blocks; the AI context gets it via `ContextRequest.day_timeline` (providers never import the service) |
 

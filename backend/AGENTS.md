@@ -706,6 +706,9 @@ print(_hash_pin("123456"))
   změna certu/hostname, VAPID a troubleshooting: [docs/https-pwa-push.md](../docs/https-pwa-push.md).
   Vývoj přes Tailscale: navíc `NEXT_DEV_EXTRA_ORIGINS=<pc>.<tailnet>.ts.net`.
   iPhone/iPad: Safari → Sdílet → Přidat na plochu, upozornění zapnout z ikony na ploše (iOS 16.4+).
+- **Hlídání (MRK-170)**: důležitá upozornění pravidel Proactive Engine se zapnutým push jdou stejnou frontou
+  (`watch_push_rules`), odložená ne; `WATCH_ALERT_PUSH=false` vypne push všech pravidel. Viz
+  [docs/proactive-engine.md](../docs/proactive-engine.md).
 - Testy: `test_webpush.py`, `test_delivery.py`, `test_push_api.py`, migrace v `test_alembic_migration.py`,
   frontend `lib/push.test.mjs`.
 

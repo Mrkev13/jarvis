@@ -14,7 +14,7 @@ a navrhuje změny, které uživatel potvrzuje. Jediný uživatel, česky psané 
 - Principy P1–P18: [docs/architecture-principles.md](docs/architecture-principles.md) ·
   nový modul: [docs/module-framework.md](docs/module-framework.md) +
   [docs/module-integration-checklist.md](docs/module-integration-checklist.md) (pilot: Návyky) ·
-  události: [docs/domain-events.md](docs/domain-events.md) ·
+  události: [docs/domain-events.md](docs/domain-events.md) · hlídání: [docs/proactive-engine.md](docs/proactive-engine.md) ·
   UI: [docs/design-system.md](docs/design-system.md) ·
   externí služby a zdroje pravdy: [docs/home-server.md](docs/home-server.md).
 - Roadmapa a úkoly: Linear, projekt **Standa Hub** (tým MRK). GitHub = zdroj pravdy pro kód.

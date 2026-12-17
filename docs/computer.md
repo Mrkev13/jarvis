@@ -147,6 +147,10 @@ Kolik času na PC běžely aplikace ze seznamu (hlavně hry). Počítá se deter
   rozdělí), jen z aktivních (neodvolaných) PC. Na stránce Počítač je karta **Čas v aplikacích**.
 - Jarvis dostane v kontextu modulu Počítač řádek „Čas v aplikacích na PC dnes / tento týden: …“, takže umí
   odpovědět na „kolik jsem dnes hrál“.
+- Hlídání **Hraní před zkouškou** (MRK-171, `modules/computer/watch.py`): blíží-li se zkouška a hry dnes běžely
+  déle než limit, Hub upozorní (zvonek, Dnes u zkoušky, push). Launchery a chat (`app_time.NON_GAME_APP_IDS`:
+  Discord, Steam, Game Center…) se do času her nepočítají. Dny a limit hodin jdou nastavit v Nastavení →
+  Hlídání ([proactive-engine.md](proactive-engine.md)).
 - Je to provozní telemetrie jako heartbeat, proto bez Aktivity. Odvolání PC jeho čas ze souhrnu vyřadí, smazání
   řádku PC (nikdy se neděje) by intervaly smazalo (`ON DELETE CASCADE`).
 - Přesnost: aplikace se počítá od prvního heartbeatu, kdy běží (až 30 s rozdíl).

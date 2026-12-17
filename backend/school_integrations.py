@@ -16,6 +16,8 @@ from models import Assignment, Exam, Goal, Subject
 from modules.school import integrations as materials
 from modules.school import progress
 from modules.school.attendance_prompt import prompt_attendance
+from modules.school import watch as school_watch
+from notifications_service import SCHOOL_DEADLINES_RULE
 from module_contracts import (
     ChangeSource, activity_changes, event_changes,
     ContextRequest, ContextSection, DashboardSection, EntityRef, ModuleIntegrations, QuickAddKind, QuickAddRule,
@@ -419,6 +421,8 @@ def timeline_school(req) -> list[TimelineItem]:
 INTEGRATIONS = ModuleIntegrations(
     # MRK-149: po cvičení / semináři / laborce z rozvrhu push „Byl jsi?“ (Byl / Nebyl rovnou z oznámení)
     hourly=(ScheduledStep("school attendance prompt", prompt_attendance),),
+    # MRK-170 Proactive Engine: termíny a po termínu, limit absencí, kolize termínů
+    watch_rules=(SCHOOL_DEADLINES_RULE, school_watch.ABSENCE_RULE, school_watch.COLLISION_RULE),
     timeline=(TimelineSource("school", 20, timeline_school),),
     # MRK-28: dokončení/znovuotevření = doménové události, ostatní změny školy z Aktivity
     changes=(ChangeSource(
@@ -444,7 +448,7 @@ INTEGRATIONS = ModuleIntegrations(
     entity_refs=(
         EntityRef("assignment", "/school?assignment={id}", planner_actions=("complete",), notification_source=True),
         EntityRef("exam", "/school?exam={id}", notification_source=True),
-        EntityRef("subject", "/school?subject={id}"),
+        EntityRef("subject", "/school?subject={id}", notification_source=True),  # MRK-170: upozornění na absence
         *materials.ENTITY_REFS,
     ),
     dashboard=(DashboardSection("upcoming", dashboard_upcoming, empty=[]),),

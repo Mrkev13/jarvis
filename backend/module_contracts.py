@@ -152,6 +152,66 @@ class ScheduledStep:
     run: Callable[[Any], Any]
 
 
+# ---------- Proactive Engine – hlídací pravidla (proactive_engine, MRK-170) ----------
+
+
+@dataclass(frozen=True)
+class WatchAlert:
+    """Jedno upozornění, které pravidlo hlásí jako aktuální problém. `dedupe_key` = identita problému: dokud ho
+    pravidlo hlásí, zůstane jedno otevřené upozornění (aktualizuje se); když ho přestane hlásit, engine ho vyřeší.
+    Stejný tvar jako dřívější `notifications_service.NotificationCandidate` (ten je teď alias)."""
+    dedupe_key: str
+    area: str
+    title: str
+    message: str
+    severity: str  # info | warning | important
+    notification_type: str
+    source_type: str
+    source_id: int | None
+    action_url: str | None
+    expires_at: datetime | None
+
+
+@dataclass(frozen=True)
+class WatchContext:
+    """Vstup pravidla: `today` = pražský den, `now` = naive UTC, `params` = výchozí parametry + uložené nastavení."""
+    db: Any
+    today: date
+    now: datetime
+    params: dict
+
+
+@dataclass(frozen=True)
+class WatchRule:
+    """Deterministické hlídací pravidlo (bez AI). Engine řídí interval, deduplikaci, vyřešení, odložení a push.
+
+    - `id`: stabilní identifikátor „oblast.co" (uložený u upozornění a v nastavení – neměnit)
+    - `evaluate(ctx)`: aktuální problémy; výjimka = pravidlo se tentokrát nevyhodnotilo (nic se nevyřeší)
+    - `severity`: typická závažnost pro přehled pravidel (jednotlivé upozornění může mít jinou)
+    - `interval_minutes`: nejkratší rozestup automatických kontrol (ruční „zkontrolovat teď" ho obchází)
+    - `cooldown_hours`: po ručním vyřešení se stejný problém (dedupe_key) tak dlouho znovu nehlásí
+    - `auto_resolve_types`: které typy upozornění engine vyřeší, když je pravidlo přestane hlásit
+      (None = všechny pravidla; ostatní jen vyprší podle `expires_at`)
+    - `push`: důležitá upozornění (important) jdou i jako Web Push (uživatel může vypnout)
+    - `legacy`: (notification_type, source_type | None) upozornění z doby před MRK-170 bez `rule_id`,
+      která pravidlo převezme
+    - `params`: výchozí parametry (jen čísla/booleany), uživatel je může přepsat
+    """
+    id: str
+    label: str
+    description: str
+    area: str
+    evaluate: Callable[[WatchContext], Iterable[WatchAlert]]
+    severity: str = "warning"
+    interval_minutes: int = 60
+    cooldown_hours: int = 24
+    auto_resolve_types: frozenset[str] | None = None
+    push: bool = False
+    default_enabled: bool = True
+    legacy: tuple[tuple[str, str | None], ...] = ()
+    params: dict = field(default_factory=dict)
+
+
 # ---------- „Co se změnilo" (change_feed, MRK-28) ----------
 
 @dataclass(frozen=True)
@@ -295,6 +355,7 @@ class ModuleIntegrations:
     quick_add_rules: tuple[QuickAddRule, ...] = ()
     quick_add_kinds: tuple[QuickAddKind, ...] = ()
     hourly: tuple[ScheduledStep, ...] = ()
+    watch_rules: tuple[WatchRule, ...] = ()  # MRK-170: Proactive Engine
     changes: tuple[ChangeSource, ...] = ()
     timeline: tuple[TimelineSource, ...] = ()
     # REST modulu (fastapi.APIRouter). main.py připojí routery VŠECH modulů; vypnutý modul hlídá
@@ -316,6 +377,7 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "quick_add_rules": "quick_add",
     "quick_add_kinds": "quick_add",
     "hourly": None,
+    "watch_rules": None,
     "changes": None,
     "timeline": "today",
     "routers": None,

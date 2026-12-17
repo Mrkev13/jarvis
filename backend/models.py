@@ -422,13 +422,14 @@ class WotReplay(Base):
 class WotVehicleMastery(Base):
     """MRK-106: nejvyšší odznak mistrovství u každého odehraného tanku – snapshot z Wargaming API (`tanks/stats`
     `mark_of_mastery` 0–4, názvy z `encyclopedia/vehicles`). API dává jen NEJVYŠŠÍ odznak, ne počet M-ek; opakovaná M
-    zůstávají v ručních milnících. Přechod na 4 (Ace) po první synchronizaci = nový milník `source="api"`."""
+    zůstávají v ručních milnících. Přechod na 4 (Ace) po první synchronizaci = nový milník `source="api"`.
+    Jen HLAVNÍ účet (`account_ref` vždy 0); další účty mají stejně stavěnou `WotAccountMastery` (MRK-173: produkční
+    migrace musí být aditivní, unikát `tank_id` tady proto zůstává)."""
     __tablename__ = "wot_vehicle_mastery"
-    __table_args__ = (UniqueConstraint("account_ref", "tank_id", name="uq_wot_vehicle_mastery_account_tank"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    account_ref = Column(Integer, nullable=False, default=0, server_default="0")  # 0 = hlavní účet, jinak wot_accounts.id
-    tank_id = Column(Integer, nullable=False)
+    account_ref = Column(Integer, nullable=False, default=0, server_default="0")  # vždy 0 = hlavní účet
+    tank_id = Column(Integer, nullable=False, unique=True)
     name = Column(String(100), nullable=True)
     short_name = Column(String(60), nullable=True)
     tag = Column(String(100), nullable=True)            # „R157_Object_279R" – páruje se s tagem z replaye
@@ -438,6 +439,28 @@ class WotVehicleMastery(Base):
     mark_of_mastery = Column(Integer, nullable=False, default=0)
     battles = Column(Integer, nullable=True)
     ace_detected_at = Column(DateTime, nullable=True)   # naive UTC; kdy synchronizace poprvé uviděla M
+    ace_milestone_id = Column(Integer, ForeignKey("wot_milestones.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, nullable=False)
+
+
+class WotAccountMastery(Base):
+    """MRK-169/MRK-173: odznaky tanků DALŠÍCH účtů (`account_ref = wot_accounts.id`) – stejné sloupce jako
+    `WotVehicleMastery`, unikát (účet, tank). Kterou tabulku použít, vybírá `wot_mastery_service.mastery_model`."""
+    __tablename__ = "wot_account_mastery"
+    __table_args__ = (UniqueConstraint("account_ref", "tank_id", name="uq_wot_account_mastery_account_tank"),)
+
+    id = Column(Integer, primary_key=True)
+    account_ref = Column(Integer, nullable=False)
+    tank_id = Column(Integer, nullable=False)
+    name = Column(String(100), nullable=True)
+    short_name = Column(String(60), nullable=True)
+    tag = Column(String(100), nullable=True)
+    tier = Column(Integer, nullable=True)
+    nation = Column(String(20), nullable=True)
+    vehicle_type = Column(String(20), nullable=True)
+    mark_of_mastery = Column(Integer, nullable=False, default=0)
+    battles = Column(Integer, nullable=True)
+    ace_detected_at = Column(DateTime, nullable=True)
     ace_milestone_id = Column(Integer, ForeignKey("wot_milestones.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime, nullable=False)
 
@@ -618,9 +641,30 @@ class Notification(Base):
     last_triggered_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     resolved = Column(Boolean, default=False, nullable=False)
     action_url = Column(String(255), nullable=True)
+    # MRK-170 Proactive Engine: které pravidlo upozornění drží, odložení a jak/kdy se vyřešilo (historie)
+    rule_id = Column(String(80), nullable=True)
+    snoozed_until = Column(DateTime, nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+    resolution = Column(String(20), nullable=True)  # auto | manual | expired | rule_disabled | module_disabled
+    # MRK-170: kdy upozornění dosáhlo aktuální závažnosti (vznik / eskalace) – od toho se počítá push, ne od created_at
+    raised_at = Column(DateTime, nullable=True)
+
+
+class WatchRuleSetting(Base):
+    """MRK-170: uživatelské nastavení hlídacího pravidla (řádek chybí = výchozí hodnoty) a stav posledního běhu."""
+    __tablename__ = "watch_rule_settings"
+
+    rule_id = Column(String(80), primary_key=True)
+    enabled = Column(Boolean, nullable=True)  # None = výchozí hodnota pravidla
+    push = Column(Boolean, nullable=True)  # None = výchozí hodnota pravidla
+    params = Column(Text, nullable=True)  # JSON s přepsanými parametry (jen známé klíče)
+    last_evaluated_at = Column(DateTime, nullable=True)
+    last_error = Column(String(80), nullable=True)  # kategorie chyby posledního běhu, nikdy obsah
+    updated_at = Column(DateTime, nullable=True)
 
 
 Index("ix_notifications_read", Notification.read)
+Index("ix_notifications_rule_id", Notification.rule_id)
 Index("ix_notifications_resolved", Notification.resolved)
 Index("ix_notifications_created_at", Notification.created_at)
 Index("ix_notifications_dedupe_key", Notification.dedupe_key)
