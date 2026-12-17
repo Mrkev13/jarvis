@@ -412,6 +412,7 @@ class WotReplay(Base):
     parser_version = Column(String(20), nullable=True)
     parser_warnings = Column(JsonAsText, nullable=True)
     linked_milestone_id = Column(Integer, ForeignKey("wot_milestones.id", ondelete="SET NULL"), nullable=True, index=True)
+    player_name = Column(String(40), nullable=True)  # hráč z hlavičky replaye – čí je M (další WoT účty, migrace 0038)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 

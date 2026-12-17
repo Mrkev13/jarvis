@@ -218,6 +218,8 @@ def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: 
         # MRK-159: bez názvu od frontendu (upload z PC) se název dohledá v tabulce tanků z Wargaming API (bez sítě)
         tank_name=(_tank_name_hint(tank_name, result.metadata.get("tank_tag"))
                    or wot_mastery_service.tank_name_for_tag(db, result.metadata.get("tank_tag"))),
+        # hráč z hlavičky: komu patří M z tohoto replaye (další WoT účty)
+        player_name=(str(result.metadata.get("player_name") or "").strip()[:40] or None),
     )
     try:
         db.add(r)
@@ -228,7 +230,7 @@ def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: 
                      delta={"event": EVENTS["uploaded"], "parser_status": r.parser_status}, user_context=user_context,
                      dedupe_key=f"{EVENTS['uploaded']}:{r.id}")
         # MRK-106: replay M-ka k čekajícímu milníku z Wargaming API se spáruje sám a doplní statistiky bitvy
-        pending = wot_mastery_service.pending_match(db, r, result.metadata.get("player_name"))
+        pending = wot_mastery_service.pending_match(db, r)
         if pending is not None:
             wot_mastery_service.fill_from_replay(db, pending, r)
             db.refresh(r)

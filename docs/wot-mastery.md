@@ -49,6 +49,10 @@ po bitvách, osobní hodnocení). Kredity a zlato zůstávají u hlavního účt
 - Nové M na dalším účtu je milník jako u hlavního (poznámka „Účet: …“) a počítá se do cíle „M-ka celkem“.
 - Párování replaye s čekajícím M kontroluje hráče z hlavičky replaye: M se spáruje jen s replayem téhož účtu
   a replay cizího hráče se nespáruje vůbec.
+- Platí to i v opačném pořadí (nejdřív „Vytvořit Mko z replaye“, pak detekce z API). Replay si pamatuje hráče
+  (`wot_replays.player_name`) a API řádek se připojí jen k M téhož účtu.
+  - M bez replaye s hráčem (ruční zápis, replaye nahrané před touto změnou) se počítá k hlavnímu účtu.
+  - M z replaye cizího hráče nepatří žádnému účtu.
 - Odebrání účtu smaže jeho odznaky a snímky statistik. Milníky, replaye a cíle zůstanou.
 - REST: `GET/POST /wot/accounts`, `DELETE /wot/accounts/{id}`; `GET /wot/mastery?account=`, `POST /wot/mastery/refresh?account=`,
   `GET /wot/stats?account=` (neznámé id = hlavní účet).
