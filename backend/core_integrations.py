@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import and_, or_
+
 import memory_service
 import quick_add_text as qt
 import reminder_service as rs
@@ -74,10 +76,20 @@ def _reminder_actions(r: Reminder, rung: bool) -> list[str]:
     return ["complete", "snooze"] if rung else ["complete"]
 
 
+def _touches_window(start, end, *, with_last_fired: bool = False):
+    """MRK-87: jen připomínky, jejichž termín (nebo odložení / poslední zaznění opakované) spadá do okna – ne všechny
+    hotové za celou historii. Nadmnožina toho, co pak vybere Python (effective_due = min(odložení, termín))."""
+    cond = [Reminder.due_at.between(start, end), Reminder.snoozed_until.between(start, end)]
+    if with_last_fired:
+        cond.append(and_(Reminder.recurrence != "none", Reminder.last_fired_at.between(start, end)))
+    return or_(*cond)
+
+
 def today_reminders_timeline(c):
     start, end = local_day_bounds_utc(c.today)
     items: list[TodayItem] = []
-    rows = c.db.query(Reminder).filter(Reminder.status.in_(("scheduled", "fired", "done"))).all()
+    rows = c.db.query(Reminder).filter(Reminder.status.in_(("scheduled", "fired", "done")),
+                                       _touches_window(start, end, with_last_fired=True)).all()
     for r in rows:
         when = rs.effective_due(r) if r.status in ("scheduled", "fired") else r.due_at
         if start <= when < end:
@@ -109,7 +121,7 @@ def today_reminders_timeline(c):
 def today_reminders_overdue(c):
     start, _ = local_day_bounds_utc(c.today)
     items = []
-    for r in c.db.query(Reminder).filter(Reminder.status == "fired").all():
+    for r in c.db.query(Reminder).filter(Reminder.status == "fired", Reminder.due_at < start).all():
         if r.due_at >= start:
             continue  # dnešní je na časové ose
         local = to_local(r.due_at)
@@ -127,7 +139,7 @@ def today_reminders_upcoming(c):
     _, end_today = local_day_bounds_utc(c.today)
     _, end_last = local_day_bounds_utc(last)
     items = []
-    for r in c.db.query(Reminder).filter(Reminder.status == "scheduled").all():
+    for r in c.db.query(Reminder).filter(Reminder.status == "scheduled", _touches_window(end_today, end_last)).all():
         when = rs.effective_due(r)
         if end_today <= when < end_last:
             local = to_local(when)

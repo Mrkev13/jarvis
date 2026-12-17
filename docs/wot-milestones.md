@@ -97,8 +97,10 @@ Table `wot_milestone_screenshots`: `id`, `milestone_id` (FK, cascade), `stored_n
   (no multipart dependency). One file per request; the UI uploads them one after another after saving the milestone.
 - Types: PNG, JPEG, WebP, detected from the **file signature** (Content-Type and extension are not trusted); a
   present extension must match the content.
-- Size: `WOT_SCREENSHOT_MAX_MB` (default 10, hard cap 50) → `413`; checked from `Content-Length` before reading and
-  again on the bytes. Max 20 screenshots per milestone.
+- Size: `WOT_SCREENSHOT_MAX_MB` (default 10, hard cap 50) → `413`.
+  - The declared `Content-Length` is checked before reading.
+  - The body is then read in chunks and reading stops at the limit, also without `Content-Length` (MRK-87).
+- Max 20 screenshots per milestone.
 - Stored name = `uuid4().hex + .png|.jpg|.webp`, created exclusively (never overwrites). The original filename is
   stripped of paths/control chars and only stored as metadata.
 - Serving: `GET /wot/screenshots/{id}/file` looks the file up **by DB id only**; the stored name is re-validated
