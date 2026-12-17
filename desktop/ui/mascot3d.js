@@ -14,6 +14,10 @@ const FPS_ACTIVE = 30; // přechod mezi stavy, kurzor nad postavičkou
 const FPS_IDLE = 15; // klidové smyčky stavů a mrkání
 const FPS_SLEEP = 8; // spánek: jen pomalý dech
 const FADE = 0.9; // s – prolnutí postoje při změně stavu
+// MRK-179: v klidu občas krátká akce (rozhlédnutí, protažení, zívnutí…); klipy Idle_* z animations.mjs
+const VARIANT_FADE = 0.5; // s – prolnutí z/do Idle
+const VARIANT_GAP = [20, 60]; // s – náhodná pauza mezi akcemi
+const VARIANT_SETTLE = 8; // s – po změně výrazu nebo odchodu kurzoru chvíli jen klidně sedí
 // klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
 const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
 const VIEW_YAW = 0.62; // 3/4 pohled: tělo natočené doprava
@@ -128,11 +132,19 @@ async function build(renderer) {
     if (!clip) throw new Error(`model bez klipu ${name}`);
     actions[mood] = mixer.clipAction(clip);
   }
+  const variants = gltf.animations
+    .filter((c) => c.name.startsWith("Idle_"))
+    .map((c) => {
+      const a = mixer.clipAction(c);
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+      return a;
+    });
 
   // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu), nad hlavou místo na ukazatele
   const box = new THREE.Box3();
   const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
-  for (const [mood, action] of Object.entries(actions)) {
+  for (const [mood, action] of [...Object.entries(actions), ...variants.map((a) => ["variant", a])]) {
     mixer.stopAllAction();
     action.play();
     mixer.setTime(0);
@@ -207,7 +219,7 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -253,6 +265,22 @@ async function start() {
   let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
   let frameFps = FPS_IDLE;
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
+  let nextVariant = Infinity; // kdy v klidu přijde další krátká akce
+  let variantEnd = 0; // kdy se běžící akce začne prolínat zpět do Idle
+  let lastVariant = null;
+  const isVariant = () => s.variants.includes(current);
+  const scheduleVariant = (t, extra = 0) => {
+    nextVariant = t + extra + VARIANT_GAP[0] + Math.random() * (VARIANT_GAP[1] - VARIANT_GAP[0]);
+  };
+  // akce → zpět do Idle od začátku (varianty končí přesně v póze Idle v čase 0)
+  const backToIdle = (t, instant) => {
+    const v = current;
+    current = s.actions.idle;
+    current.reset().setEffectiveWeight(1).play();
+    if (instant) v.stop();
+    else current.crossFadeFrom(v, VARIANT_FADE, false);
+    scheduleVariant(t);
+  };
 
   const moodOf = () => (MOOD_COLORS[jarvis.dataset.mood] !== undefined ? jarvis.dataset.mood : "idle");
   const applyMood = (t, instant) => {
@@ -269,7 +297,9 @@ async function start() {
     current = next;
     next.reset().setEffectiveWeight(1).play();
     if (prev && prev !== next && !instant) next.crossFadeFrom(prev, FADE, false);
-    else for (const a of Object.values(s.actions)) if (a !== next) a.stop();
+    else for (const a of [...Object.values(s.actions), ...s.variants]) if (a !== next) a.stop();
+    if (m === "idle") scheduleVariant(t, VARIANT_SETTLE);
+    else nextVariant = Infinity;
     s.dots.visible = m === "thinking";
     s.bang.visible = m === "warning";
     s.zzz.visible = m === "sleep";
@@ -280,7 +310,23 @@ async function start() {
     const t = now / 1000;
     applyMood(t, force || !current);
     const sinceMood = t - moodSince;
-    const busy = pointer || sinceMood < FADE + 0.6;
+    // krátké akce jen v klidu, bez kurzoru nad postavičkou a ne při omezeném pohybu (force)
+    if (!force && current && mood === "idle") {
+      if (isVariant()) {
+        if (t >= variantEnd) backToIdle(t, false);
+      } else if (pointer) {
+        nextVariant = Math.max(nextVariant, t + VARIANT_SETTLE);
+      } else if (t >= nextVariant && s.variants.length) {
+        const pool = s.variants.filter((v) => v !== lastVariant);
+        const v = pool[Math.floor(Math.random() * pool.length)];
+        lastVariant = v;
+        v.reset().setEffectiveWeight(1).play();
+        v.crossFadeFrom(current, VARIANT_FADE, false);
+        current = v;
+        variantEnd = t + v.getClip().duration - VARIANT_FADE;
+      }
+    }
+    const busy = pointer || sinceMood < FADE + 0.6 || isVariant();
     const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
@@ -366,6 +412,7 @@ async function start() {
     if (document.hidden) return;
     stillRaf = requestAnimationFrame((now) => {
       stillRaf = 0;
+      if (isVariant()) backToIdle(now / 1000, true); // rozběhnutá akce se při omezení pohybu zruší
       draw(now, true); // výraz + postoj rovnou bez prolnutí
       s.mixer.setTime(0);
       lastFrame = -Infinity;

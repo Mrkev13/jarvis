@@ -215,6 +215,10 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
     - `Error`: přikrčený, napjatý, hlava sklopená vpřed, ocas se cuká, oranžovo-červeně;
     - `Sleep` (Jarvis pozastavený): leží jako sfinga, hlava na předních tlapách, křídla složená na zádech, zavřené
       oči, tlumené světlo, pomalý dech, „z z“ stoupají od hlavy.
+  - Varianty idle (MRK-179): v klidu jednou za 20–60 s krátká akce – rozhlédnutí, protažení, zívnutí, zavrtění
+    ocasem, kontrola křídla, otřepání (klipy `Idle_*`, nikdy dvakrát stejná po sobě). Každá začíná i končí v póze
+    Idle, takže navazuje bez skoku. Nehraje se pod kurzorem, 8 s po změně výrazu ani při „omezit pohyb“; během akce
+    se kreslí 30 snímků/s, jinak platí klidových 15.
   - Výchozí velikost 160 × 160 px (okno 170 × 250 i s bublinou); kamera zabírá obálku všech postojů.
   - Změna stavu = prolnutí postojů (0,9 s) a barvy. Mrkání, výraz očí a sledování kurzoru přidává runtime
     (`desktop/ui/mascot3d.js`). Ve hře se schová (viz výše).

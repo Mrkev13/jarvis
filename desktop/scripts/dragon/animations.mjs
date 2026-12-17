@@ -14,7 +14,7 @@ const one = () => [1, 1, 1];
 
 /**
  * Klip ze specifikace: { rot: {uzel: (p) => [x,y,z] odchylka}, pos: {uzel: (p) => posun}, scale: {uzel: (p) => násobek},
- * wings: (p) => póza křídel {yaw, lift, roll, hand} }. `p` = fáze smyčky 0..1.
+ * wings: (p, strana "L"|"R") => póza křídel {yaw, lift, roll, hand} }. `p` = fáze smyčky 0..1.
  */
 function makeClip(root, name, duration, spec) {
   const n = Math.round(duration * FPS);
@@ -45,8 +45,8 @@ function makeClip(root, name, duration, spec) {
   }
   if (spec.wings) {
     for (const [L, side] of [["L", -1], ["R", 1]]) {
-      const w = phases.flatMap((p) => wingQuat(side, spec.wings(p)).toArray());
-      const h = phases.flatMap((p) => handQuat(side, spec.wings(p)).toArray());
+      const w = phases.flatMap((p) => wingQuat(side, spec.wings(p, L)).toArray());
+      const h = phases.flatMap((p) => handQuat(side, spec.wings(p, L)).toArray());
       tracks.push(new THREE.QuaternionKeyframeTrack(`Wing_${L}.quaternion`, times, w));
       tracks.push(new THREE.QuaternionKeyframeTrack(`Wing_${L}_Hand.quaternion`, times, h));
     }
@@ -94,21 +94,23 @@ function posture({ body = zero, lift = () => 0, slide = () => 0, arms = () => 0,
 const breathScale = (b, amp = 1) => [1 + 0.014 * amp * b, 1 + 0.02 * amp * b, 1 + 0.018 * amp * b];
 const pulse = (k) => [k, k, k];
 
-/** Idle: sedí uvolněně, klidně dýchá, hlava se jemně pohupuje, ocas se líně vlní, reaktor pomalu pulzuje. */
+/** Idle: sedí uvolněně, klidně dýchá, hlava se jemně pohupuje, ocas se líně vlní, reaktor pomalu pulzuje.
+ *  Funkce jsou sdílené s variantami idle (ty startují i končí v Idle v čase 0). */
+const idleBr = (p) => Math.sin(p * TAU * 2); // 3 s na nádech
+const IDLE = {
+  lift: (p) => 0.008 * idleBr(p),
+  neck: (p) => [-0.025 * idleBr(p), 0.04 * Math.sin(p * TAU), 0],
+  head: (p) => [0.03 * Math.sin(p * TAU + 1.2), 0.1 * Math.sin(p * TAU), 0.025 * Math.sin(p * TAU + 0.4)],
+  jaw: (p) => 0.015 * (0.5 + 0.5 * idleBr(p)),
+  tail: (p, i) => [0.012 * Math.sin(p * TAU - i * 0.5), (0.035 + i * 0.009) * Math.sin(p * TAU - i * 0.55), 0],
+  chest: (p) => breathScale(idleBr(p)),
+  core: (p) => pulse(1 + 0.08 * idleBr(p)),
+  wings: (p) => wingPose("folded", "folded", 0, 0.03 * idleBr(p)),
+};
+
 function idle(root) {
-  const br = (p) => Math.sin(p * TAU * 2); // 3 s na nádech
-  return makeClip(root, "Idle", 6, {
-    ...posture({
-      lift: (p) => 0.008 * br(p),
-      neck: (p) => [-0.025 * br(p), 0.04 * Math.sin(p * TAU), 0],
-      head: (p) => [0.03 * Math.sin(p * TAU + 1.2), 0.1 * Math.sin(p * TAU), 0.025 * Math.sin(p * TAU + 0.4)],
-      jaw: (p) => 0.015 * (0.5 + 0.5 * br(p)),
-      tail: (p, i) => [0.012 * Math.sin(p * TAU - i * 0.5), (0.035 + i * 0.009) * Math.sin(p * TAU - i * 0.55), 0],
-      chest: (p) => breathScale(br(p)),
-      core: (p) => pulse(1 + 0.08 * br(p)),
-    }),
-    wings: (p) => wingPose("folded", "folded", 0, 0.03 * br(p)),
-  });
+  const { wings, ...rest } = IDLE;
+  return makeClip(root, "Idle", 6, { ...posture(rest), wings });
 }
 
 /** Thinking: hlava výrazně nakloněná na stranu a vzhůru, bližší přední tlapa zvednutá („hmm“), krk vpřed, ocas ťuká špičkou, reaktor pulzuje rychleji. */
@@ -208,10 +210,132 @@ function sleep(root) {
 }
 export const SLEEP_POSE = { body: 0.72, lift: -0.12, slide: -0.3, arms: -1.25, neck: 1.1, head: -1.45, tail: 0.1 };
 
+// ——— Varianty idle (MRK-179): krátké jednorázové akce. Každá začíná i končí přesně v póze Idle v čase 0,
+// takže runtime je prolne z Idle a po skončení vrátí do Idle od začátku bez skoku. ———
+
+const smooth = (x) => {
+  const c = Math.min(1, Math.max(0, x));
+  return c * c * (3 - 2 * c);
+};
+/** Obálka 0 → 1 → 0: náběh `a`, výdrž, doběh `b` (podíly délky klipu); na krajích nulová i se svou derivací. */
+const hold = (p, a = 0.25, b = a) => smooth(p / a) * smooth((1 - p) / b);
+const add = (u, v) => u.map((x, k) => x + v[k]);
+const mul = (u, v) => u.map((x, k) => x * v[k]);
+const I0 = (fn) => fn(0); // Idle v čase 0 (statická výchozí póza variant)
+
+/**
+ * Varianta = Idle(0) + odchylky. Odchylky musí být na začátku i konci nulové (násobit obálkou `hold`).
+ * spec: { lift, neck, head, jaw, body, tail(p,i), chest (násobek), wings(p, strana) → odchylka pózy, extra }.
+ */
+function variant(root, name, duration, d) {
+  const base = { neck: I0(IDLE.neck), head: I0(IDLE.head), lift: I0(IDLE.lift), jaw: I0(IDLE.jaw), chest: I0(IDLE.chest), core: I0(IDLE.core) };
+  const w0 = I0(IDLE.wings);
+  const z = () => [0, 0, 0];
+  return makeClip(root, name, duration, {
+    ...posture({
+      body: d.body ?? z,
+      lift: (p) => base.lift + (d.lift?.(p) ?? 0),
+      neck: (p) => add(base.neck, d.neck?.(p) ?? [0, 0, 0]),
+      head: (p) => add(base.head, d.head?.(p) ?? [0, 0, 0]),
+      jaw: (p) => base.jaw + (d.jaw?.(p) ?? 0),
+      tail: (p, i) => add(IDLE.tail(0, i), d.tail?.(p, i) ?? [0, 0, 0]),
+      chest: (p) => mul(base.chest, d.chest?.(p) ?? [1, 1, 1]),
+      core: () => base.core,
+      extra: d.extra ?? {},
+    }),
+    wings: (p, side) => {
+      const o = d.wings?.(p, side) ?? {};
+      return { yaw: w0.yaw + (o.yaw ?? 0), lift: w0.lift + (o.lift ?? 0), roll: w0.roll + (o.roll ?? 0), hand: w0.hand + (o.hand ?? 0) };
+    },
+  });
+}
+
+/** Rozhlédne se: hlava pomalu doleva, chvíli se dívá, pak doprava a zpět. */
+function idleLook(root) {
+  return variant(root, "Idle_Look", 5, {
+    neck: (p) => [0, 0.25 * Math.sin(p * TAU) * hold(p, 0.15), 0],
+    head: (p) => [-0.08 * hold(p, 0.2), 0.6 * Math.sin(p * TAU) * hold(p, 0.15), 0.12 * Math.sin(p * TAU) * hold(p, 0.15)],
+  });
+}
+
+/** Protáhne se: narovná se, hlava a krk nahoru, křídla se rozevřou, ocas se napne; pak povolí. */
+function idleStretch(root) {
+  const k = (p) => hold(p, 0.3, 0.35);
+  const half = WING_POSES.half;
+  const folded = WING_POSES.folded;
+  return variant(root, "Idle_Stretch", 4.5, {
+    body: (p) => [-0.12 * k(p), 0, 0],
+    lift: (p) => 0.06 * k(p),
+    neck: (p) => [-0.4 * k(p), 0, 0],
+    head: (p) => [-0.25 * k(p), 0, 0],
+    jaw: (p) => 0.12 * hold(p, 0.4, 0.3),
+    tail: (p, i) => [-0.05 * k(p), -(0.035 + i * 0.009) * Math.sin(-i * 0.55) * k(p) + 0.01 * Math.sin(p * TAU * 2 - i) * k(p), 0],
+    chest: (p) => [1 + 0.03 * k(p), 1 + 0.04 * k(p), 1 + 0.04 * k(p)],
+    wings: (p) => ({ yaw: (half.yaw - folded.yaw) * 0.9 * k(p), lift: (half.lift - folded.lift) * 0.9 * k(p), roll: (half.roll - folded.roll) * 0.9 * k(p), hand: (half.hand - folded.hand) * k(p) }),
+  });
+}
+
+/** Zívne: zvedne hlavu, pomalu otevře tlamu, hluboký nádech; pak se lehce otřese hlavou. */
+function idleYawn(root) {
+  const k = (p) => hold(p, 0.3, 0.3);
+  const shake = (p) => (p > 0.68 && p < 0.9 ? Math.sin((p - 0.68) / 0.22 * Math.PI * 3) * Math.sin((p - 0.68) / 0.22 * Math.PI) : 0);
+  return variant(root, "Idle_Yawn", 4, {
+    neck: (p) => [-0.2 * k(p), 0, 0],
+    head: (p) => [-0.4 * hold(p, 0.3, 0.45), 0, 0.1 * shake(p)],
+    jaw: (p) => 0.5 * hold(p, 0.3, 0.4),
+    chest: (p) => [1 + 0.04 * k(p), 1 + 0.05 * k(p), 1 + 0.05 * k(p)],
+  });
+}
+
+/** Zavrtí ocasem: rychlá vlna od kořene ke špičce, hlava se spokojeně pohupuje do rytmu. */
+function idleTailWag(root) {
+  const k = (p) => hold(p, 0.2);
+  return variant(root, "Idle_TailWag", 3, {
+    tail: (p, i) => [-0.04 * k(p), (0.06 + i * 0.022) * Math.sin(p * TAU * 4 - i * 0.6) * k(p), 0],
+    head: (p) => [0, 0, 0.08 * Math.sin(p * TAU * 2) * k(p)],
+    lift: (p) => 0.01 * Math.max(0, Math.sin(p * TAU * 4)) * k(p),
+  });
+}
+
+/** Zkontroluje křídlo: otočí hlavu k bližšímu křídlu, to se rozevře a zase složí, dvakrát ho „protáhne“. */
+function idleWingCheck(root) {
+  const k = (p) => hold(p, 0.25);
+  const half = WING_POSES.half;
+  const folded = WING_POSES.folded;
+  const flex = (p) => 0.75 + 0.25 * Math.sin(p * TAU * 2 - Math.PI / 2);
+  return variant(root, "Idle_WingCheck", 4.5, {
+    neck: (p) => [0.05 * k(p), 0.45 * k(p), 0],
+    head: (p) => [0.15 * k(p), 0.75 * k(p), 0.12 * k(p)],
+    wings: (p, side) =>
+      side === "L"
+        ? { yaw: (half.yaw - folded.yaw) * flex(p) * k(p), lift: (half.lift - folded.lift) * flex(p) * k(p), roll: (half.roll - folded.roll) * k(p), hand: (half.hand - folded.hand) * flex(p) * k(p) }
+        : {},
+  });
+}
+
+/** Otřese se: krátké rychlé kmitání trupu, hlavy a křídel jako pes po vodě. */
+function idleShake(root) {
+  const k = (p) => hold(p, 0.2, 0.3);
+  const s = (p, ph = 0) => Math.sin(p * TAU * 6 + ph) * k(p);
+  return variant(root, "Idle_Shake", 2.5, {
+    body: (p) => [0, 0, 0.07 * s(p)],
+    neck: (p) => [0, 0.12 * s(p, 0.6), 0],
+    head: (p) => [0, 0.2 * s(p, 1.2), -0.12 * s(p, 1)],
+    tail: (p, i) => [0, 0.08 * s(p, -i * 0.5), 0],
+    wings: (p) => ({ lift: 0.12 * Math.abs(s(p, 0.3)), hand: 0.1 * s(p, 0.8) }),
+  });
+}
+
+/** Názvy klipů variant idle (runtime je přehrává náhodně v náladě idle). */
+export const IDLE_VARIANTS = ["Idle_Look", "Idle_Stretch", "Idle_Yawn", "Idle_TailWag", "Idle_WingCheck", "Idle_Shake"];
+
 /** Názvy klipů podle výrazu z mascot.rs (data-mood). */
 export const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
 
 export function buildClips(root) {
   root.updateMatrixWorld(true);
-  return [idle(root), thinking(root), success(root), warning(root), error(root), sleep(root)];
+  return [
+    idle(root), thinking(root), success(root), warning(root), error(root), sleep(root),
+    idleLook(root), idleStretch(root), idleYawn(root), idleTailWag(root), idleWingCheck(root), idleShake(root),
+  ];
 }

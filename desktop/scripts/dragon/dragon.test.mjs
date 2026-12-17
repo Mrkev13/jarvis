@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CLIP_FOR_MOOD, buildClips } from "./animations.mjs";
+import { CLIP_FOR_MOOD, IDLE_VARIANTS, buildClips } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { COLORS, RIG_NODES, buildDragon } from "./model.mjs";
 
@@ -87,6 +87,51 @@ test("stavy se liší postojem, ne jen barvou", () => {
   assert.ok(poses.Warning.wing.distanceTo(idle.wing) > 0.1, "pozor: křídla roztažená");
   assert.ok(poses.Sleep.head.y < idle.head.y - 0.1, "spánek: hlava dole");
   assert.ok(poses.Error.head.y < idle.head.y, "chyba: přikrčený postoj");
+});
+
+test("varianty idle navazují na Idle bez skoku a viditelně se od něj liší (MRK-179)", () => {
+  const { root } = buildDragon();
+  const clips = buildClips(root);
+  const idle = clips.find((c) => c.name === "Idle");
+  const sample = (clip, t) => {
+    const mixer = new THREE.AnimationMixer(root);
+    mixer.clipAction(clip).play();
+    mixer.setTime(t);
+    root.updateMatrixWorld(true);
+    const out = {};
+    for (const track of idle.tracks) {
+      const name = track.name.split(".")[0];
+      const o = root.getObjectByName(name);
+      out[name] = [...o.quaternion.toArray(), ...o.position.toArray(), ...o.scale.toArray()];
+    }
+    out.head = root.getObjectByName("Head").getWorldPosition(new THREE.Vector3());
+    out.wing = root.getObjectByName("Wing_L_Hand").getWorldPosition(new THREE.Vector3());
+    out.tail = root.getObjectByName("Tail_10").getWorldPosition(new THREE.Vector3());
+    mixer.stopAllAction();
+    mixer.uncacheRoot(root);
+    return out;
+  };
+  const start = sample(idle, 0);
+  assert.ok(IDLE_VARIANTS.length >= 5, "aspoň pět variant");
+  for (const name of IDLE_VARIANTS) {
+    const clip = clips.find((c) => c.name === name);
+    assert.ok(clip?.validate(), `chybí nebo neplatný klip ${name}`);
+    assert.ok(clip.duration >= 2 && clip.duration <= 6, `${name}: krátká akce (${clip.duration} s)`);
+    assert.deepEqual(clip.tracks.map((t) => t.name).sort(), idle.tracks.map((t) => t.name).sort(), `${name}: stejné stopy jako Idle`);
+    for (const t of [0, clip.duration]) {
+      const pose = sample(clip, t);
+      for (const [node, v] of Object.entries(start)) {
+        if (node === "head" || node === "wing" || node === "tail") continue;
+        v.forEach((x, k) => assert.ok(Math.abs(x - pose[node][k]) < 1e-3, `${name} t=${t}: ${node} neodpovídá Idle`));
+      }
+    }
+    let peak = 0;
+    for (let k = 1; k < 20; k += 1) {
+      const pose = sample(clip, (clip.duration * k) / 20);
+      peak = Math.max(peak, pose.head.distanceTo(start.head) + pose.wing.distanceTo(start.wing) + pose.tail.distanceTo(start.tail));
+    }
+    assert.ok(peak > 0.05, `${name} je skoro nehybná (${peak.toFixed(3)})`);
+  }
 });
 
 test("GLB se načte zpět s uzly i klipy", async () => {
