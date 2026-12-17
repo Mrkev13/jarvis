@@ -3,7 +3,7 @@ name = "jarvis-agent"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Jarvis pro PC – agent Standa Hubu (MRK-156)"
+description = "Jarvis pro PC – agent Standa Hubu (MRK-156, MRK-17)"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -19,3 +19,7 @@ serde_json = "1"
 keyring = { version = "3", features = ["windows-native"] }
 sysinfo = "0.32"
 dirs = "5"
+
+# MRK-17: „běží hra / celá obrazovka?“ (SHQueryUserNotificationState) – postavička se pak schová
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_Shell"] }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="mascot.css">
+</head>
+<body>
+  <!-- MRK-17: postavička Jarvise na ploše. Klik = otevřít Hub (chat), přetažení = přesun. -->
+  <p class="bubble" id="bubble" role="status" aria-live="polite" hidden></p>
+  <button class="jarvis" id="jarvis" type="button" data-mood="idle" aria-label="Jarvis – otevřít Hub">
+    <img src="jarvis-shell.svg" alt="" draggable="false">
+    <svg class="eyes" viewBox="0 0 180 180" aria-hidden="true">
+      <g class="m-idle m-warning"><path d="M61 84h18"/><path d="M103 84h18"/></g>
+      <g class="m-thinking"><path d="M61 86h18"/><path d="M105 81h14"/></g>
+      <g class="m-success"><path d="M59 88q10-17 20 0"/><path d="M103 88q10-17 20 0"/></g>
+      <g class="m-error"><path d="m61 78 17 17m0-17L61 95"/><path d="m104 78 17 17m0-17-17 17"/></g>
+      <g class="dots m-thinking"><circle cx="76" cy="44" r="3"/><circle cx="90" cy="41" r="3"/><circle cx="104" cy="44" r="3"/></g>
+      <g class="dots m-warning"><rect x="135" y="43" width="5" height="16" rx="2.5"/><circle cx="137.5" cy="65" r="3"/></g>
+    </svg>
+  </button>
+  <script src="mascot.js"></script>
+</body>
+</html>

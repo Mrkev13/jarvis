@@ -1,0 +1,197 @@
+//! MRK-17: postavička Jarvise na ploše – co ukazuje (výraz, bublina, popisek). Čistá logika nad stavem agenta,
+//! okno a vykreslení jsou v src-tauri a ui/mascot.*.
+
+use serde::Serialize;
+
+use crate::agent::AgentState;
+
+/// Jak dlouho po události (příkaz, replay) se ukazuje bublina.
+pub const BUBBLE_SECONDS: u64 = 8;
+const BUBBLE_MAX: usize = 90;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mood {
+    Idle,
+    Thinking,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MascotView {
+    pub mood: Mood,
+    /// krátká zpráva nad hlavou (nová událost, časovač napájení)
+    pub bubble: Option<String>,
+    /// popisek pro najetí myší a čtečku
+    pub title: String,
+}
+
+fn short(text: &str) -> String {
+    let t: String = text.chars().take(BUBBLE_MAX).collect();
+    if text.chars().count() > BUBBLE_MAX {
+        format!("{t}…")
+    } else {
+        t
+    }
+}
+
+/// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, jinak klid.
+pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> MascotView {
+    if !paired {
+        return MascotView {
+            mood: Mood::Warning,
+            bubble: None,
+            title: "Jarvis – PC není spárované s Hubem".into(),
+        };
+    }
+    if state.unauthorized {
+        return MascotView {
+            mood: Mood::Warning,
+            bubble: Some("Hub tohle PC odmítl – spáruj ho znovu.".into()),
+            title: "Jarvis – odvoláno v Hubu".into(),
+        };
+    }
+    let fresh = state
+        .recent
+        .front()
+        .filter(|r| now_unix.saturating_sub(r.at_unix) <= BUBBLE_SECONDS);
+    if let Some(r) = fresh {
+        let mood = if r.ok { Mood::Success } else { Mood::Error };
+        // zpráva je sama o sobě popisná („Spuštěno: World of Tanks“, „Vypnutí za 60 min“); bez zprávy název akce
+        let text = if r.message.trim().is_empty() {
+            &r.label
+        } else {
+            &r.message
+        };
+        return MascotView {
+            mood,
+            bubble: Some(short(text)),
+            title: format!("Jarvis – {}", r.label),
+        };
+    }
+    if let Some((action, secs)) = state.pending_power {
+        let when = if secs >= 60 {
+            format!("{} min", secs.div_ceil(60))
+        } else {
+            format!("{secs} s")
+        };
+        return MascotView {
+            mood: Mood::Thinking,
+            bubble: Some(format!("{} za {when}", action.label())),
+            title: "Jarvis – běží časovač napájení".into(),
+        };
+    }
+    if paused {
+        return MascotView {
+            mood: Mood::Idle,
+            bubble: None,
+            title: "Jarvis – pozastaveno".into(),
+        };
+    }
+    if !state.connected {
+        return MascotView {
+            mood: Mood::Warning,
+            bubble: None,
+            title: "Jarvis – Hub není dostupný".into(),
+        };
+    }
+    MascotView {
+        mood: Mood::Idle,
+        bubble: None,
+        title: "Jarvis – připojeno k Hubu".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::{PowerAction, RecentCommand};
+
+    fn connected() -> AgentState {
+        AgentState {
+            connected: true,
+            ..Default::default()
+        }
+    }
+
+    fn event(ok: bool, at: u64) -> RecentCommand {
+        RecentCommand {
+            label: "Spustit World of Tanks".into(),
+            ok,
+            message: "Spuštěno".into(),
+            at_unix: at,
+        }
+    }
+
+    #[test]
+    fn calm_when_connected() {
+        let v = view(&connected(), true, false, 1000);
+        assert_eq!((v.mood, v.bubble), (Mood::Idle, None));
+        assert_eq!(v.title, "Jarvis – připojeno k Hubu");
+    }
+
+    #[test]
+    fn connection_problems_warn() {
+        assert_eq!(view(&connected(), false, false, 0).mood, Mood::Warning);
+        let revoked = AgentState {
+            unauthorized: true,
+            ..Default::default()
+        };
+        assert!(view(&revoked, true, false, 0)
+            .bubble
+            .unwrap()
+            .contains("odmítl"));
+        assert_eq!(
+            view(&AgentState::default(), true, false, 0).mood,
+            Mood::Warning,
+            "Hub nedostupný"
+        );
+        assert_eq!(
+            view(&AgentState::default(), true, true, 0).mood,
+            Mood::Idle,
+            "pauza není chyba"
+        );
+    }
+
+    #[test]
+    fn fresh_event_shows_bubble_then_fades() {
+        let mut st = connected();
+        st.recent.push_front(event(true, 1000));
+        let v = view(&st, true, false, 1003);
+        assert_eq!(v.mood, Mood::Success);
+        assert_eq!(v.bubble.as_deref(), Some("Spuštěno"));
+        assert_eq!(v.title, "Jarvis – Spustit World of Tanks");
+        assert_eq!(
+            view(&st, true, false, 1000 + BUBBLE_SECONDS + 1).bubble,
+            None
+        );
+        st.recent.push_front(event(false, 2000));
+        assert_eq!(view(&st, true, false, 2001).mood, Mood::Error);
+    }
+
+    #[test]
+    fn power_timer_and_long_text() {
+        let mut st = connected();
+        st.pending_power = Some((PowerAction::Shutdown, 3540));
+        let v = view(&st, true, false, 0);
+        assert_eq!(
+            (v.mood, v.bubble.as_deref()),
+            (Mood::Thinking, Some("Vypnutí za 59 min"))
+        );
+        st.pending_power = Some((PowerAction::Lock, 3));
+        assert_eq!(
+            view(&st, true, false, 0).bubble.as_deref(),
+            Some("Zamknutí za 3 s")
+        );
+        let mut long = connected();
+        long.recent.push_front(RecentCommand {
+            label: "x".into(),
+            ok: true,
+            message: "y".repeat(200),
+            at_unix: 5,
+        });
+        assert!(view(&long, true, false, 5).bubble.unwrap().ends_with('…'));
+    }
+}

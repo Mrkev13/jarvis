@@ -18,6 +18,21 @@
         "minHeight": 480,
         "visible": false,
         "center": true
+      },
+      {
+        "label": "mascot",
+        "title": "Jarvis",
+        "url": "mascot.html",
+        "width": 150,
+        "height": 196,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "shadow": false,
+        "focus": false
       }
     ],
     "security": {
@@ -26,14 +41,23 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "category": "Utility",
     "shortDescription": "Jarvis pro PC – agent Standa Hubu",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Czech"]
+        "languages": [
+          "Czech"
+        ]
       }
     }
   }
