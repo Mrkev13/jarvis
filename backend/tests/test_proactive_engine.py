@@ -2,6 +2,7 @@
 vyřešení, odložení, převzetí starých upozornění, vypnutý modul, push a první pravidla Školy (absence, kolize termínů).
 Bez sítě a bez AI."""
 import json
+from dataclasses import replace
 import os
 import sys
 import unittest
@@ -325,6 +326,37 @@ class EngineTestCase(DbCase):
             self.assertEqual(delivery_service.process_deliveries(self.db, [Provider()], now=NOW + timedelta(hours=2))["sent"], 0)
             stats = delivery_service.process_deliveries(self.db, [Provider()], now=NOW + timedelta(hours=24, seconds=1))
             self.assertEqual((stats["sent"], sent), (1, ["Problém"]), "po odložení se pošle (není zastaralé)")
+
+    def test_snooze_does_not_extend_validity_of_an_expiring_alert(self):
+        """Review #158: odložené upozornění, které mezitím propadlo, se po odložení neodešle ani nezaloží."""
+        self.current = [replace(alert("exp", severity="important"), expires_at=NOW + timedelta(hours=1))]
+        self.run_engine()
+        sent = []
+
+        class Provider:
+            channel = "webpush"
+
+            def targets(self, db):
+                return [(1, None)]
+
+            def send(self, db, target_id, message, key):
+                sent.append(key)
+                return delivery_service.DeliveryResult(True)
+
+        with patch.object(engine, "available_rules", lambda access=None: [(None, self.rule)]):
+            self.assertEqual(delivery_service.enqueue_deliveries(self.db, [Provider()], now=NOW), 1)
+            n = self.db.query(Notification).one()
+            engine.snooze(self.db, n.id, 24, now=NOW)
+            self.db.commit()
+            self.assertEqual(delivery_service.process_deliveries(self.db, [Provider()], now=NOW)["postponed"], 1)
+            after = NOW + timedelta(hours=24, seconds=1)
+            stats = delivery_service.process_deliveries(self.db, [Provider()], now=after)
+            self.assertEqual((stats["sent"], stats["skipped"], sent), (0, 1, []))
+            self.assertEqual(self.db.query(Delivery).one().last_error, "expired")
+            self.db.query(Delivery).delete()
+            self.db.commit()
+            self.assertEqual(delivery_service.enqueue_deliveries(self.db, [Provider()], now=after), 0,
+                             "prošlé upozornění se ani nezaloží")
 
     def test_escalation_to_important_is_pushed_even_for_an_old_alert(self):
         """Review #158: upozornění vzniklé jako warning před 14 dny se po eskalaci na important pushne."""
