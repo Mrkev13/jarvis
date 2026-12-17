@@ -83,6 +83,32 @@ class OverviewTestCase(unittest.TestCase):
             {"job": "collect", "status": "ok", "at": "2026-11-24T22:05:00Z"},
             {"job": "trade", "status": "ok", "at": "2026-11-24T22:10:00Z"}]})
 
+    def test_invested_share(self):
+        # MRK-160: invested_pct ze standa-trading v6, jinak dopočet z positions_value / total (starší API).
+        summary = [
+            {**account("sma_cross", 10040.0, 0.4), "invested_pct": 14.83},
+            {**account("ema_trailing", 9961.0, -0.39), "positions_value": 1817.0},
+            {**account("buy_hold_spy", 9529.0, -4.71), "invested_pct": 250},  # nesmysl → None
+        ]
+        rep = {"date": "2026-11-24", "accounts": [account("rsi_revert", 9000, -10)], "fills": [], "signals": []}
+        out = service.overview(fetch=api(report=rep, summary=summary), today=TODAY)
+        by = {s["name"]: s["invested_pct"] for s in out["strategies"]}
+        self.assertEqual(by["sma_cross"], 14.83)
+        self.assertEqual(by["ema_trailing"], round(1817 / 9961 * 100, 2))
+        self.assertIsNone(by["buy_hold_spy"])
+        self.assertIsNone(by["rsi_revert"], "bez dat o pozicích = neznámo, ne 0")
+
+    def test_fractional_quantities_pass_through(self):
+        positions = [{"strategy": "sma_cross", "symbol": "COST", "qty": 0.9179, "avg_price": 1093.74,
+                      "opened_date": "2026-12-17", "last_close": 1090.0, "last_date": "2026-12-17",
+                      "pnl_pct": -0.34, "pnl_usd": -3.43}]
+        data = api()
+
+        def fetch(path):
+            return positions if path == "/positions" else data(path)
+        out = service.overview(fetch=fetch, today=TODAY)
+        self.assertEqual(out["positions"][0]["qty"], 0.9179)
+
     def test_equity_positions_and_orders(self):
         out = service.overview(fetch=api(), today=TODAY)
         self.assertEqual(out["equity"]["sma_cross"], [

@@ -21,7 +21,7 @@ import { staggerStyle } from "@/lib/motion";
 import { cx } from "@/lib/ui";
 import { EquityChart } from "./EquityChart";
 import {
-  fillLabel, pct, pnlByStrategy, price, returnTone, shortDate, signalLabel, tradingCore, usd, usdSigned,
+  fillLabel, pct, pnlByStrategy, price, qtyLabel, returnTone, shareLabel, shortDate, signalLabel, tradingCore, usd, usdSigned,
   type TradingOrder, type TradingOverview, type TradingPosition, type TradingStrategy,
 } from "./lib";
 
@@ -197,6 +197,9 @@ function StrategyCard({ s, best, idx }: { s: TradingStrategy; best: boolean; idx
       {s.vs_spy != null ? (
         <p className="text-xs text-ink-muted">vs SPY <b className={cx("font-semibold tabular-nums", s.vs_spy >= 0 ? "text-success" : "text-danger")}>{pct(s.vs_spy)}</b></p>
       ) : null}
+      <p className="text-xs text-ink-muted" title="Podíl kapitálu v otevřených pozicích, zbytek je hotovost. Při malém podílu výsledek proti SPY dělá hlavně hotovost.">
+        v trhu <b className="font-semibold tabular-nums text-ink" data-trading-invested>{shareLabel(s.invested_pct)}</b>
+      </p>
       {s.disabled_reason ? <p className="text-xs text-ink-muted">Pojistka: {s.disabled_reason}</p> : null}
     </Card>
   );
@@ -232,7 +235,7 @@ function Positions({ positions }: { positions: TradingPosition[] }) {
                   <tr key={`${p.strategy}-${p.symbol}-${i}`} className="border-t border-line-subtle">
                     <td className="py-1.5 pr-3 font-medium text-ink">{p.symbol}</td>
                     <td className="py-1.5 pr-3 text-ink-muted">{p.strategy ?? "–"}</td>
-                    <td className="py-1.5 pr-3 text-right">{p.qty ?? "–"}</td>
+                    <td className="py-1.5 pr-3 text-right">{qtyLabel(p.qty)}</td>
                     <td className="py-1.5 pr-3 text-right">{price(p.avg_price)}</td>
                     <td className="py-1.5 pr-3 text-right">{price(p.last_close)}</td>
                     <td className={cx("py-1.5 text-right", (p.pnl_usd ?? 0) >= 0 ? "text-success" : "text-danger")}>

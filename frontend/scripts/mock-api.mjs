@@ -222,15 +222,15 @@ function tradingOverview() {
   if (tradingMode === "setup") return { configured: false, status: "not_configured" };
   if (tradingMode === "down") return { configured: true, status: "unavailable", message: "Trading API neodpovídá (URLError). Zkontroluj kontejnery standa-trading." };
   const st = (name, total, ret, vs, extra = {}) => ({ name, label: name === "buy_hold_spy" ? "SPY (benchmark)" : name, benchmark: name === "buy_hold_spy",
-    total, return_pct: ret, vs_spy: vs, active: true, disabled_reason: null, ...extra });
+    total, return_pct: ret, vs_spy: vs, invested_pct: null, active: true, disabled_reason: null, ...extra });
   return {
     configured: true, status: "ok", report_date: "2026-11-24", best: "sma_cross",
     health: { ok: true, data_until: "2026-11-24", stale: false, runs: [
       { job: "collect", status: "ok", at: "2026-11-24T22:05:00Z" }, { job: "trade", status: "ok", at: "2026-11-24T22:10:00Z" }] },
     strategies: [
-      st("sma_cross", 10011.96, 0.12, 0.44), st("ema_trailing", 9972.11, -0.28, 0.04),
-      st("rsi_revert", 8820.4, -11.8, -11.48, { active: false, disabled_reason: "drawdown 12 % > 10 %" }),
-      st("buy_hold_spy", 9967.77, -0.32, null),
+      st("sma_cross", 10011.96, 0.12, 0.44, { invested_pct: 15.2 }), st("ema_trailing", 9972.11, -0.28, 0.04, { invested_pct: 18.4 }),
+      st("rsi_revert", 8820.4, -11.8, -11.48, { active: false, disabled_reason: "drawdown 12 % > 10 %", invested_pct: 0 }),
+      st("buy_hold_spy", 9967.77, -0.32, null, { invested_pct: 94.1 }),
     ],
     fills: [{ strategy: "sma_cross", side: "buy", symbol: "AAPL", qty: 2 }, { strategy: "buy_hold_spy", side: "buy", symbol: "SPY", qty: 13 }],
     signals: [{ strategy: "ema_trailing", action: "sell", symbol: "XOM" }],
@@ -242,7 +242,7 @@ function tradingOverview() {
       { strategy: "sma_cross", symbol: "AMZN", qty: 3, avg_price: 260.3901, opened_date: "2026-11-23", last_close: 252.29, last_date: "2026-11-24", pnl_pct: -3.11, pnl_usd: -24.3 },
       { strategy: "ema_trailing", symbol: "UNH", qty: 3, avg_price: 322.4612, opened_date: "2026-11-23", last_close: 341.88, last_date: "2026-11-24", pnl_pct: 6.02, pnl_usd: 58.26 },
     ],
-    orders_pending: [{ id: 19, strategy: "ema_trailing", side: "buy", symbol: "COST", qty: 1, created_date: "2026-11-24", fill_date: null, fill_price: null, fee: null }],
+    orders_pending: [{ id: 19, strategy: "ema_trailing", side: "buy", symbol: "COST", qty: 0.9179, created_date: "2026-11-24", fill_date: null, fill_price: null, fee: null }],
     orders_filled: [{ id: 16, strategy: "ema_trailing", side: "sell", symbol: "XOM", qty: 6, created_date: "2026-11-23", fill_date: "2026-11-24", fill_price: 157.3413, fee: 1 }],
   };
 }
@@ -1010,6 +1010,16 @@ createServer(async (req, res) => {
   }
   if (url.pathname === "/wot/grinds/completed" && req.method === "GET") return respond(200, wotState.completed);
   // MRK-157: Počítač – stavová simulace spárovaného PC (tvar backend/modules/computer service.list_devices)
+  // MRK-167: stránka Stav serveru (veřejné /health)
+  if (url.pathname === "/health" && req.method === "GET") {
+    return respond(200, {
+      status: "healthy", checked_at: new Date().toISOString(), version: { version: "3.1.0", commit: "abc1234def" },
+      database: { status: "reachable" }, migrations: { status: "current", current: ["0037"], head: ["0037"] },
+      scheduler: { status: "running", backup_job_enabled: true, jobs: [] },
+      backup: { status: "fresh", state: "ok", last_attempt_status: "success", last_attempt_at: new Date(Date.now() - 6 * 3600e3).toISOString(),
+        last_success_at: new Date(Date.now() - 6 * 3600e3).toISOString(), age_seconds: 21600, max_age_seconds: 93600 },
+    });
+  }
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
   if (url.pathname === "/devices" && req.method === "GET") return respond(200, { devices: devicesView() }, 120);
   if (url.pathname === "/devices/pairing-code" && req.method === "POST") {

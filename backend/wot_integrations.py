@@ -130,7 +130,11 @@ def context_mastery(req: ContextRequest) -> list[str]:
 
 
 def hourly_mastery(db):
-    return wot_mastery_service.sync(db, wot_wargaming.client())
+    client = wot_wargaming.client()
+    out = wot_mastery_service.sync(db, client)
+    # MRK-159: replaye jen s technickým tagem (z PC) dostanou lidský název; chyba API sync nezhorší
+    out["replay_names"] = wot_mastery_service.fill_replay_tank_names(db, client)["filled"]
+    return out
 
 
 def hourly_resources(db):

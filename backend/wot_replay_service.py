@@ -215,7 +215,9 @@ def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: 
         parser_status=result.status, parser_version=result.parser_version, parser_warnings=result.warnings,
         **{k: v for k, v in result.metadata.items() if k in {"tank_tag", "map_name", "played_at", "game_version", "damage",
                                                               "assist", "kills", "base_xp", "mastery", "battle_result"}},
-        tank_name=_tank_name_hint(tank_name, result.metadata.get("tank_tag")),
+        # MRK-159: bez názvu od frontendu (upload z PC) se název dohledá v tabulce tanků z Wargaming API (bez sítě)
+        tank_name=(_tank_name_hint(tank_name, result.metadata.get("tank_tag"))
+                   or wot_mastery_service.tank_name_for_tag(db, result.metadata.get("tank_tag"))),
     )
     try:
         db.add(r)

@@ -9,7 +9,8 @@ výběr nesplňuje (důvod v `note`) - počítá se do metrik, test kvůli němu
 Test hlídá dvě věci:
 1. každý případ bez known_gap projde (regrese = konkrétní případ, který přestal fungovat);
 2. metriky obou částí nejsou horší než `baseline` v datech (úplnost výběru `recall`, porušení `must_not`).
-Zlepšení = posunout baseline v datech v tomtéž PR. Postup přidání případu: docs/memory-selection-cases.md.
+Zlepšení = posunout baseline v datech v tomtéž PR. Změna sady (jiný počet případů než `baseline.cases`) = přepočítat
+baseline v tomtéž commitu (MRK-116). Postup přidání případu: docs/memory-selection-cases.md.
 """
 import json
 from datetime import datetime
@@ -84,13 +85,56 @@ def test_case(case):
     assert r['ok'], f"{case['split']} {case['id']}: vybráno {r['chosen']}, musí {case['must']}, nesmí {case['must_not']}"
 
 
+def baseline_problems(split, got, base):
+    """MRK-116: dvě různé situace.
+    - Rozšíření (změna) sady: počet případů se liší od `base['cases']` → baseline se přepočítá v tomtéž commitu
+      (nové hodnoty jsou ve zprávě); případ s known_gap se do metrik počítá, takže je sníží.
+    - Změna výběru při stejné sadě: metriky se nesmí zhoršit."""
+    if got['cases'] != base.get('cases'):
+        return [f"{split}: sada má {got['cases']} případů, baseline je z {base.get('cases')} – přepočítej baseline "
+                f"v tomtéž commitu a v PR uveď staré a nové hodnoty. Nové: {got}, staré: {base}"]
+    out = []
+    if got['recall'] < base['recall']:
+        out.append(f"{split}: recall klesl {base['recall']} → {got['recall']}")
+    if got['violation_rate'] > base['violation_rate']:
+        out.append(f"{split}: violation_rate stoupl {base['violation_rate']} → {got['violation_rate']}")
+    if got['passed'] < base['passed']:
+        out.append(f"{split}: passed klesl {base['passed']} → {got['passed']}")
+    return out
+
+
 @pytest.mark.parametrize('split', ['tune', 'holdout'])
 def test_metrics_do_not_regress(split):
-    got, base = metrics(split), DATA['baseline'][split]
+    got = metrics(split)
     print(f'MEMORY_SELECTION {split}: {got}')
-    assert got['recall'] >= base['recall'], (split, got, base)
-    assert got['violation_rate'] <= base['violation_rate'], (split, got, base)
-    assert got['passed'] >= base['passed'], (split, got, base)
+    problems = baseline_problems(split, got, DATA['baseline'][split])
+    assert not problems, problems
+
+
+def test_adding_a_known_gap_case_follows_the_documented_procedure():
+    """MRK-116: přidání holdout případu s known_gap (dnes neprojde) sníží metriky – test to nehlásí jako regresi
+    výběru, ale jako změnu sady. Po přepočtu baseline v tomtéž commitu projde; zhoršení výběru se dál zachytí."""
+    base = dict(DATA['baseline']['holdout'])
+    cases = [c for c in DATA['cases'] if c['split'] == 'holdout']
+    ids = [m['id'] for m in DATA['memories']]
+    gap = {'id': 'novy-gap', 'split': 'holdout', 'message': 'Úplně nesouvisející dotaz bez klíčových slov',
+           'must': [ids[0]], 'must_not': [], 'known_gap': True, 'note': 'ukázka postupu'}
+    assert not outcome(gap)['ok'], 'ukázkový případ musí dnes selhat'
+    with_gap = cases + [gap]
+    results = [outcome(c) for c in with_gap]
+    must = sum(len(c['must']) for c in with_gap)
+    must_not = sum(len(c['must_not']) for c in with_gap)
+    got = {'cases': len(with_gap), 'passed': sum(r['ok'] for r in results),
+           'recall': round(sum(r['hits'] for r in results) / must, 3) if must else 1.0,
+           'violation_rate': round(sum(r['violations'] for r in results) / must_not, 3) if must_not else 0.0}
+    assert got['recall'] < base['recall'], 'known_gap se do metrik počítá'
+    problems = baseline_problems('holdout', got, base)
+    assert len(problems) == 1 and 'přepočítej baseline' in problems[0], problems
+    # krok 2 postupu: baseline přepočítaná v tomtéž commitu → projde
+    assert baseline_problems('holdout', got, got) == []
+    # zhoršení výběru při stejné sadě se dál hlásí
+    worse = dict(got, recall=round(got['recall'] - 0.1, 3))
+    assert baseline_problems('holdout', worse, got) == [f"holdout: recall klesl {got['recall']} → {worse['recall']}"]
 
 
 def test_known_gaps_are_still_gaps():

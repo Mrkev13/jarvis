@@ -50,6 +50,9 @@ pub struct AgentConfig {
     /// prázdné = adresa API bez portu (`https://server:8443` → `https://server`)
     #[serde(default)]
     pub hub_web_url: Option<String>,
+    /// MRK-163: den (pražské datum z Hubu), kdy postavička naposledy pozdravila – jednou denně
+    #[serde(default)]
+    pub last_greeting_date: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -69,6 +72,7 @@ impl Default for AgentConfig {
             mascot_enabled: true,
             mascot_pos: None,
             hub_web_url: None,
+            last_greeting_date: None,
         }
     }
 }
