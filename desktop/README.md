@@ -55,6 +55,9 @@ Backend a bezpečnost: [docs/computer.md](../docs/computer.md).
   - červené křížky = příkaz selhal;
   - tečky nad hlavou = běží časovač napájení (bublina „Vypnutí za … min“);
   - žlutý vykřičník = Hub nedostupný, PC nespárované nebo odvolané.
+- **Ranní pozdrav:** jednou denně (první zapnutí od 5:00) ukáže na 40 s bublinu s přehledem dne z Hubu, třeba
+  „Dobré ráno. Dnes: 08:00 Matematika a 2 další.“ Skládá ho Hub z Dneška, bez AI. Zdraví, jen když je postavička
+  zapnutá.
 - **Ve hře** a v jiné aplikaci přes celou obrazovku nebo v režimu prezentace se sama schová
   (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
 - Vypnout jde v okně (**Jarvis na ploše**), z ikony v liště (**Jarvis na ploše: zobrazit / skrýt**) nebo Alt+F4 na

@@ -2,7 +2,8 @@
 
 Agent Jarvise na Windows PC: spustí aplikaci, vypne / uspí / zamkne PC (i s časovačem), hlásí stav a nahrává WoT
 replaye. Tenhle dokument popisuje backendový základ (MRK-155): párování, token zařízení, stav a frontu příkazů.
-Aplikace pro Windows je MRK-156, stránka Počítač a Jarvis MRK-157, replaye MRK-158 (níže), postavička MRK-17.
+Aplikace pro Windows je MRK-156, stránka Počítač a Jarvis MRK-157, replaye MRK-158 (níže), postavička MRK-17,
+ranní pozdrav MRK-163.
 
 ## Principy bezpečnosti
 
@@ -52,6 +53,7 @@ Agent (token zařízení, kromě párování):
 | `POST /device/agent/heartbeat` | `{status, apps, agent_version}` každých ~30 s |
 | `GET /device/agent/commands?wait=0..25` | long-poll; vrací a označí `delivered` čekající platné příkazy |
 | `POST /device/agent/commands/{id}/result` | `{ok, message}` → `succeeded` / `failed` |
+| `GET /device/agent/greeting` | ranní pozdrav (MRK-163): `{date, text}`; `text` = null před 5:00 |
 
 Heartbeat ukládá jen známá pole s mezemi (`service.sanitize_status`): `cpu_percent`, `ram_percent`,
 `uptime_minutes`, `disks` [`name`, `free_gb`, `total_gb`] (max 12) a `running` (jen id z nahlášených aplikací).
@@ -127,8 +129,22 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
   příkazem `mascot_state`.
 - Klik otevře `<adresa Hubu>/ai` (`open_hub`). Adresa je jen z místního nastavení, Hub ji poslat nemůže.
 - Ve hře a na celé obrazovce se postavička skryje (`system::fullscreen_busy`).
-- Hub zatím nic nového nevystavuje: postavička ukazuje jen stav a události agenta (příkazy, replaye, časovač).
-  Upozornění z Hubu (připomínky, nové M-ko) by potřebovala endpoint pro agenta a jsou navazující krok.
+- Kromě ranního pozdravu (níže) ukazuje jen stav a události agenta (příkazy, replaye, časovač). Další upozornění
+  z Hubu (připomínky, nové M-ko) jsou navazující krok.
+
+### Ranní pozdrav (MRK-163)
+
+Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bublinu s přehledem dne, např.
+„Dobré ráno. Dnes: 08:00 Matematika, 14:00 Trénink a 2 další. 1 věc čeká na pozornost.“
+- Text skládá Hub deterministicky z Dneška (`device_greeting_bridge.compose` nad `today_service.build_today`), bez AI.
+  Volné bloky kalendáře se nepočítají, nejvýš 3 položky a 150 znaků (víc se do bubliny nevejde).
+- Endpoint `GET /device/agent/greeting` vyžaduje token zařízení (stejně jako ostatní agentní endpointy). Text
+  obsahuje jen názvy dnešních položek. Finance v Dnešku nejsou, takže ani v pozdravu.
+- Agent (`agent-core/src/greeting.rs`) se ptá nejvýš jednou za 30 min, po chybě za 5 min. Datum posledního
+  pozdravu si uloží do nastavení (`last_greeting_date`), takže ani po restartu nezdraví dvakrát.
+- Jen když je postavička zapnutá. Ve hře se schová i s bublinou. Přednost má čerstvý příkaz a časovač napájení.
+
+Testy: `backend/tests/test_device_greeting.py`, Rust `greeting::tests` a `mascot::tests`.
 
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`), testy
 `backend/tests/test_computer_devices.py`, `backend/tests/test_computer_ai.py`.
