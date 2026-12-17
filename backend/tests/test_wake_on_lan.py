@@ -158,6 +158,15 @@ class WakeServiceTestCase(unittest.TestCase):
         self.wake(device, now=NOW + service.WAKE_COOLDOWN)
         self.assertEqual(self.sent, [MAC, MAC])
 
+    def test_every_successful_wake_is_audited(self):
+        device = self._paired()
+        self.wake(device)
+        self.db.commit()
+        self.wake(device, now=NOW + timedelta(minutes=2))
+        self.db.commit()
+        self.assertEqual(self.sent, [MAC, MAC])
+        self.assertEqual(len(self.audit()), 2, "každý odeslaný budíček má vlastní záznam")
+
     def test_send_failure_rolls_back_audit_and_allows_retry(self):
         device = self._paired()
 
@@ -278,7 +287,7 @@ class WakeAiTestCase(unittest.TestCase):
 class RelayTestCase(unittest.TestCase):
     def test_relay_forwards_only_valid_allowed_packets_rate_limited(self):
         clock = [100.0]
-        relay = wol_relay.Relay(wol_relay.allowed_macs(f"{MAC}, junk"), clock=lambda: clock[0])
+        relay = wol_relay.Relay(wol_relay.allowed_macs(f"{MAC}, a8:a1:59:12:34:57"), clock=lambda: clock[0])
         self.assertEqual(relay.accept(wol.magic_packet(MAC))[0], MAC)
         self.assertIsNone(relay.accept(wol.magic_packet(MAC))[0], "hned znovu ne")
         clock[0] += wol_relay.PER_MAC_INTERVAL
@@ -289,7 +298,10 @@ class RelayTestCase(unittest.TestCase):
 
     def test_allowlist_parsing(self):
         self.assertIsNone(wol_relay.allowed_macs(None))
-        self.assertIsNone(wol_relay.allowed_macs(" , junk"))
+        self.assertIsNone(wol_relay.allowed_macs(" , "))
+        for typo in ("A8:A1:59:12:34:5Z", f"{MAC}, junk", "FF:FF:FF:FF:FF:FF"):
+            with self.assertRaises(ValueError, msg=typo):  # překlep nesmí relay otevřít všem
+                wol_relay.allowed_macs(typo)
         self.assertEqual(wol_relay.allowed_macs("a8-a1-59-12-34-56"), frozenset({MAC}))
         self.assertEqual(wol_relay.short(MAC), "…34:56")
 

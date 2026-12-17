@@ -312,8 +312,10 @@ def wake_device(db: Session, device_id: int, *, user_context: str = "manual", no
     last = _last_wake.get(device.id)
     if last is not None and timedelta(0) <= now - last < WAKE_COOLDOWN:
         raise DeviceError(429, "Budíček odešel před chvílí – PC se obvykle ohlásí do minuty.")
+    # každý budíček je samostatná akce – výchozí dedupe klíč (oblast+akce+zařízení+text) by další sloučil
     log_activity(db, AREA, "wake_sent", f"Počítač „{device.name}“: zapnout (Wake-on-LAN)",
-                 entity_type="device", entity_id=device.id, user_context=_clean_text(user_context, 20) or None)
+                 entity_type="device", entity_id=device.id, user_context=_clean_text(user_context, 20) or None,
+                 dedupe_key=f"computer:wake:{device.id}:{secrets.token_hex(8)}")
     db.flush()
     try:
         (sender or wol.send)(mac)

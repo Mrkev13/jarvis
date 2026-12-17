@@ -39,10 +39,16 @@ def _addr(raw: str, default: tuple[str, int]) -> tuple[str, int]:
 
 
 def allowed_macs(raw: str | None) -> frozenset[str] | None:
-    """None = povolena jakákoli platná MAC; jinak jen vyjmenované (neplatné položky se ignorují)."""
-    items = [normalize_mac(x) for x in (raw or "").split(",") if x.strip()]
-    clean = frozenset(m for m in items if m)
-    return clean or None
+    """None = allowlist nenastaven (povolena jakákoli platná MAC); jinak jen vyjmenované.
+    Neplatná položka je chyba (ValueError) – překlep nesmí allowlist potichu vypnout."""
+    items = [x.strip() for x in (raw or "").split(",") if x.strip()]
+    if not items:
+        return None
+    clean = [normalize_mac(x) for x in items]
+    bad = [x for x, m in zip(items, clean) if not m]
+    if bad:
+        raise ValueError(f"WOL_RELAY_ALLOWED_MACS: neplatná MAC {', '.join(bad)}")
+    return frozenset(clean)
 
 
 def short(mac: str) -> str:
@@ -73,7 +79,10 @@ class Relay:
 def main() -> None:
     listen = _addr(os.environ.get("WOL_RELAY_LISTEN", ""), ("0.0.0.0", 9009))
     broadcast = _addr(os.environ.get("WOL_RELAY_BROADCAST", ""), ("255.255.255.255", 9))
-    relay = Relay(allowed_macs(os.environ.get("WOL_RELAY_ALLOWED_MACS")))
+    try:
+        relay = Relay(allowed_macs(os.environ.get("WOL_RELAY_ALLOWED_MACS")))
+    except ValueError as err:
+        raise SystemExit(f"WOL_RELAY_CONFIG_INVALID {err}") from None
     rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rx.bind(listen)
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

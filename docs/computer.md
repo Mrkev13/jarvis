@@ -92,7 +92,7 @@ Vypnuté nebo uspané PC jde zapnout z Hubu: stránka Počítač → **Zapnout**
      `net.ipv4.conf.all.bc_forwarding=1` + totéž pro LAN rozhraní (trvale v `/etc/sysctl.d/`). Linux pak paket
      z kontejneru do LAN pustí jako broadcast.
   2. **Relay** `backend/scripts/wol_relay.py` v síti hostitele: přijme jen přesně tvarovaný magický paket (volitelně jen
-     MAC z `WOL_RELAY_ALLOWED_MACS`) a rozešle ho do LAN, nejvýš jednou za 10 s na MAC. Nemá DB ani tajemství.
+     MAC z `WOL_RELAY_ALLOWED_MACS`; neplatná položka = relay nenastartuje, `WOL_RELAY_CONFIG_INVALID`) a rozešle ho do LAN, nejvýš jednou za 10 s na MAC. Nemá DB ani tajemství.
      `WOL_TARGET` pak míří na relay. Nasazení relay jako služby patří do produkční větve (`deploy/`).
 - **Předpoklady na PC:** Wake-on-LAN zapnuté v BIOSu/UEFI a ve Windows (Správce zařízení → síťová karta → Řízení
   spotřeby: „Povolit tomuto zařízení probudit počítač“ + „Jen magický paket“; Upřesnit: „Wake on Magic Packet“).
