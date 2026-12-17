@@ -22,7 +22,7 @@ import wot_integrations  # noqa: E402
 import wot_mastery_service as svc  # noqa: E402
 import wot_replay_service as wrs  # noqa: E402
 import wot_wargaming as wg  # noqa: E402
-from models import ActivityLog, DomainEvent, WotMilestone, WotVehicleMastery  # noqa: E402
+from models import ActivityLog, DomainEvent, WotMilestone, WotReplay, WotVehicleMastery  # noqa: E402
 from test_wot_milestones import WotBase  # noqa: E402
 
 APP_ID = "0123456789abcdef0123456789abcdef"
@@ -37,6 +37,13 @@ VEHICLES = {
     3: {"tank_id": 3, "name": "IS-3", "short_name": "IS-3", "tag": "R41_IS-3", "tier": 8, "nation": "ussr",
         "type": "heavyTank"},
 }
+
+# MRK-159: Tankopedie navíc obsahuje tank, který propojený účet nehrál (Bélier z druhého účtu)
+CATALOG = [
+    {"name": "Progetto M35 mod. 46", "tag": "It13_Progetto_M35_mod_46", "nation": "italy"},
+    {"name": "AMX 29 Bélier", "tag": "F147_AMX29_Belier", "nation": "france"},
+    {"name": "Kranvagn", "tag": "S16_Kranvagn", "nation": "sweden"},
+]
 
 
 class Resp:
@@ -72,6 +79,11 @@ class FakeWg:
             rows = None if self.private else [
                 {"tank_id": t, "mark_of_mastery": m, "all": {"battles": self.battles[t]}} for t, m in self.marks.items()]
             return Resp(200, {"status": "ok", "data": {str(ACCOUNT): rows}})
+        if method_path == "encyclopedia/vehicles" and "tank_id" not in kw["params"]:
+            # MRK-159: celá Tankopedie po stránkách (tady 2 stránky)
+            page = int(kw["params"]["page_no"])
+            data = {"1": dict(CATALOG[0]), "2": dict(CATALOG[1])} if page == 1 else {"3": dict(CATALOG[2])}
+            return Resp(200, {"status": "ok", "meta": {"page_total": 2, "page": page}, "data": data})
         if method_path == "encyclopedia/vehicles":
             ids = [int(x) for x in kw["params"]["tank_id"].split(",")]
             return Resp(200, {"status": "ok", "data": {str(i): VEHICLES.get(i) for i in ids}})
@@ -313,6 +325,84 @@ class QueryAndApiTestCase(MasteryBase):
             self.assertNotIn(secret, body)
         acts = self.q(lambda db: " ".join(f"{a.summary} {a.delta_json}" for a in db.query(ActivityLog)))
         self.assertNotIn(APP_ID, acts)
+
+
+class ReplayTankNameTestCase(MasteryBase):
+    """MRK-159: replay z PC (bez názvu od frontendu) má lidský název tanku místo technického tagu."""
+
+    def setUp(self):
+        super().setUp()
+        self._names = patch.object(svc, "_names_fetched_at", None)
+        self._names.start()
+
+    def tearDown(self):
+        self._names.stop()
+        super().tearDown()
+
+    def upload(self, data, name=None):
+        def go(db):
+            r = wrs.upload_replay(db, data, "x.wotreplay", tank_name=name, user_context="device")
+            db.commit()
+            return r.id, r.tank_name
+        return self.q(go)
+
+    def catalog_calls(self):
+        return sum(1 for url, kw in self.api.calls if "encyclopedia/vehicles" in url and "tank_id" not in kw["params"])
+
+    def fill(self):
+        def go(db):
+            out = svc.fill_replay_tank_names(db, wg.client(), now=self.clock[0])
+            db.commit()
+            return out
+        return self.q(go)
+
+    def test_upload_without_name_uses_the_tank_table(self):
+        self.sync()
+        _, name = self.upload(fx.PROGETTO)
+        self.assertEqual(name, "Progetto M35 mod. 46")
+
+    def test_frontend_name_still_wins(self):
+        self.sync()
+        _, name = self.upload(fx.PROGETTO, name="Progetto 46")
+        self.assertEqual(name, "Progetto 46")
+
+    def test_unknown_tank_is_filled_from_tankopedia_once_a_day(self):
+        belier = fx.build(fx.header("france-F147_AMX29_Belier"), fx.results())
+        rid, name = self.upload(belier)
+        self.assertIsNone(name)  # bez tabulky tanků a bez sítě při uploadu
+        self.assertEqual(self.catalog_calls(), 0)
+        out = self.fill()
+        self.assertEqual((out["filled"], out["catalog_fetched"]), (1, True))
+        self.assertEqual(self.catalog_calls(), 2)  # obě stránky
+        self.assertEqual(self.q(lambda db: db.get(WotReplay, rid).tank_name), "AMX 29 Bélier")
+        acts = self.q(lambda db: [a.summary for a in db.query(ActivityLog).filter_by(entity_type="WotReplay")])
+        self.assertIn("WoT replaye: doplněn název tanku u 1", acts)
+        # další neznámý tag ve stejný den Tankopedii znovu nestahuje
+        self.upload(fx.build(fx.header("usa-A999_Unknown"), fx.results(damage=1)))
+        self.assertEqual(self.fill()["catalog_fetched"], False)
+        self.assertEqual(self.catalog_calls(), 2)
+        self.clock[0] = NOW + timedelta(days=1)
+        self.assertEqual(self.fill()["catalog_fetched"], True)
+
+    def test_manual_name_is_never_overwritten_and_api_error_is_quiet(self):
+        rid, _ = self.upload(fx.build(fx.header("france-F147_AMX29_Belier"), fx.results()))
+        self.api.error = "SOURCE_NOT_AVAILABLE"
+        self.assertEqual(self.fill()["filled"], 0)
+        self.api.error = None
+
+        def rename(db):
+            db.get(WotReplay, rid).tank_name = "Můj Bélier"
+            db.commit()
+        self.q(rename)
+        self.clock[0] = NOW + timedelta(days=2)
+        self.assertEqual(self.fill(), {"result": "ok", "filled": 0})
+        self.assertEqual(self.q(lambda db: db.get(WotReplay, rid).tank_name), "Můj Bélier")
+
+    def test_hourly_step_fills_names(self):
+        rid, _ = self.upload(fx.PROGETTO)
+        out = self.q(lambda db: (wot_integrations.hourly_mastery(db), db.commit())[0])
+        self.assertEqual(out["replay_names"], 1)
+        self.assertEqual(self.q(lambda db: db.get(WotReplay, rid).tank_name), "Progetto M35 mod. 46")
 
 
 if __name__ == "__main__":

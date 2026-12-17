@@ -14,6 +14,7 @@ import re
 import uuid
 from datetime import datetime, timedelta
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -275,6 +276,69 @@ def _record_ace(db: Session, row: WotVehicleMastery, now: datetime, user_context
     db.flush()
     append_domain_event(db, event_type=ACE_EVENT, aggregate_type="milestone", aggregate_id=m.id, now=now,
                         payload={"milestone_id": m.id, "tank_id": row.tank_id, "tier": row.tier})
+
+
+# ---------- lidský název tanku u replaye (MRK-159) ----------
+
+NAMES_FETCH_EVERY = timedelta(hours=24)  # celá Tankopedie se pro neznámé tagy stahuje nejvýš 1× denně
+_names_fetched_at: datetime | None = None  # v paměti procesu; po restartu se smí stáhnout hned
+
+
+def _split_tag(tank_tag: str | None) -> tuple[str, str]:
+    """„france:F147_AMX29_Belier" → („france", „f147_amx29_belier"); bez národa → („", tag)."""
+    raw = (tank_tag or "").strip().lower()
+    nation, _, tag = raw.rpartition(":")
+    return nation, tag
+
+
+def tank_name_for_tag(db: Session, tank_tag: str | None) -> str | None:
+    """Název vozidla z tabulky tanků (Wargaming API) podle tagu z hlavičky replaye. Bez sítě; nejednoznačné → None."""
+    nation, tag = _split_tag(tank_tag)
+    if not tag:
+        return None
+    rows = db.query(WotVehicleMastery).filter(func.lower(WotVehicleMastery.tag) == tag,
+                                              WotVehicleMastery.name.isnot(None)).all()
+    names = {r.name for r in rows if not nation or not r.nation or r.nation.lower() == nation}
+    return names.pop() if len(names) == 1 else None
+
+
+def fill_replay_tank_names(db: Session, client: wot_wargaming.Client | None, *, now: datetime | None = None,
+                           user_context: str = "system") -> dict:
+    """Doplní název tanku replayům, které mají jen technický tag (nahrané z PC, MRK-158). Nejdřív z tabulky tanků,
+    zbytek z celé Tankopedie (nejvýš 1× denně). Ručně zadaný název nikdy nepřepíše (podmíněný update na NULL)."""
+    global _names_fetched_at
+    now = now or utc_now()
+    rows = db.query(WotReplay).filter(WotReplay.tank_name.is_(None), WotReplay.tank_tag.isnot(None)).all()
+    if not rows:
+        return {"result": "ok", "filled": 0}
+    names = {r.id: tank_name_for_tag(db, r.tank_tag) for r in rows}
+    missing = [r for r in rows if not names[r.id]]
+    fetched = False
+    if missing and client is not None and (_names_fetched_at is None or now - _names_fetched_at >= NAMES_FETCH_EVERY):
+        _names_fetched_at = now
+        try:
+            catalog = client.all_vehicle_names()
+        except wot_wargaming.WargamingError:
+            catalog = {}
+        fetched = True
+        for r in missing:
+            nation, tag = _split_tag(r.tank_tag)
+            names[r.id] = catalog.get(f"{nation}:{tag}")
+    filled = []
+    for r in rows:
+        name = names.get(r.id)
+        if not name:
+            continue
+        won = db.query(WotReplay).filter(WotReplay.id == r.id, WotReplay.tank_name.is_(None)).update(
+            {WotReplay.tank_name: name}, synchronize_session=False) == 1
+        if won:
+            filled.append(r.id)
+    if filled:
+        db.expire_all()
+        log_activity(db, AREA, "update", f"WoT replaye: doplněn název tanku u {len(filled)}",
+                     entity_type="WotReplay", delta={"filled": len(filled), "replay_ids": filled[:50]},
+                     user_context=user_context, dedupe_key=f"wot:replay:tank_names:{uuid.uuid4().hex}")
+    return {"result": "ok", "filled": len(filled), "catalog_fetched": fetched}
 
 
 # ---------- párování replaye ----------
