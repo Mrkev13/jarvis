@@ -19,6 +19,7 @@ Pravidla (docs/jarvis.md):
 from __future__ import annotations
 
 import hashlib
+import threading
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -135,6 +136,9 @@ def _choose(situation: str, level: int, day: date, recent: list[str]) -> Phrase:
 # jako den X-1 (ochrana před opakováním drží i mezi dny) a nic se neukládá do DB. Cache je jen v paměti procesu.
 EPOCH = date(2026, 1, 1)
 _chains: dict[tuple[str, int], list[Phrase]] = {}
+# Pozdrav běží v synchronním handleru (víc PC = víc vláken): doplnění řetězu musí být atomické, jinak dvě vlákna
+# připíšou stejný den dvakrát a řetěz přestane odpovídat kalendáři (review #172).
+_chains_lock = threading.Lock()
 
 
 def pick(situation: str, traits: dict, day: date) -> Phrase:
@@ -144,12 +148,13 @@ def pick(situation: str, traits: dict, day: date) -> Phrase:
     level = NEUTRAL if situation in CRITICAL else max_level(int(traits.get("sarcasm", 0)))
     if day < EPOCH:
         return _choose(situation, level, day, [])
-    chain = _chains.setdefault((situation, level), [])
     index = (day - EPOCH).days
-    while len(chain) <= index:
-        recent = [p.id for p in chain[-HISTORY_DAYS:]]
-        chain.append(_choose(situation, level, EPOCH + timedelta(days=len(chain)), recent))
-    return chain[index]
+    with _chains_lock:
+        chain = _chains.setdefault((situation, level), [])
+        while len(chain) <= index:
+            recent = [p.id for p in chain[-HISTORY_DAYS:]]
+            chain.append(_choose(situation, level, EPOCH + timedelta(days=len(chain)), recent))
+        return chain[index]
 
 
 def wants_comment(situation: str, traits: dict, day: date) -> bool:

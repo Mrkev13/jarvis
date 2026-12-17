@@ -107,3 +107,33 @@ def test_long_facts_fall_back_to_short_opener():
     today = {"timeline": [{"title": "X" * 120, "time": "10:00", "status": "upcoming"}]}
     text = bridge.compose(today, 8, traits(sarcasm=100, talkativeness=100), DAY)
     assert text.startswith("Dobré ráno! Dnes: 10:00 XXX")
+
+
+def test_concurrent_requests_keep_one_entry_per_day():
+    # review #172: GET /device/agent/greeting je synchronní handler → víc PC = víc vláken nad sdíleným řetězem
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    phrases._chains.clear()
+    day = date(2026, 12, 17)
+    workers = 8
+    barrier = Barrier(workers)
+
+    def call():
+        barrier.wait()
+        return phrases.pick("greeting.morning", traits(sarcasm=100), day).id
+
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)  # častější přepínání vláken – souběh se projeví spolehlivě
+    try:
+        with ThreadPoolExecutor(workers) as pool:
+            results = list(pool.map(lambda _: call(), range(workers)))
+    finally:
+        sys.setswitchinterval(old)
+    chain = phrases._chains[("greeting.morning", phrases.SHARP)]
+    assert len(chain) == (day - phrases.EPOCH).days + 1, "řetěz musí mít přesně jednu položku na den"
+    assert len(set(results)) == 1, "stejný den = stejná hláška i při souběhu"
+    picked = [phrases.pick("greeting.morning", traits(sarcasm=100), day + timedelta(days=i)).id for i in range(30)]
+    for i in range(phrases.HISTORY_DAYS, len(picked)):
+        assert picked[i] not in picked[i - phrases.HISTORY_DAYS:i]
