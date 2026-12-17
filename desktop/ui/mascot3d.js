@@ -271,10 +271,12 @@ function start() {
   let nextBlink = 2;
   let pointer = null; // {x, y} v rozsahu -1..1, když je kurzor nad oknem
   let lastFrame = -Infinity;
-  let raf = 0;
+  let raf = 0; // běžící smyčka
+  let stillRaf = 0; // jednorázový snímek při omezeném pohybu
 
+  const moodOf = () => (MOOD_COLORS[jarvis.dataset.mood] !== undefined ? jarvis.dataset.mood : "idle");
   const applyMood = (t) => {
-    const m = MOOD_COLORS[jarvis.dataset.mood] !== undefined ? jarvis.dataset.mood : "idle";
+    const m = moodOf();
     if (m === mood) return;
     mood = m;
     moodSince = t;
@@ -285,8 +287,8 @@ function start() {
     s.bang.visible = m === "warning";
   };
 
-  const frame = (now) => {
-    raf = requestAnimationFrame(frame);
+  // vykreslí jeden snímek; nic neplánuje (plánuje jen smyčka `loop`)
+  const draw = (now) => {
     const t = now / 1000;
     applyMood(t);
     const sinceMood = t - moodSince;
@@ -336,30 +338,37 @@ function start() {
 
     renderer.render(s.scene, s.camera);
   };
+  const loop = (now) => {
+    raf = requestAnimationFrame(loop);
+    draw(now);
+  };
 
   const stop = () => {
     cancelAnimationFrame(raf);
+    cancelAnimationFrame(stillRaf);
     raf = 0;
+    stillRaf = 0;
   };
   const run = () => {
-    if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
+    if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
   };
   // omezit pohyb: jeden snímek na změnu výrazu, žádná smyčka
   const still = () => {
     stop();
     lastFrame = -Infinity;
-    const once = (now) => {
-      frame(now);
+    if (document.hidden) return;
+    stillRaf = requestAnimationFrame((now) => {
+      stillRaf = 0;
+      draw(now); // nastaví výraz a cílovou barvu
       color.copy(target);
       lastFrame = -Infinity;
-      frame(now);
-      stop();
-    };
-    requestAnimationFrame(once);
+      draw(now); // vykreslí ho rovnou v cílové barvě
+    });
   };
   const update = () => (reduceMotion.matches ? still() : run());
 
-  new MutationObserver(() => reduceMotion.matches && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood"] });
+  // mascot.js zapisuje data-mood při každém dotazu na stav, i beze změny – kreslit jen při skutečné změně
+  new MutationObserver(() => reduceMotion.matches && moodOf() !== mood && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood"] });
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   reduceMotion.addEventListener("change", update);
   jarvis.addEventListener("pointermove", (e) => {
