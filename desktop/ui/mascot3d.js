@@ -4,6 +4,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GLTFLoader } from "./vendor/GLTFLoader.js";
 import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
+import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
 const MOOD_COLORS = {
@@ -22,9 +23,6 @@ const VARIANT_SETTLE = 8; // s – po změně výrazu nebo odchodu kurzoru chví
 const SQUINT = { Idle_Yawn: [0.12, 0.78, 0.75], Sleep_Enter: [0.04, 0.46, 0.75], Idle_Stretch: [0.25, 0.7, 0.4] };
 // klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
 const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
-const FIT_STEP = 4; // každý n-tý vrchol pro zaostření kamery
-const FIT_NDC = [-0.95, 0.95, -0.96, 0.74]; // cílové okno záběru (x min/max, y min/max); nahoře místo na ukazatele
-const VIEW_YAW = 0.62; // 3/4 pohled: tělo natočené doprava
 const HEAD_TO_VIEWER = -0.32; // hlava se trochu otáčí k divákovi
 
 const jarvis = document.getElementById("jarvis");
@@ -150,62 +148,26 @@ async function build(renderer) {
   };
   const special = { enter: oneShot("Sleep_Enter"), exit: oneShot("Sleep_Exit"), click: oneShot("React_Click") };
 
-  // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu), nad hlavou místo na ukazatele.
-  // Zaostřuje se na skutečné body modelu (každý n-tý vrchol ve všech pózách), ne na rohy obálky – drak tak
-  // vyplní plátno a nezůstává kolem něj prázdný okraj.
+  // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu) i v průběhu každé akce
+  // (zavrtění ocasem, otřepání, reakce na klik), nad hlavou místo na ukazatele – viz dragon-fit.js
   const box = new THREE.Box3();
   const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
   const idleHead = new THREE.Vector3(); // ukazatele (tečky, vykřičník) nad hlavou sedícího draka
-  const points = [];
-  const v = new THREE.Vector3();
-  for (const [mood, action] of [...Object.entries(actions), ...variants.map((a) => ["variant", a])]) {
-    mixer.stopAllAction();
-    action.play();
-    mixer.setTime(0);
-    scene.updateMatrixWorld(true);
-    box.union(new THREE.Box3().setFromObject(pivot));
-    if (mood === "sleep") new THREE.Box3().setFromObject(head).getCenter(sleepHead);
-    if (mood === "idle") new THREE.Box3().setFromObject(head).getCenter(idleHead);
-    pivot.traverse((o) => {
-      if (!o.isMesh) return;
-      const pos = o.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i += FIT_STEP) points.push(v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).clone());
-    });
-  }
-  mixer.stopAllAction();
+  const played = [...Object.values(actions), ...variants, ...Object.values(special).filter(Boolean)];
+  const points = collectFitPoints(THREE, {
+    scene, mixer, model: pivot, actions: played,
+    onPose: (action, t) => {
+      if (t !== 0) return;
+      // obálka (stín, výchozí vzdálenost) jako dosud jen z výchozích póz stavů a variant
+      if (!Object.values(special).includes(action)) box.union(new THREE.Box3().setFromObject(pivot));
+      if (action === actions.sleep) new THREE.Box3().setFromObject(head).getCenter(sleepHead);
+      if (action === actions.idle) new THREE.Box3().setFromObject(head).getCenter(idleHead);
+    },
+  });
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const camera = new THREE.PerspectiveCamera(24, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
-  const aim = center.clone();
-  const dir = new THREE.Vector3(0, 0.16, 1).normalize();
-  let dist = size.length() * 2;
-  const right = new THREE.Vector3();
-  const up = new THREE.Vector3();
-  const p = new THREE.Vector3();
-  const [, , yLow, yHigh] = FIT_NDC;
-  for (let i = 0; i < 6; i += 1) {
-    camera.position.copy(aim).addScaledVector(dir, dist);
-    camera.lookAt(aim);
-    camera.updateMatrixWorld(true);
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const q of points) {
-      p.copy(q).project(camera);
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
-    }
-    // posun středu záběru na střed cílového okna a vzdálenost podle rozměru (dlouhé ohnisko → téměř lineární)
-    const halfH = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    right.setFromMatrixColumn(camera.matrixWorld, 0);
-    up.setFromMatrixColumn(camera.matrixWorld, 1);
-    aim.addScaledVector(right, ((minX + maxX) / 2) * halfH * camera.aspect);
-    aim.addScaledVector(up, ((minY + maxY) / 2 - (yLow + yHigh) / 2) * halfH);
-    dist *= Math.max((maxX - minX) / (2 * FIT_NDC[1]), (maxY - minY) / (yHigh - yLow));
-  }
-  camera.position.copy(aim).addScaledVector(dir, dist);
-  camera.lookAt(aim);
-  camera.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
+  fitCamera(THREE, camera, points, { center, dist: size.length() * 2, dir: new THREE.Vector3(...CAMERA_DIR).normalize() });
 
   // měkký stín pod drakem
   const shadow = new THREE.Mesh(

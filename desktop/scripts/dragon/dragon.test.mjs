@@ -188,3 +188,43 @@ test("GLB se načte zpět s uzly i klipy", async () => {
   });
   assert.ok(glow, "GLB bez materiálu Glow (runtime podle něj barví výraz)");
 });
+
+test("záběr kamery drží celého draka po celou dobu každé akce (MRK-179)", async () => {
+  // stejný postup jako runtime (mascot3d.js): GLB → pivot s 3/4 natočením → fit z dragon-fit.js
+  const fit = await import("../../ui/dragon-fit.js");
+  const { glb } = await exportDragonGlb();
+  const gltf = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), "");
+  const scene = new THREE.Scene();
+  const pivot = new THREE.Group();
+  pivot.rotation.y = fit.VIEW_YAW;
+  pivot.add(gltf.scene);
+  scene.add(pivot);
+  const mixer = new THREE.AnimationMixer(gltf.scene);
+  const all = gltf.animations.map((clip) => {
+    const a = mixer.clipAction(clip);
+    if (clip.name.startsWith("Idle_") || Object.values(ONE_SHOTS).includes(clip.name)) {
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+    }
+    return a;
+  });
+  const box = new THREE.Box3();
+  const points = fit.collectFitPoints(THREE, {
+    scene, mixer, model: pivot, actions: all,
+    onPose: (_a, t) => { if (t === 0) box.union(new THREE.Box3().setFromObject(pivot)); },
+  });
+  const camera = new THREE.PerspectiveCamera(fit.CAMERA_FOV, 1, 0.1, 50); // okno je čtvercové
+  fit.fitCamera(THREE, camera, points, {
+    center: box.getCenter(new THREE.Vector3()),
+    dist: box.getSize(new THREE.Vector3()).length() * 2,
+    dir: new THREE.Vector3(...fit.CAMERA_DIR).normalize(),
+  });
+  // hustší vzorkování a všechny vrcholy: nic nesmí vyjet z plátna (NDC ±1)
+  for (const action of all) {
+    const dense = fit.collectFitPoints(THREE, { scene, mixer, model: pivot, actions: [action], step: 1, samples: 40 });
+    const [minX, maxX, minY, maxY] = fit.projectBounds(THREE, camera, dense);
+    const name = action.getClip().name;
+    assert.ok(minX >= -1 && maxX <= 1, `${name}: x ${minX.toFixed(3)}…${maxX.toFixed(3)} mimo plátno`);
+    assert.ok(minY >= -1 && maxY <= 1, `${name}: y ${minY.toFixed(3)}…${maxY.toFixed(3)} mimo plátno`);
+  }
+});
