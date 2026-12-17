@@ -8,3 +8,4 @@ pub mod greeting;
 pub mod mascot;
 pub mod protocol;
 pub mod replays;
+pub mod update;

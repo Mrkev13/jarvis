@@ -6,9 +6,10 @@
   <link rel="stylesheet" href="mascot.css">
 </head>
 <body>
-  <!-- MRK-17: postavička Jarvise na ploše. Klik = otevřít Hub (chat), přetažení = přesun. -->
+  <!-- MRK-17, MRK-175: postavička Jarvise na ploše. Klik = otevřít Hub (chat), přetažení = přesun. -->
   <p class="bubble" id="bubble" role="status" aria-live="polite" hidden></p>
   <button class="jarvis" id="jarvis" type="button" data-mood="idle" aria-label="Jarvis – otevřít Hub">
+    <canvas class="model" id="jarvis3d" aria-hidden="true"></canvas>
     <img src="jarvis-shell.svg" alt="" draggable="false">
     <svg class="eyes" viewBox="0 0 180 180" aria-hidden="true">
       <g class="m-idle m-warning"><path d="M61 84h18"/><path d="M103 84h18"/></g>
@@ -20,5 +21,7 @@
     </svg>
   </button>
   <script src="mascot.js"></script>
+  <!-- MRK-175: 3D postavička; bez WebGL zůstává SVG výše -->
+  <script type="module" src="mascot3d.js"></script>
 </body>
 </html>

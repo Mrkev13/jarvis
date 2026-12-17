@@ -76,6 +76,21 @@ Napájení běží přes časovač v aplikaci (okamžitá akce počká 3 s na na
 `.github/workflows/desktop.yml` (jádro na Linuxu, build + instalátor NSIS na Windows → artefakt
 `jarvis-pro-pc-windows`).
 
+### Automatické aktualizace (MRK-174)
+
+- **Vydání:** push do `main`, který mění `desktop/`, spustí workflow Desktop agent. Ten nastaví verzi
+  `0.2.<číslo běhu>` (jen v CI, v gitu zůstává 0.1.0), postaví podepsaný instalátor a vydá GitHub Release
+  `desktop-v<verze>`. Pak do release `desktop-latest` nahraje `latest.json` a stálý `Jarvis-pro-PC-setup.exe`
+  (`desktop/scripts/release-manifest.mjs`, `publish-release.sh`). PR buildy jsou bez podpisu a nic nevydávají.
+- **Podpis:** soukromý klíč je jen v GitHub Secrets `TAURI_SIGNING_PRIVATE_KEY` a
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich vydání selže. Veřejný klíč je v `desktop/src-tauri/tauri.conf.json`.
+  Aplikace ověří podpis instalátoru před instalací. Výměna klíče = nová verze s novým veřejným klíčem podepsaná
+  ještě starým klíčem (jinak je potřeba ruční reinstalace).
+- **Aplikace** (`agent-core/src/update.rs`, vlákno `update` v `main.rs`): první kontrola 2 min po startu, pak
+  každých 6 h, po chybě za hodinu. Během hry (`fullscreen_busy`) nebo časovače napájení instalaci odloží o 5 min.
+  Instaluje NSIS v režimu passive a aplikace se po restartu spustí na pozadí (`resume_hidden`). Hub v tom roli nemá:
+  aplikace stahuje jen z GitHub Releases a Hub jí nemůže podstrčit adresu ani soubor.
+
 ## Zapnutí na dálku – Wake-on-LAN (MRK-161)
 
 Vypnuté nebo uspané PC jde zapnout z Hubu: stránka Počítač → **Zapnout** (s potvrzením), nebo Jarvis
@@ -184,6 +199,14 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
   příkazem `mascot_state`.
 - Klik otevře `<adresa Hubu>/ai` (`open_hub`). Adresa je jen z místního nastavení, Hub ji poslat nemůže.
 - Ve hře a na celé obrazovce se postavička skryje (`system::fullscreen_busy`).
+- **3D (MRK-175):** model je složený v kódu (`desktop/ui/mascot3d.js`, three.js, žádné externí soubory ani síť).
+  Světlý lesklý plášť, tmavé hledí, oči, uši, anténa a světlo na hrudi svítí barvou výrazu. Výrazy: klid (oči-proužky,
+  mrká), přemýšlí (tečky „myšlenky“), hotovo (oči ^^ a poskočí), pozor (žlutě a vykřičník), chyba (oči ×
+  a zavrtí hlavou). Vznáší se, rozhlíží se a nad postavičkou sleduje kurzor.
+  - Výkon: 15 snímků/s v klidu, 30 při pohybu kurzoru a po změně výrazu, skryté okno nekreslí. Při „omezit pohyb“
+    ve Windows se vykreslí jen jeden snímek na změnu výrazu.
+  - Když WebGL nejde (nebo se kontext ztratí), zůstane původní SVG postavička. three.js se kopíruje při buildu
+    z `node_modules` (`desktop/scripts/vendor-three.mjs`), protože CSP okna povoluje jen místní skripty.
 - Kromě ranního pozdravu (níže) ukazuje jen stav a události agenta (příkazy, replaye, časovač). Další upozornění
   z Hubu (připomínky, nové M-ko) jsou navazující krok.
 

@@ -90,6 +90,13 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
             title: "Jarvis – běží časovač napájení".into(),
         };
     }
+    if let Some(version) = &state.updating {
+        return MascotView {
+            mood: Mood::Thinking,
+            bubble: Some(crate::update::installing_label(version)),
+            title: "Jarvis – aktualizace".into(),
+        };
+    }
     let greeting = state
         .greeting
         .as_ref()
@@ -240,5 +247,16 @@ mod tests {
         long.greeting = Some(("a".repeat(300), 0));
         let b = view(&long, true, false, 0).bubble.unwrap();
         assert!(b.ends_with('…') && b.chars().count() == GREETING_MAX + 1);
+    }
+
+    #[test]
+    fn update_in_progress_beats_greeting() {
+        let mut st = connected();
+        st.greeting = Some(("Dobré ráno.".into(), 1000));
+        st.updating = Some("0.2.7".into());
+        let v = view(&st, true, false, 1001);
+        assert_eq!(v.mood, Mood::Thinking);
+        assert_eq!(v.bubble.as_deref(), Some("Aktualizuji se na verzi 0.2.7…"));
+        assert_eq!(v.title, "Jarvis – aktualizace");
     }
 }
