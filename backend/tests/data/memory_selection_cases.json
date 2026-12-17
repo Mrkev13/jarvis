@@ -479,13 +479,15 @@
   }
  ],
  "baseline": {
-  "note": "Stav k 2026-11-23 (MRK-118: holdout 11/11, bez porušení; dřív 2026-11-15 MRK-110). Zlepšení = posunout čísla v tomtéž PR; zhoršení test zachytí.",
+  "note": "Stav k 2026-11-23 (MRK-118: holdout 11/11, bez porušení; dřív 2026-11-15 MRK-110). `cases` = počet případů, ze kterých se baseline počítala (MRK-116): změna sady = přepočítat baseline v tomtéž commitu, změna výběru = baseline se nesmí zhoršit.",
   "tune": {
+   "cases": 20,
    "passed": 18,
    "recall": 0.944,
    "violation_rate": 0.038
   },
   "holdout": {
+   "cases": 11,
    "passed": 11,
    "recall": 1.0,
    "violation_rate": 0.0
