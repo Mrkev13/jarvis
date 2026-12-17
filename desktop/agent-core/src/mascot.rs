@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::agent::AgentState;
+use crate::personality::Personality;
 
 /// Jak dlouho po události (příkaz, replay) se ukazuje bublina.
 pub const BUBBLE_SECONDS: u64 = 8;
@@ -31,6 +32,9 @@ pub struct MascotView {
     pub bubble: Option<String>,
     /// popisek pro najetí myší a čtečku
     pub title: String,
+    /// MRK-185: osobnost (jen řeč těla – výraz výše má vždy přednost) a počítadlo změn profilu pro náhled
+    pub personality: Personality,
+    pub personality_rev: u32,
 }
 
 fn short(text: &str) -> String {
@@ -48,19 +52,35 @@ fn cut(text: &str, max: usize) -> String {
 
 /// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak ranní pozdrav, jinak klid.
 pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> MascotView {
+    let (mood, bubble, title) = mood_view(state, paired, paused, now_unix);
+    MascotView {
+        mood,
+        bubble,
+        title,
+        personality: state.personality,
+        personality_rev: state.personality_rev,
+    }
+}
+
+fn mood_view(
+    state: &AgentState,
+    paired: bool,
+    paused: bool,
+    now_unix: u64,
+) -> (Mood, Option<String>, String) {
     if !paired {
-        return MascotView {
-            mood: Mood::Warning,
-            bubble: None,
-            title: "Jarvis – PC není spárované s Hubem".into(),
-        };
+        return (
+            Mood::Warning,
+            None,
+            "Jarvis – PC není spárované s Hubem".into(),
+        );
     }
     if state.unauthorized {
-        return MascotView {
-            mood: Mood::Warning,
-            bubble: Some("Hub tohle PC odmítl – spáruj ho znovu.".into()),
-            title: "Jarvis – odvoláno v Hubu".into(),
-        };
+        return (
+            Mood::Warning,
+            Some("Hub tohle PC odmítl – spáruj ho znovu.".into()),
+            "Jarvis – odvoláno v Hubu".into(),
+        );
     }
     let fresh = state
         .recent
@@ -74,11 +94,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         } else {
             &r.message
         };
-        return MascotView {
-            mood,
-            bubble: Some(short(text)),
-            title: format!("Jarvis – {}", r.label),
-        };
+        return (mood, Some(short(text)), format!("Jarvis – {}", r.label));
     }
     if let Some((action, secs)) = state.pending_power {
         let when = if secs >= 60 {
@@ -86,49 +102,37 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         } else {
             format!("{secs} s")
         };
-        return MascotView {
-            mood: Mood::Thinking,
-            bubble: Some(format!("{} za {when}", action.label())),
-            title: "Jarvis – běží časovač napájení".into(),
-        };
+        return (
+            Mood::Thinking,
+            Some(format!("{} za {when}", action.label())),
+            "Jarvis – běží časovač napájení".into(),
+        );
     }
     if let Some(version) = &state.updating {
-        return MascotView {
-            mood: Mood::Thinking,
-            bubble: Some(crate::update::installing_label(version)),
-            title: "Jarvis – aktualizace".into(),
-        };
+        return (
+            Mood::Thinking,
+            Some(crate::update::installing_label(version)),
+            "Jarvis – aktualizace".into(),
+        );
     }
     let greeting = state
         .greeting
         .as_ref()
         .filter(|(_, at)| now_unix.saturating_sub(*at) <= GREETING_SECONDS);
     if let Some((text, _)) = greeting {
-        return MascotView {
-            mood: Mood::Success,
-            bubble: Some(cut(text, GREETING_MAX)),
-            title: "Jarvis – přehled dne".into(),
-        };
+        return (
+            Mood::Success,
+            Some(cut(text, GREETING_MAX)),
+            "Jarvis – přehled dne".into(),
+        );
     }
     if paused {
-        return MascotView {
-            mood: Mood::Sleep,
-            bubble: None,
-            title: "Jarvis – pozastaveno".into(),
-        };
+        return (Mood::Sleep, None, "Jarvis – pozastaveno".into());
     }
     if !state.connected {
-        return MascotView {
-            mood: Mood::Warning,
-            bubble: None,
-            title: "Jarvis – Hub není dostupný".into(),
-        };
+        return (Mood::Warning, None, "Jarvis – Hub není dostupný".into());
     }
-    MascotView {
-        mood: Mood::Idle,
-        bubble: None,
-        title: "Jarvis – připojeno k Hubu".into(),
-    }
+    (Mood::Idle, None, "Jarvis – připojeno k Hubu".into())
 }
 
 #[cfg(test)]
@@ -249,6 +253,29 @@ mod tests {
         long.greeting = Some(("a".repeat(300), 0));
         let b = view(&long, true, false, 0).bubble.unwrap();
         assert!(b.ends_with('…') && b.chars().count() == GREETING_MAX + 1);
+    }
+
+    #[test]
+    fn personality_rides_along_and_never_changes_the_mood() {
+        let mut st = connected();
+        st.personality = Personality {
+            playfulness: 100,
+            sarcasm: 100,
+            ..Default::default()
+        };
+        st.personality_rev = 3;
+        let v = view(&st, true, false, 0);
+        assert_eq!((v.mood, v.bubble.as_deref()), (Mood::Idle, None));
+        assert_eq!((v.personality.playfulness, v.personality_rev), (100, 3));
+        // nálada a systémové stavy mají přednost: hravý profil chybu nezlehčí
+        st.recent.push_front(event(false, 0));
+        assert_eq!(view(&st, true, false, 1).mood, Mood::Error);
+        st.connected = false;
+        st.recent.clear();
+        assert_eq!(view(&st, true, false, 100).mood, Mood::Warning);
+        let json = serde_json::to_value(view(&st, true, false, 100)).unwrap();
+        assert_eq!(json["personality"]["autonomy"], 85);
+        assert_eq!(json["personality_rev"], 3);
     }
 
     #[test]
