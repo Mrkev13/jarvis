@@ -83,7 +83,7 @@ Vyřešená upozornění zůstávají v tabulce jako **historie** (`resolved_at`
 | `work.behind_plan` | goals | pracovní cíl pozadu za plánem |
 | `finance.goal_stagnation` | goals | finanční cíl stagnuje (jen zvonek; do AI nejde – `finance_ai_policy`) |
 | `trading.paper` | trading | zdraví a strategie paper tradingu |
-| `computer.gaming_before_exam` | computer | do `days_before` dní (5) zkouška a hry na PC dnes běžely ≥ `hours_threshold` h (2); zkoušky přes core bridge `exam_watch_bridge` (vypnutá Škola → nic), jedno upozornění na pražský den (push) – MRK-171 |
+| `computer.gaming_before_exam` | computer | do `days_before` dní (5) zkouška a hry na PC dnes běžely ≥ `hours_threshold` h (2; bez launcherů a chatu – `NON_GAME_APP_IDS`); zkoušky přes core bridge `exam_watch_bridge` (vypnutá Škola → nic), jedno upozornění na pražský den (push) – MRK-171 |
 
 Další pravidlo = nová `WatchRule` v modulu + test; engine se nemění. Pravidlo, které potřebuje data jiného
 modulu, je čte přes core bridge, ne importem modulu (vzor: `exam_watch_bridge.upcoming_exams` pro Počítač).

@@ -35,7 +35,8 @@ def gaming_alerts(ctx: WatchContext) -> list[WatchAlert]:
     exams = upcoming_exams(ctx.db, ctx.today, days)
     if not exams:
         return []
-    played = app_time.summary(ctx.db, ctx.now, days=1)["today"]
+    # jen hry: launchery a chat (Discord, Steam, Game Center…) běží často celý den a hraní nejsou (review #160)
+    played = app_time.summary(ctx.db, ctx.now, days=1, exclude_app_ids=app_time.NON_GAME_APP_IDS)["today"]
     if played["minutes"] < hours * 60:
         return []
     exam = exams[0]

@@ -101,6 +101,23 @@ class GamingBeforeExamTestCase(unittest.TestCase):
         self.run_rules()
         self.assertEqual(self.alerts(), [], "uzavřená zkouška se nepočítá")
 
+    def test_launchers_and_chat_are_not_games(self):
+        """Review #160: samotný Discord / Steam / Game Center herní upozornění nevyvolá, jejich čas se nepočítá."""
+        self.exam(1)
+        self.play(130, app="Discord")
+        self.play(300, app="Steam", start=datetime(2026, 12, 14, 8, 0))
+        self.play(200, app="WGC", start=datetime(2026, 12, 14, 9, 0))
+        self.run_rules()
+        self.assertEqual(self.alerts(), [])
+        self.play(100, start=datetime(2026, 12, 14, 17, 0))  # World of Tanks 1 h 40 min < 2 h
+        self.run_rules()
+        self.assertEqual(self.alerts(), [])
+        self.play(30, start=datetime(2026, 12, 14, 18, 0))
+        self.run_rules()
+        [n] = self.alerts()
+        self.assertTrue(n.title.startswith("Dnes už 2 h 10 min her"), n.title)
+        self.assertNotIn("Discord", n.message)
+
     def test_yesterdays_play_does_not_count(self):
         self.exam(1)
         self.play(300, start=datetime(2026, 12, 13, 12, 0))
