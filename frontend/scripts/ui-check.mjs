@@ -2458,7 +2458,9 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   // oblíbení
   await replayRow(page, 3).getByRole("button", { name: "Oblíbit replay: Leopard 1" }).click();
   await settle(page, 600);
-  check("replaye: oblíbení přepne značku (aria-pressed)", (await replayRow(page, 3).getByTestId("replay-favorite").count()) === 1 && (await replayRow(page, 3).getByRole("button", { name: "Zrušit oblíbení: Leopard 1" }).getAttribute("aria-pressed")) === "true");
+  // na pomalém runneru (CI #152) nestačilo pevných 600 ms – počkat na stav, ne na čas
+  check("replaye: oblíbení přepne značku (aria-pressed)", await eventually(async () => (await replayRow(page, 3).getByTestId("replay-favorite").count()) === 1
+    && (await replayRow(page, 3).getByRole("button", { name: "Zrušit oblíbení: Leopard 1" }).getAttribute("aria-pressed").catch(() => null)) === "true", 5000));
 
   // upload: neplatný soubor, pak replay → kontrola údajů → uložení
   const input = page.getByTestId("replay-file-input");
