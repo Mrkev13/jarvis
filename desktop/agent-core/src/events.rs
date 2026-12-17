@@ -15,6 +15,10 @@ pub const CHECK_EVERY: u64 = 60;
 pub const RETRY_AFTER_ERROR: u64 = 180;
 /// Jak dlouho drží bublina jednu událost (s) – další přijde až potom.
 pub const SHOW_SECONDS: u64 = 20;
+/// Jak dlouho platí poslední odpověď Hubu (s). Starší se neukazuje: po výpadku Hubu nebo dlouhé hře by drak
+/// ohlásil už vyřešený problém nebo prošlý termín. Agent se ptá každou minutu (+ nejvýš jeden long-poll), takže
+/// zdravá odpověď je vždy mladší.
+pub const SNAPSHOT_MAX_AGE: u64 = 2 * CHECK_EVERY;
 /// Kolik ukázaných id si agent pamatuje (id nesou datum, starší vypadnou samy).
 pub const SEEN_MAX: usize = 100;
 
@@ -82,6 +86,8 @@ pub struct EventTracker {
     next_try: u64,
     /// poslední odpověď Hubu (nejvyšší priorita první); co Hub přestal posílat, už neplatí
     pending: Vec<HubEvent>,
+    /// kdy Hub `pending` poslal (unix s) – starší než `SNAPSHOT_MAX_AGE` se zahodí
+    fetched_at: u64,
     seen: VecDeque<String>,
 }
 
@@ -94,7 +100,8 @@ impl EventTracker {
         }
     }
 
-    /// Zeptá se Hubu, pokud je čas. Chyba nic nemaže – počká a zkusí to znovu.
+    /// Zeptá se Hubu, pokud je čas. Po chybě počká a zkusí to znovu; poslední odpověď mezitím stárne a po
+    /// `SNAPSHOT_MAX_AGE` se už neukazuje.
     pub fn poll(&mut self, api: &dyn EventsApi, now_unix: u64) -> Result<(), ApiError> {
         if now_unix < self.next_try {
             return Ok(());
@@ -113,14 +120,18 @@ impl EventTracker {
                     .collect();
                 events.sort_by_key(|e| std::cmp::Reverse(e.priority));
                 self.pending = events;
+                self.fetched_at = now_unix;
                 Ok(())
             }
         }
     }
 
     /// Další událost k ukázání, jen když je bublina volná (`free`): nejvyšší priorita, kterou drak ještě neukázal.
-    /// Vrátí ji jednou a zapamatuje si ji.
+    /// Vrátí ji jednou a zapamatuje si ji. Z neobnovené (staré) odpovědi Hubu nic neukáže.
     pub fn next(&mut self, free: bool, now_unix: u64) -> Option<Notice> {
+        if now_unix.saturating_sub(self.fetched_at) > SNAPSHOT_MAX_AGE {
+            self.pending.clear();
+        }
         if !free {
             return None;
         }
@@ -275,5 +286,33 @@ mod tests {
         let json = r#"{"date":"2026-12-17","events":[{"id":"x","text":"Ahoj","extra":1}]}"#;
         let r: EventsResponse = serde_json::from_str(json).unwrap();
         assert_eq!(r.events[0].priority, 0);
+    }
+
+    #[test]
+    fn stale_snapshot_is_never_shown() {
+        // Codex P2: načteno během hry (bublina obsazená), pak Hub vypadne – za hodinu se nesmí ukázat starý termín
+        let api = hub(vec![ev("soon:a:15", "idle", 60)]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        assert_eq!(t.next(false, 0), None);
+        *api.answer.borrow_mut() = Err(ApiError::Network("offline".into()));
+        assert!(t.poll(&api, 3600).is_err());
+        assert_eq!(t.next(true, 3600), None, "stará odpověď se zahodí");
+        // čerstvá odpověď se ukáže; do stáří SNAPSHOT_MAX_AGE ještě platí, po něm už ne
+        *api.answer.borrow_mut() = Ok(EventsResponse {
+            date: String::new(),
+            events: vec![ev("soon:b:15", "idle", 60), ev("soon:c:15", "idle", 50)],
+        });
+        let mut t = EventTracker::default();
+        t.poll(&api, 100).unwrap();
+        assert_eq!(
+            t.next(true, 100 + SNAPSHOT_MAX_AGE).unwrap().id,
+            "soon:b:15"
+        );
+        assert_eq!(t.next(true, 101 + SNAPSHOT_MAX_AGE), None);
+        assert!(
+            !t.seen().contains(&"soon:c:15".to_string()),
+            "neukázaná zůstane neviděná"
+        );
     }
 }

@@ -33,9 +33,9 @@ class ComposeTestCase(unittest.TestCase):
         self.assertEqual(bridge.compose(day("09:50", items), 9), [], "víc než 15 min předem nic")
         soon = bridge.compose(day("10:00", items), 10)
         self.assertEqual(soon, [{"id": "soon:reminder:1:2026-12-17:10:12:15", "kind": "soon", "mood": "idle",
-                                 "text": "Za 12 min: Zavolat babičce", "priority": bridge.PRIORITY["soon"]}])
+                                 "text": "V 10:12: Zavolat babičce", "priority": bridge.PRIORITY["soon"]}])
         urgent = bridge.compose(day("10:08", items), 10)[0]
-        self.assertEqual((urgent["kind"], urgent["mood"], urgent["text"]), ("urgent", "warning", "Za 4 min: Zavolat babičce"))
+        self.assertEqual((urgent["kind"], urgent["mood"], urgent["text"]), ("urgent", "warning", "Už v 10:12: Zavolat babičce"))
         self.assertNotEqual(urgent["id"], soon[0]["id"], "druhé, neklidnější upozornění má vlastní id")
         self.assertEqual(bridge.compose(day("10:12", items), 10)[0]["text"], "Teď: Zavolat babičce")
         self.assertEqual(bridge.compose(day("10:13", items), 10), [], "po čase už nic")
@@ -45,7 +45,7 @@ class ComposeTestCase(unittest.TestCase):
                  timed("calendar_free_block:1", "Volno", "10:05", type_="calendar_free_block"),
                  timed("habit:1", "Bez času", None, type_="habit"),
                  timed("calendar_event:abc", "Matematika", "10:10", type_="calendar_event")]
-        self.assertEqual([e["text"] for e in bridge.compose(day("10:00", items), 10)], ["Za 10 min: Matematika"])
+        self.assertEqual([e["text"] for e in bridge.compose(day("10:00", items), 10)], ["V 10:10: Matematika"])
 
     def test_habits_in_evening_and_joy_when_done(self):
         items = [habit("habit:1", "Pít vodu"), habit("habit:2", "Čtení", "done")]
@@ -69,11 +69,26 @@ class ComposeTestCase(unittest.TestCase):
         self.assertEqual(bridge.compose(day(), 10, game_minutes=119), [], "pod 2 h nic")
         self.assertEqual(bridge.compose(day(), 10, game_minutes=181)[0]["id"], "games:2026-12-17:3", "každá celá hodina")
 
-    def test_limits(self):
+    def test_no_limit_so_nothing_starves(self):
+        # Codex P2: limit před deduplikací na agentovi by trvale schoval termín za již ukázanými událostmi
+        ops = [(i, f"Problém {i}") for i in range(1, 8)]
         items = [timed(f"reminder:{i}", "X" * 200, "10:05") for i in range(8)]
-        ev = bridge.compose(day("10:00", items), 10)
-        self.assertEqual(len(ev), bridge.MAX_EVENTS)
-        self.assertTrue(all(len(e["text"]) <= bridge.MAX_TEXT and e["text"].endswith("…") for e in ev))
+        ev = bridge.compose(day("10:00", items), 10, ops=ops, masteries=[(1, "A"), (4, "B"), (2, "C")])
+        kinds = [e["kind"] for e in ev]
+        self.assertEqual(kinds.count("ops"), 1, "provoz = jedna událost")
+        self.assertEqual(kinds.count("mastery"), 1, "M-ka = jedna událost")
+        self.assertEqual(kinds.count("urgent"), 8, "žádný termín nevypadne")
+        self.assertEqual((ev[0]["id"], ev[0]["text"]), ("ops:7", "Problém 7 (+6 dalších)"))
+        m = next(e for e in ev if e["kind"] == "mastery")
+        self.assertEqual((m["id"], m["text"]), ("mastery:4", "Nová M-ka (3): B, C, A"))
+        self.assertTrue(all(len(e["text"]) <= bridge.MAX_TEXT for e in ev))
+        self.assertTrue(next(e for e in ev if e["kind"] == "urgent")["text"].endswith("…"))
+
+    def test_group_ids_change_only_with_newer_records(self):
+        one = bridge.compose(day(), 10, ops=[(3, "A"), (5, "B")])[0]["id"]
+        self.assertEqual(bridge.compose(day(), 10, ops=[(5, "B")])[0]["id"], one, "vyřešení staršího znovu nehlásí")
+        self.assertNotEqual(bridge.compose(day(), 10, ops=[(5, "B"), (6, "C")])[0]["id"], one, "nové ano")
+        self.assertEqual(bridge.compose(day(), 10, masteries=[(9, "Tiger I")])[0]["text"], "Nové M-ko: Tiger I!")
 
 
 class EventsApiTestCase(unittest.TestCase):
@@ -114,7 +129,7 @@ class EventsApiTestCase(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["date"], "2026-12-17")
         texts = [(e["kind"], e["text"]) for e in body["events"]]
-        self.assertEqual(texts, [("ops", "Nasazení se zastavilo"), ("soon", "Za 10 min: Zavolat babičce"),
+        self.assertEqual(texts, [("ops", "Nasazení se zastavilo"), ("soon", "V 20:00: Zavolat babičce"),
                                  ("mastery", "Nové M-ko: Tiger I!"), ("habits", "Ještě dnes: Pít vodu")])
 
     def test_disabled_wot_hides_mastery(self):

@@ -257,17 +257,20 @@ bez AI a bez stavu na serveru; agent (`agent-core/src/events.rs`) si pamatuje, c
 
 | Událost | Kdy | Drak |
 | --- | --- | --- |
-| Termín (připomínka, událost kalendáře, plán, zkouška, úkol s časem) | 15 min předem, pak znovu 5 min předem | „Za 12 min: …“ klidně; od 5 min ve střehu (warning) – čím blíž, tím neklidnější |
+| Termín (připomínka, událost kalendáře, plán, zkouška, úkol s časem) | 15 min předem, pak znovu 5 min předem | „V 10:12: …“ klidně; od 5 min „Už v 10:12: …“ ve střehu (warning) – čím blíž, tím neklidnější |
 | Návyky | od 19:00, když některý ještě není splněný | „Ještě dnes: …“ |
 | Návyky splněné | všechny dnešní hotové | radost (success) |
-| Nové M-ko | milník WoT za posledních 6 h (jen se zapnutým modulem WoT) | radost: „Nové M-ko: Tiger I!“ |
+| Nové M-ko | milník WoT za posledních 6 h (jen se zapnutým modulem WoT) | radost: „Nové M-ko: Tiger I!“ (víc M-ek = jedna bublina) |
 | Čas ve hrách | od 2 h za den, jednou za každou celou hodinu (bez launcherů a chatu) | „Dnes už 2 h 15 min ve hrách.“ |
-| Provoz | nevyřešené provozní oznámení (zastavené nasazení, selhaná záloha mimo server) | ve střehu (warning), pevný titulek oznámení |
+| Provoz | nevyřešené provozní oznámení (zastavené nasazení, selhaná záloha mimo server) | ve střehu (warning), pevný titulek nejnovějšího oznámení (+ počet dalších) |
 | Časovač vypnutí / uspání | posledních 30 s | zívne a lehne si, bublina dál odpočítává (agent sám) |
 
 - Ukazuje se po jedné (nejvyšší priorita první: provoz, termín za ≤ 5 min, termín, M-ko, návyky, hry) na 20 s, jen
   když je bublina volná (žádný čerstvý příkaz, časovač, aktualizace ani pozdrav) a PC není ve hře ani na celé
-  obrazovce – událost počká. Co Hub mezitím přestal posílat (termín prošel), se už neukáže.
+  obrazovce – událost počká. Co Hub mezitím přestal posílat (termín prošel), se už neukáže. Odpověď Hubu
+  starší než 2 min (výpadek Hubu) se neukazuje vůbec.
+- Hub neomezuje počet událostí (nezná, co agent už ukázal – limit by mohl trvale schovat další). Provozní oznámení
+  i čerstvá M-ka jsou vždy jedna událost; nové id dostane, jen když přibude novější záznam.
 - Každé `id` jen jednou: ukázaná id si agent uloží do nastavení (`seen_events`, nejvýš 100), takže se nic
   neopakuje ani po restartu. Id nesou datum, termín má zvlášť id pro 15 a 5 min.
 - Hub posílá jen časy, názvy a počty. Finance sem nejdou (MRK-60): Dnešek je nepřidává a jiný zdroj se nečte.
