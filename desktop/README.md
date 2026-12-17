@@ -88,10 +88,13 @@ Backend a bezpečnost: [docs/computer.md](../docs/computer.md).
 cd desktop
 cargo test -p agent-core      # jádro (protokol, konfigurace, příkazy, smyčka) – běží i na Linuxu
 cargo build -p jarvis-agent   # aplikace; na Linuxu jen překlad (akce vrací chybu), Linux potřebuje webkit2gtk
-npm ci && npm run build       # instalátor (na Windows)
+npm ci && npm run build       # instalátor (na Windows); nejdřív zkopíruje three.js do ui/vendor/
+npm run dev                   # aplikace s živým ui/ (taky nejdřív zkopíruje three.js)
 ```
 
 - `agent-core/` – čistá logika bez Windows a Tauri. Síť (`HubApi`) a systém (`Executor`) jsou vstřiknuté,
   testy používají falešný Hub i systém.
 - `src-tauri/` – aplikace: tray, okno (`ui/`, bez bundleru, jen vlastní příkazy přes `invoke`), vlákno agenta
   (heartbeat 30 s, long-poll 15 s, backoff 5–60 s) a vlákno časovače napájení. Windows akce jsou v `system.rs`.
+- `ui/mascot3d.js` – 3D postavička (MRK-175). three.js se do `ui/vendor/` kopíruje z `node_modules`
+  (`npm run vendor`, verze v `package-lock.json`), v gitu není. Bez něj nebo bez WebGL zůstane SVG postavička.

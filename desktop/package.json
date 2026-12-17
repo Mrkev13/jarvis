@@ -1,13 +1,16 @@
 {
   "name": "jarvis-agent",
   "private": true,
-  "description": "MRK-156: Tauri CLI pro sestavení Jarvise pro PC (npm run build → instalátor NSIS).",
+  "description": "MRK-156: Tauri CLI pro sestavení Jarvise pro PC (npm run build → instalátor NSIS). MRK-175: three.js pro 3D postavičku.",
   "scripts": {
     "tauri": "tauri",
-    "build": "tauri build",
+    "vendor": "node scripts/vendor-three.mjs",
+    "dev": "node scripts/vendor-three.mjs && tauri dev",
+    "build": "node scripts/vendor-three.mjs && tauri build",
     "icons": "tauri icon ../frontend/public/icon-512.png -o src-tauri/icons"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.9.0"
+    "@tauri-apps/cli": "^2.9.0",
+    "three": "0.181.0"
   }
 }
