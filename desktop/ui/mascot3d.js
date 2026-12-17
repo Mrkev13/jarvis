@@ -1,253 +1,216 @@
-// MRK-175: 3D postavička Jarvise (three.js, model složený v kódu – žádné externí soubory).
-// Výraz čte z data-mood tlačítka #jarvis (nastavuje mascot.js). Když WebGL nejde, zůstane SVG z MRK-17.
+// MRK-175/178: 3D postavička Jarvise – malý kybernetický drak. Model a klipy jsou v GLB (scripts/build-dragon.mjs),
+// přibalený jako base64 modul (CSP okna nepovoluje fetch). Výraz čte z data-mood tlačítka #jarvis (nastavuje mascot.js).
+// Když WebGL nebo model nejde, zůstane SVG z MRK-17.
 import * as THREE from "./vendor/three.module.min.js";
+import { GLTFLoader } from "./vendor/GLTFLoader.js";
+import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
 
-const MOOD_COLORS = { idle: 0x2edcff, thinking: 0x2edcff, success: 0x34d399, warning: 0xfbbf24, error: 0xfb7185 };
-const FPS_ACTIVE = 30; // pohyb, změna výrazu, kurzor nad postavičkou
-const FPS_IDLE = 15; // jen vznášení a mrkání
-const SHELL = 0xe9eef5; // světlý lesklý plášť – vidět na tmavé i světlé ploše
-const DARK = 0x0a0f1a;
+// barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
+const MOOD_COLORS = {
+  idle: 0x00d9ff, thinking: 0x00d9ff, success: 0x34d399, warning: 0xfbbf24, error: 0xff5a2e, sleep: 0x00d9ff,
+};
+const GLOW_INTENSITY = 2.2;
+const FPS_ACTIVE = 30; // přechod mezi stavy, kurzor nad postavičkou
+const FPS_IDLE = 15; // klidové smyčky stavů a mrkání
+const FPS_SLEEP = 8; // spánek: jen pomalý dech
+const FADE = 0.9; // s – prolnutí postoje při změně stavu
+// klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
+const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
+const VIEW_YAW = 0.62; // 3/4 pohled: tělo natočené doprava
+const HEAD_TO_VIEWER = -0.32; // hlava se trochu otáčí k divákovi
 
 const jarvis = document.getElementById("jarvis");
 const canvas = document.getElementById("jarvis3d");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-function glowTexture() {
+function radialTexture(stops) {
   const c = document.createElement("canvas");
   c.width = c.height = 64;
   const g = c.getContext("2d");
   const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, "rgba(255,255,255,1)");
-  grad.addColorStop(0.35, "rgba(255,255,255,.35)");
-  grad.addColorStop(1, "rgba(255,255,255,0)");
+  for (const [at, color] of stops) grad.addColorStop(at, color);
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
 }
 
-function shadowTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const g = c.getContext("2d");
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, "rgba(0,0,0,.55)");
-  grad.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-}
-
-// jednoduché „studio“ pro odlesky (místo RoomEnvironment z addons, které potřebuje import map)
+// jednoduché „studio“ pro odlesky: velký softbox shora, světlý panel zleva, chladný okraj zezadu
 function studioEnvironment(renderer) {
   const env = new THREE.Scene();
-  env.background = new THREE.Color(0x202634);
-  const panel = (w, h, color, pos, look) => {
+  env.background = new THREE.Color(0x2a313d);
+  const panel = (w, h, color, pos) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
     m.position.set(...pos);
-    m.lookAt(...look);
+    m.lookAt(0, 0, 0);
     env.add(m);
   };
-  panel(6, 3, 0xffffff, [0, 5, 3], [0, 0, 0]); // softbox shora zepředu
-  panel(3, 4, 0xbfd4ff, [-5, 1, 2], [0, 0, 0]); // vlevo
-  panel(2, 4, 0x2edcff, [5, 0, -2], [0, 0, 0]); // azurový okraj zprava zezadu
-  panel(8, 8, 0x0b0f18, [0, -5, 0], [0, 0, 0]); // tmavá podlaha
+  panel(7, 3, 0xffffff, [0, 5, 3]);
+  panel(3, 4, 0xdfe8ff, [-5, 1, 2]);
+  panel(3, 4, 0xbfe9ff, [4, 1.5, -4]);
+  panel(9, 9, 0x10141c, [0, -5, 0]);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const tex = pmrem.fromScene(env, 0.04).texture;
   pmrem.dispose();
   return tex;
 }
 
-function build(renderer) {
+function decode(base64) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function build(renderer) {
+  const gltf = await new GLTFLoader().parseAsync(decode(DRAGON_GLB), "");
   const scene = new THREE.Scene();
   scene.environment = studioEnvironment(renderer);
+  scene.environmentIntensity = 0.9;
 
-  const camera = new THREE.PerspectiveCamera(26, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
-  camera.position.set(0, 0.1, 9.6);
-  camera.lookAt(0, -0.4, 0);
+  // světla: neutrální klíč a protisvětlo – obrys oddělí tmavý pancíř od tmavé plochy (žádný barevný neon)
+  scene.add(new THREE.HemisphereLight(0xe8f0ff, 0x151a22, 1.1));
+  const key = new THREE.DirectionalLight(0xffffff, 2.6);
+  key.position.set(3, 4, 5);
+  const fill = new THREE.DirectionalLight(0xc8d6ff, 0.9);
+  fill.position.set(-4, 1.5, 3);
+  const rim = new THREE.DirectionalLight(0xd8f4ff, 3.2);
+  rim.position.set(-2.5, 3, -4.5);
+  const rim2 = new THREE.DirectionalLight(0xd8f4ff, 1.6);
+  rim2.position.set(4, 1.5, -3);
+  scene.add(key, fill, rim, rim2);
 
-  scene.add(new THREE.HemisphereLight(0xe8f0ff, 0x1a2233, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 2.2);
-  key.position.set(2.5, 3.5, 4);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(MOOD_COLORS.idle, 3.2); // obrys v barvě výrazu
-  rim.position.set(-3, 1.5, -3.5);
-  scene.add(rim);
+  const root = gltf.scene;
+  const pivot = new THREE.Group();
+  pivot.rotation.y = VIEW_YAW;
+  pivot.add(root);
+  scene.add(pivot);
 
-  const shell = new THREE.MeshPhysicalMaterial({
-    color: SHELL, roughness: 0.32, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 0.9,
+  // svítící materiál je v modelu jeden („Glow“) – barvu a jas řídí výraz
+  let glow = null;
+  root.traverse((o) => {
+    if (o.isMesh && o.material.name === "Glow") glow = o.material;
   });
-  const dark = new THREE.MeshPhysicalMaterial({
-    color: DARK, roughness: 0.12, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.2,
-  });
-  const joint = new THREE.MeshStandardMaterial({ color: 0x2a3446, roughness: 0.5, metalness: 0.4 });
-  const glowMat = new THREE.MeshBasicMaterial({ color: MOOD_COLORS.idle, toneMapped: false });
-  const glowTex = glowTexture();
-  const halo = (size, opacity = 0.55) => {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({
+  if (!glow) throw new Error("model bez materiálu Glow");
+  glow.toneMapped = false;
+
+  const node = (name) => {
+    const n = root.getObjectByName(name);
+    if (!n) throw new Error(`model bez uzlu ${name}`);
+    return n;
+  };
+  const head = node("Head");
+  const eyes = ["L", "R"].map((s) => ({
+    eye: node(`Eye_${s}`),
+    open: node(`Eye_${s}_Open`),
+    happy: node(`Eye_${s}_Happy`),
+    closed: node(`Eye_${s}_Closed`),
+  }));
+
+  // jemná záře kolem reaktoru a očí – drží čitelnost i ve 120 px
+  const glowTex = radialTexture([[0, "rgba(255,255,255,1)"], [0.35, "rgba(255,255,255,.3)"], [1, "rgba(255,255,255,0)"]]);
+  const halo = (parent, size, opacity, pos = [0, 0, 0.03]) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
       map: glowTex, color: MOOD_COLORS.idle, transparent: true, opacity, depthWrite: false,
       blending: THREE.AdditiveBlending, toneMapped: false,
     }));
-    s.scale.set(size, size, 1);
-    return s;
+    sp.scale.set(size, size, 1);
+    sp.position.set(...pos);
+    sp.userData.base = opacity;
+    parent.add(sp);
+    return sp;
   };
-  const halos = [];
+  const halos = [halo(node("Reactor"), 0.62, 0.45), ...eyes.map((e) => halo(e.eye, 0.26, 0.4))];
 
-  const root = new THREE.Group(); // vznáší se
-  scene.add(root);
-
-  // --- tělo ---
-  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), shell);
-  body.scale.set(0.68, 0.6, 0.58);
-  body.position.y = -1.42;
-  root.add(body);
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.035, 12, 64), joint);
-  belt.rotation.x = Math.PI / 2;
-  belt.scale.set(1, 0.88, 1);
-  belt.position.y = -1.5;
-  root.add(belt);
-  const chest = new THREE.Mesh(new THREE.CircleGeometry(0.1, 32), glowMat);
-  chest.position.set(0, -1.2, 0.545);
-  chest.rotation.x = -0.25;
-  root.add(chest);
-  const chestHalo = halo(0.7, 0.5);
-  chestHalo.position.set(0, -1.2, 0.58);
-  root.add(chestHalo);
-  halos.push(chestHalo);
-
-  // ruce – malé „ploutvičky“ po stranách
-  const arms = [];
-  for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.32, 8, 16), shell);
-    arm.position.set(side * 0.78, -1.42, 0.05);
-    arm.rotation.z = side * 0.45;
-    root.add(arm);
-    arms.push(arm);
+  const mixer = new THREE.AnimationMixer(root);
+  const actions = {};
+  for (const [mood, name] of Object.entries(CLIP_FOR_MOOD)) {
+    const clip = gltf.animations.find((c) => c.name === name);
+    if (!clip) throw new Error(`model bez klipu ${name}`);
+    actions[mood] = mixer.clipAction(clip);
   }
 
-  // krk
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.25, 24), joint);
-  neck.position.y = -0.82;
-  root.add(neck);
-
-  // --- hlava ---
-  const head = new THREE.Group();
-  head.position.y = 0.05;
-  root.add(head);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), shell);
-  skull.scale.set(1.1, 0.9, 0.95);
-  head.add(skull);
-
-  const VISOR = { y: -0.04, z: 0.5, rx: 0.86, ry: 0.6, rz: 0.48 };
-  const visor = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), dark);
-  visor.scale.set(VISOR.rx, VISOR.ry, VISOR.rz);
-  visor.position.set(0, VISOR.y, VISOR.z);
-  head.add(visor);
-  // bod na povrchu hledí (oči sedí na zakřivení)
-  const onVisor = (x, y) => {
-    const dx = x / VISOR.rx;
-    const dy = (y - VISOR.y) / VISOR.ry;
-    return VISOR.z + VISOR.rz * Math.sqrt(Math.max(0, 1 - dx * dx - dy * dy)) + 0.01;
-  };
-
-  // uši se světelným kroužkem
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.2, 32), joint);
-    ear.rotation.z = Math.PI / 2;
-    ear.position.set(side * 1.1, -0.05, 0);
-    head.add(ear);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 12, 40), glowMat);
-    ring.rotation.y = Math.PI / 2;
-    ring.position.set(side * 1.21, -0.05, 0);
-    head.add(ring);
+  // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu), nad hlavou místo na ukazatele
+  const box = new THREE.Box3();
+  const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
+  for (const [mood, action] of Object.entries(actions)) {
+    mixer.stopAllAction();
+    action.play();
+    mixer.setTime(0);
+    scene.updateMatrixWorld(true);
+    box.union(new THREE.Box3().setFromObject(pivot));
+    if (mood === "sleep") new THREE.Box3().setFromObject(head).getCenter(sleepHead);
   }
-
-  // anténa
-  const antenna = new THREE.Group();
-  antenna.position.set(0.32, 0.78, 0);
-  antenna.rotation.z = -0.28;
-  head.add(antenna);
-  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.45, 12), joint);
-  stalk.position.y = 0.22;
-  antenna.add(stalk);
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 24, 16), glowMat);
-  tip.position.y = 0.48;
-  antenna.add(tip);
-  const tipHalo = halo(0.6, 0.6);
-  tipHalo.position.y = 0.48;
-  antenna.add(tipHalo);
-  halos.push(tipHalo);
-
-  // --- oči podle výrazu ---
-  const eyeShapes = {};
-  const pill = (x, y, len, rot = 0, r = 0.075) => {
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 6, 16), glowMat);
-    m.rotation.z = Math.PI / 2 + rot;
-    m.position.set(x, y, onVisor(x, y));
-    return m;
-  };
-  const arc = (x, y) => {
-    const m = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.065, 12, 32, Math.PI), glowMat);
-    m.position.set(x, y - 0.06, onVisor(x, y));
-    return m;
-  };
-  const cross = (x, y) => {
-    const g = new THREE.Group();
-    g.add(pill(x, y, 0.2, Math.PI / 4, 0.06), pill(x, y, 0.2, -Math.PI / 4, 0.06));
-    return g;
-  };
-  const EX = 0.33;
-  const EY = -0.02;
-  const group = (...items) => {
-    const g = new THREE.Group();
-    g.add(...items);
-    head.add(g);
-    return g;
-  };
-  eyeShapes.idle = group(pill(-EX, EY, 0.2), pill(EX, EY, 0.2));
-  eyeShapes.warning = eyeShapes.idle;
-  eyeShapes.thinking = group(pill(-EX, EY - 0.02, 0.2), pill(EX, EY + 0.05, 0.12, 0.25));
-  eyeShapes.success = group(arc(-EX, EY), arc(EX, EY));
-  eyeShapes.error = group(cross(-EX, EY), cross(EX, EY));
-  const eyeHalos = [-EX, EX].map((x) => {
-    const h = halo(0.75, 0.35);
-    h.position.set(x, EY, onVisor(x, EY) + 0.02);
-    head.add(h);
-    halos.push(h);
-    return h;
-  });
-
-  // přemýšlí: tři tečky nad hlavou, pozor: vykřičník
-  const dots = new THREE.Group();
-  for (let i = 0; i < 3; i += 1) {
-    const d = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), glowMat);
-    d.position.set(-0.95 + i * 0.25, 0.95 + i * 0.1, 0.3); // stoupají zleva k anténě – „myšlenka“
-    dots.add(d);
+  mixer.stopAllAction();
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const camera = new THREE.PerspectiveCamera(24, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
+  // vzdálenost tak, aby se do záběru vešly všechny rohy obálky (i ocas a tlapy) s malým okrajem
+  const aim = center.clone().add(new THREE.Vector3(0, size.y * 0.06, 0));
+  const dir = new THREE.Vector3(0, 0.16, 1).normalize();
+  let dist = size.length() * 2;
+  const corner = new THREE.Vector3();
+  for (let i = 0; i < 4; i += 1) {
+    camera.position.copy(aim).addScaledVector(dir, dist);
+    camera.lookAt(aim);
+    camera.updateMatrixWorld(true);
+    let ext = 0;
+    for (let k = 0; k < 8; k += 1) {
+      corner.set(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).project(camera);
+      ext = Math.max(ext, Math.abs(corner.x), Math.abs(corner.y) * 1.08);
+    }
+    dist *= ext / 0.9;
   }
-  head.add(dots);
-  const bang = new THREE.Group();
-  const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.3, 6, 12), glowMat);
-  bar.position.y = 0.28;
-  const point = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), glowMat);
-  bang.add(bar, point);
-  bang.position.set(-0.85, 1.0, 0.3);
-  bang.rotation.z = 0.2;
-  head.add(bang);
+  camera.position.copy(aim).addScaledVector(dir, dist);
+  camera.lookAt(aim);
 
-  // měkký stín pod postavičkou
+  // měkký stín pod drakem
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.2, 0.7),
-    new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false }),
+    new THREE.PlaneGeometry(size.x * 1.3, size.z * 1.1),
+    new THREE.MeshBasicMaterial({ map: radialTexture([[0, "rgba(0,0,0,.5)"], [1, "rgba(0,0,0,0)"]]), transparent: true, depthWrite: false }),
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = -2.2;
+  shadow.position.set(center.x, box.min.y + 0.005, center.z);
   scene.add(shadow);
 
-  return {
-    scene, camera, root, head, arms, rim, glowMat, halos, eyeShapes, eyeHalos, dots, bang, shadow, antenna,
-  };
+  // ukazatele výrazu nad hlavou: přemýšlí = tři tečky, pozor = vykřičník, spánek = „z“
+  const signMat = new THREE.MeshBasicMaterial({ color: MOOD_COLORS.idle, toneMapped: false });
+  const signs = new THREE.Group();
+  signs.position.set(center.x - size.x * 0.28, box.max.y + 0.05, center.z);
+  scene.add(signs);
+  const dots = new THREE.Group();
+  for (let i = 0; i < 3; i += 1) {
+    const d = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), signMat);
+    d.position.set(i * 0.11, i * 0.04, 0);
+    dots.add(d);
+  }
+  const bang = new THREE.Group();
+  const bangBar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.03), signMat);
+  bangBar.position.y = 0.13;
+  bang.add(bangBar, new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), signMat));
+  const zzz = new THREE.Group();
+  [0.08, 0.06].forEach((s, i) => {
+    const z = new THREE.Group();
+    const bar = (len, rot) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.016, 0.016), signMat);
+      m.rotation.z = rot;
+      return m;
+    };
+    const top = bar(s, 0);
+    top.position.y = s * 0.5;
+    const bottom = bar(s, 0);
+    bottom.position.y = -s * 0.5;
+    z.add(top, bar(s * 1.3, 0.8), bottom);
+    z.position.set(i * 0.12, i * 0.13, 0);
+    zzz.add(z);
+  });
+  signs.add(dots, bang);
+  zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
+  scene.add(zzz);
+
+  return { scene, camera, mixer, actions, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
-function start() {
+async function start() {
   let renderer;
   jarvis.classList.add("has-3d"); // canvas musí být vidět, aby měl rozměry
   try {
@@ -260,109 +223,153 @@ function start() {
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.4;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-  const s = build(renderer);
+  let s;
+  try {
+    s = await build(renderer);
+  } catch (err) {
+    console.error("Jarvis 3D:", err);
+    renderer.dispose();
+    jarvis.classList.remove("has-3d");
+    return;
+  }
+
   const color = new THREE.Color(MOOD_COLORS.idle);
   const target = new THREE.Color(MOOD_COLORS.idle);
+  const look = new THREE.Euler();
+  const lookQ = new THREE.Quaternion();
   let mood = "";
+  let current = null; // běžící klip
   let moodSince = 0;
   let nextBlink = 2;
   let pointer = null; // {x, y} v rozsahu -1..1, když je kurzor nad oknem
+  let lookX = 0;
+  let lookY = 0;
   let lastFrame = -Infinity;
-  let raf = 0; // běžící smyčka
+  let lastT = null;
+  let raf = 0; // běžící smyčka (čeká na snímek)
+  let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
+  let frameFps = FPS_IDLE;
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
 
   const moodOf = () => (MOOD_COLORS[jarvis.dataset.mood] !== undefined ? jarvis.dataset.mood : "idle");
-  const applyMood = (t) => {
+  const applyMood = (t, instant) => {
     const m = moodOf();
     if (m === mood) return;
     mood = m;
     moodSince = t;
     target.setHex(MOOD_COLORS[m]);
-    for (const g of Object.values(s.eyeShapes)) g.visible = false;
-    s.eyeShapes[m].visible = true; // klid a pozor sdílí stejné oči
+    const expr = m === "success" ? "happy" : m === "sleep" ? "closed" : "open";
+    for (const e of s.eyes) for (const k of ["open", "happy", "closed"]) e[k].scale.setScalar(k === expr ? 1 : 0.0001);
+    // postoj: prolnutí ze stávajícího klipu do klipu nového výrazu (při prvním snímku a omezeném pohybu rovnou)
+    const next = s.actions[m];
+    const prev = current;
+    current = next;
+    next.reset().setEffectiveWeight(1).play();
+    if (prev && prev !== next && !instant) next.crossFadeFrom(prev, FADE, false);
+    else for (const a of Object.values(s.actions)) if (a !== next) a.stop();
     s.dots.visible = m === "thinking";
     s.bang.visible = m === "warning";
+    s.zzz.visible = m === "sleep";
   };
 
   // vykreslí jeden snímek; nic neplánuje (plánuje jen smyčka `loop`)
-  const draw = (now) => {
+  const draw = (now, force = false) => {
     const t = now / 1000;
-    applyMood(t);
+    applyMood(t, force || !current);
     const sinceMood = t - moodSince;
-    const busy = pointer || sinceMood < 1.5 || mood === "thinking";
-    if (now - lastFrame < 1000 / (busy ? FPS_ACTIVE : FPS_IDLE)) return;
+    const busy = pointer || sinceMood < FADE + 0.6;
+    const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
+    frameFps = fps;
+    if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
     lastFrame = now;
+    const dt = lastT === null ? 0 : Math.min(0.1, t - lastT);
+    lastT = t;
 
-    color.lerp(target, 0.15);
-    s.glowMat.color.copy(color);
-    s.rim.color.copy(color);
-    for (const h of s.halos) h.material.color.copy(color);
+    s.head.quaternion.copy(s.rest.headQ); // klip ji přepíše; bez stopy pro hlavu se natočení nesmí sčítat
+    s.mixer.update(dt);
 
-    // vznášení a stín
-    const bob = Math.sin(t * 1.7) * 0.07;
-    s.root.position.y = bob;
-    s.shadow.scale.setScalar(1 - bob * 1.2);
-    s.shadow.material.opacity = 0.85 - bob * 2;
-
-    // hlava: za kurzorem, jinak se lehce rozhlíží
-    const yaw = pointer ? pointer.x * 0.45 : Math.sin(t * 0.45) * 0.18;
-    const pitch = pointer ? -pointer.y * 0.25 : Math.sin(t * 0.31) * 0.05;
-    s.head.rotation.y += (yaw - s.head.rotation.y) * 0.12;
-    s.head.rotation.x += (pitch - s.head.rotation.x) * 0.12;
-    s.head.rotation.z = Math.sin(t * 0.6) * 0.04;
-    s.antenna.rotation.z = -0.28 + Math.sin(t * 2.3) * 0.06;
-    s.arms[0].rotation.z = -0.45 - Math.sin(t * 1.7 + 0.6) * 0.08;
-    s.arms[1].rotation.z = 0.45 + Math.sin(t * 1.7 + 0.6) * 0.08;
-
-    // reakce na nový výraz
-    if (mood === "error" && sinceMood < 0.8) s.head.rotation.y += Math.sin(sinceMood * 30) * 0.12 * (1 - sinceMood / 0.8);
-    if (mood === "success" && sinceMood < 0.6) s.root.position.y += Math.sin((sinceMood / 0.6) * Math.PI) * 0.22;
-
-    // mrkání (jen otevřené oči)
-    let open = 1;
-    if (mood === "idle" || mood === "thinking" || mood === "warning") {
-      if (t > nextBlink) nextBlink = t + 3 + Math.random() * 4;
-      const left = nextBlink - t;
-      if (left < 0.14) open = Math.max(0.12, Math.abs(left - 0.07) / 0.07);
+    // světla podle výrazu: plynulý přechod barvy, ve spánku tlumené, při přemýšlení pulz
+    color.lerp(target, force ? 1 : 0.12);
+    const sleep = mood === "sleep";
+    const pulse = mood === "thinking" ? 0.5 + 0.5 * Math.sin(t * 5) : 0.5 + 0.5 * Math.sin(t * 2.1);
+    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (sleep ? 0.35 : 1);
+    s.glow.emissive.copy(color);
+    s.glow.emissiveIntensity = GLOW_INTENSITY * level;
+    s.signMat.color.copy(color);
+    for (const h of s.halos) {
+      h.material.color.copy(color);
+      h.material.opacity = h.userData.base * level;
     }
-    for (const g of Object.values(s.eyeShapes)) g.scale.y = open;
-    for (const h of s.eyeHalos) h.material.opacity = 0.35 * open;
+
+    // hlava se otáčí k divákovi a sleduje kurzor (vrstva nad klipem)
+    const awake = sleep ? 0 : 1;
+    lookX += ((pointer ? pointer.x * 0.45 : 0) - lookX) * (force ? 1 : 0.12);
+    lookY += ((pointer ? pointer.y * 0.22 : 0) - lookY) * (force ? 1 : 0.12);
+    look.set(lookY * awake, (HEAD_TO_VIEWER + lookX) * awake, 0);
+    s.head.quaternion.multiply(lookQ.setFromEuler(look));
+
+    // mrkání (jen otevřené oči): krátké přivření Eye_* na ose Y
+    let open = 1;
+    if (!force && (mood === "idle" || mood === "thinking" || mood === "warning")) {
+      if (t > nextBlink) nextBlink = t + 2.8 + Math.random() * 4;
+      const left = nextBlink - t;
+      if (left < 0.16) open = Math.max(0.08, Math.abs(left - 0.08) / 0.08);
+    }
+    for (const e of s.eyes) e.eye.scale.y = open;
 
     s.dots.children.forEach((d, i) => {
-      d.position.y = 0.95 + i * 0.1 + Math.max(0, Math.sin(t * 5 - i * 0.7)) * 0.12;
+      d.position.y = i * 0.04 + Math.max(0, Math.sin(t * 5 - i * 0.7)) * 0.05;
     });
-    s.bang.position.y = 1.0 + Math.sin(t * 3) * 0.04;
+    s.bang.position.y = Math.sin(t * 3) * 0.02;
+    s.zzz.children.forEach((z, i) => {
+      const k = (t * 0.35 + i * 0.5) % 1;
+      z.position.y = i * 0.13 + k * 0.12;
+      z.scale.setScalar(0.8 + k * 0.4);
+    });
 
     renderer.render(s.scene, s.camera);
   };
+  // smyčka se probouzí jen kvůli snímkům, které opravdu kreslí (15/8 za s v klidu/spánku), ne 60× za sekundu
   const loop = (now) => {
-    raf = requestAnimationFrame(loop);
+    raf = 0;
     draw(now);
+    if (document.hidden) return;
+    const wait = lastFrame + 1000 / frameFps - performance.now() - 8;
+    if (wait > 0) {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(loop);
+      }, wait);
+    } else {
+      raf = requestAnimationFrame(loop);
+    }
   };
 
   const stop = () => {
     cancelAnimationFrame(raf);
     cancelAnimationFrame(stillRaf);
+    clearTimeout(timer);
     raf = 0;
+    timer = 0;
     stillRaf = 0;
+    lastT = null;
   };
   const run = () => {
-    if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+    if (!raf && !timer && !document.hidden) raf = requestAnimationFrame(loop);
   };
-  // omezit pohyb: jeden snímek na změnu výrazu, žádná smyčka
+  // omezit pohyb: jeden klidný snímek na změnu výrazu, žádná smyčka
   const still = () => {
     stop();
-    lastFrame = -Infinity;
     if (document.hidden) return;
     stillRaf = requestAnimationFrame((now) => {
       stillRaf = 0;
-      draw(now); // nastaví výraz a cílovou barvu
-      color.copy(target);
+      draw(now, true); // výraz + postoj rovnou bez prolnutí
+      s.mixer.setTime(0);
       lastFrame = -Infinity;
-      draw(now); // vykreslí ho rovnou v cílové barvě
+      draw(now, true); // klidný snímek v cílovém postoji
     });
   };
   const update = () => (reduceMotion.matches ? still() : run());

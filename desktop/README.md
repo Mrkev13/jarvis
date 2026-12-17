@@ -107,5 +107,6 @@ npm run dev                   # aplikace s živým ui/ (taky nejdřív zkopíruj
   testy používají falešný Hub i systém.
 - `src-tauri/` – aplikace: tray, okno (`ui/`, bez bundleru, jen vlastní příkazy přes `invoke`), vlákno agenta
   (heartbeat 30 s, long-poll 15 s, backoff 5–60 s) a vlákno časovače napájení. Windows akce jsou v `system.rs`.
-- `ui/mascot3d.js` – 3D postavička (MRK-175). three.js se do `ui/vendor/` kopíruje z `node_modules`
-  (`npm run vendor`, verze v `package-lock.json`), v gitu není. Bez něj nebo bez WebGL zůstane SVG postavička.
+- `ui/mascot3d.js` – 3D postavička, kybernetický drak (MRK-175, MRK-178). `npm run vendor` zkopíruje three.js
+  a `GLTFLoader` do `ui/vendor/` a postaví model `scripts/dragon/` do `ui/vendor/jarvis-dragon.glb(.js)`; v gitu není.
+  Bez něj nebo bez WebGL zůstane SVG postavička. Testy modelu: `node --test scripts/dragon/dragon.test.mjs`.
