@@ -26,6 +26,7 @@ const CORE_AFTER: NavPage[] = [
   { href: "/activity", label: "Aktivita", area: null, keywords: ["activity", "audit", "historie změn", "log"], menu: false },
   { href: "/memory", label: "Paměť", area: "memory", keywords: ["memory", "poznámka", "poznámky", "preference"], menu: false },
   { href: "/ai", label: "AI asistent", area: "ai", keywords: ["ai", "asistent", "chat", "jarvis", "standa ai"] },
+  { href: "/jarvis/settings", label: "Nastavení Jarvise", area: null, keywords: ["osobnost", "personality", "drak", "asistent", "sarkasmus", "povaha"], menu: false },
   { href: "/settings", label: "Nastavení", area: null, keywords: ["settings", "nastavení", "moduly", "modul", "zapnout", "vypnout"], group: "system" },
 ];
 

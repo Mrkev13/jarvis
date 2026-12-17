@@ -33,6 +33,7 @@ test("navigation: Czech names, keywords and diacritic-insensitive input", () => 
   assert.equal(searchNavigation("vydaj")[0].href, "/finance");
   assert.equal(searchNavigation("dashboard")[0].href, "/");
   assert.equal(searchNavigation("jarvis")[0].href, "/ai");
+  assert.equal(searchNavigation("osobnost")[0].href, "/jarvis/settings"); // MRK-184
   assert.equal(searchNavigation("wot")[0].href, "/wot");
   assert.equal(searchNavigation("marvel")[0].href, "/mff");
   assert.equal(searchNavigation("").length, NAV_PAGES.length); // celý registr (jádro + moduly z manifestu)

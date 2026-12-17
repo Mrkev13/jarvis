@@ -10,6 +10,9 @@ import { Card, CardHeader, ContentContainer, HudLabel, PageHeader } from "@/comp
 import { Icon } from "@/components/ui/Icon";
 
 // MRK-18 A2: Nastavení (jádro) – sekce Moduly. MRK-122: Co se změnilo, Aktivita a Paměť nejsou v liště, vedou sem.
+// MRK-184: Jarvis má vlastní stránku nastavení (osobnost; později vzhled, chování, hlas)
+const JARVIS_PAGE = { href: "/jarvis/settings", label: "Nastavení Jarvise", description: "Osobnost asistenta – pohyby draka, později i tón chatu a hlasu." };
+
 const HISTORY_PAGES = [
   { href: "/changes", label: "Co se změnilo", description: "Co je v Hubu nového od minulé návštěvy." },
   { href: "/activity", label: "Aktivita", description: "Úplná historie změn (audit)." },
@@ -21,6 +24,19 @@ export default function SettingsPage() {
     <ContentContainer width="narrow">
       <PageHeader eyebrow={<HudLabel>Systém · nastavení</HudLabel>} title="Nastavení" subtitle="Moduly Standa Hubu – co se ukazuje v navigaci, vyhledávání, dashboardu a AI." />
       <div className="space-y-6">
+        <Card data-settings-jarvis="">
+          <CardHeader title="Jarvis" description="Jedna identita asistenta pro draka na PC, chat i budoucí hlas." />
+          <Link
+            href={JARVIS_PAGE.href}
+            className="motion-nav-item mt-3 flex min-h-11 items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <span className="min-w-0">
+              <span className="block text-sm text-ink">{JARVIS_PAGE.label}</span>
+              <span className="block text-xs text-ink-muted">{JARVIS_PAGE.description}</span>
+            </span>
+            <Icon name="chevron-right" size="sm" className="shrink-0 text-ink-faint" />
+          </Link>
+        </Card>
         <Card data-settings-history="">
           <CardHeader title="Historie a paměť" description="Stránky, které nejsou v liště – najde je i Ctrl+K." />
           <ul className="mt-3 space-y-1">

@@ -42,6 +42,33 @@ const WATCH_RULES = () => [
     interval_minutes: 60, cooldown_hours: 24, params: {}, param_defaults: {}, last_evaluated_at: null, last_error: null, open: 0, snoozed: 0 },
 ];
 const watchState = { rules: WATCH_RULES(), calls: [], snoozed: [] };
+// MRK-184: osobnost Jarvise – tvar `GET /jarvis/personality` (jarvis_personality.get_personality)
+const PERSONALITY_DEFAULTS = { curiosity: 70, playfulness: 65, sarcasm: 45, talkativeness: 30, autonomy: 85, expressiveness: 45 };
+const PERSONALITY_META = [
+  ["curiosity", "Zvědavost", "Zkoumání okolí a pozorování.", ["dragon"]],
+  ["playfulness", "Hravost", "Hravé animace a reakce.", ["dragon", "chat", "voice"]],
+  ["sarcasm", "Sarkasmus", "Intenzita ironického humoru.", ["dragon", "chat", "voice"]],
+  ["talkativeness", "Upovídanost", "Četnost nevyžádaných komentářů.", ["dragon", "chat", "voice"]],
+  ["autonomy", "Samostatnost", "Spontánní animace a projevy.", ["dragon"]],
+  ["expressiveness", "Expresivita", "Výraznost pohybů a emocí.", ["dragon", "voice"]],
+].map(([key, label, description, applies]) => ({ key, label, description, applies, default: PERSONALITY_DEFAULTS[key] }));
+const PERSONALITY_PRESETS = [
+  { id: "default", label: "Výchozí", values: PERSONALITY_DEFAULTS },
+  { id: "professional", label: "Profesionální", values: { curiosity: 45, playfulness: 20, sarcasm: 10, talkativeness: 25, autonomy: 40, expressiveness: 30 } },
+  { id: "playful", label: "Hravý", values: { curiosity: 85, playfulness: 90, sarcasm: 60, talkativeness: 50, autonomy: 90, expressiveness: 80 } },
+  { id: "quiet", label: "Tichý", values: { curiosity: 40, playfulness: 30, sarcasm: 20, talkativeness: 5, autonomy: 25, expressiveness: 25 } },
+];
+const personalityState = { traits: null, updated_at: null, calls: [] };
+function personalityPayload() {
+  const traits = personalityState.traits ?? PERSONALITY_DEFAULTS;
+  const same = (a, b) => Object.keys(b).every((k) => a[k] === b[k]);
+  return {
+    traits,
+    preset: PERSONALITY_PRESETS.find((p) => same(traits, p.values))?.id ?? "custom",
+    is_default: same(traits, PERSONALITY_DEFAULTS),
+    updated_at: personalityState.updated_at,
+  };
+}
 
 const GET_ROUTES = {
   "/dashboard": () => fixture("dashboard"),
@@ -643,6 +670,29 @@ createServer(async (req, res) => {
     return respond(200, { modules: modulesConfig() });
   }
   if (url.pathname === "/modules" && req.method === "GET") return respond(200, { modules: modulesConfig() }, 80);
+  // MRK-184: osobnost Jarvise
+  if (url.pathname === "/__mock/personality/reset") {
+    Object.assign(personalityState, { traits: null, updated_at: null, calls: [] });
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/__mock/personality") return respond(200, { calls: personalityState.calls });
+  if (url.pathname === "/jarvis/personality" && req.method === "GET") {
+    return respond(200, { ...personalityPayload(), traits_meta: PERSONALITY_META, presets: PERSONALITY_PRESETS, defaults: PERSONALITY_DEFAULTS }, 80);
+  }
+  if (url.pathname === "/jarvis/personality" && req.method === "PUT") {
+    const t = body?.traits ?? {};
+    const keys = Object.keys(PERSONALITY_DEFAULTS);
+    const valid = Object.keys(t).length === keys.length && keys.every((k) => Number.isInteger(t[k]) && t[k] >= 0 && t[k] <= 100);
+    if (!valid) return respond(422, { detail: { category: "invalid_personality", message: "Osobnost musí mít všech šest vlastností jako celá čísla 0–100." } }, ACTION_DELAY_MS);
+    personalityState.calls.push({ method: "PUT", traits: t });
+    Object.assign(personalityState, { traits: { ...t }, updated_at: "2026-12-17T19:00:00Z" });
+    return respond(200, personalityPayload(), ACTION_DELAY_MS);
+  }
+  if (url.pathname === "/jarvis/personality" && req.method === "DELETE") {
+    personalityState.calls.push({ method: "DELETE" });
+    Object.assign(personalityState, { traits: null, updated_at: null });
+    return respond(200, personalityPayload(), ACTION_DELAY_MS);
+  }
   // MRK-170: Hlídání (Proactive Engine)
   if (url.pathname === "/__mock/watch/reset") {
     Object.assign(watchState, { rules: WATCH_RULES(), calls: [], snoozed: [] });

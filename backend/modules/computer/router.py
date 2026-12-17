@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 import database
 import device_greeting_bridge
+import jarvis_personality
 import device_replay_bridge
 from auth_service import client_ip
 from upload_limits import read_body_limited
@@ -195,6 +196,15 @@ def agent_greeting(token: str = Depends(require_device)):
     def go(db):
         _device(db, token)
         return device_greeting_bridge.greeting(db)
+    return _run(go)
+
+
+@agent_router.get("/personality")
+def agent_personality(token: str = Depends(require_device)):
+    """MRK-184: profil osobnosti Jarvise pro draka (jen styl projevu). Agent si ho drží v cache, když Hub nejde."""
+    def go(db):
+        _device(db, token)
+        return jarvis_personality.profile(db)
     return _run(go)
 
 
