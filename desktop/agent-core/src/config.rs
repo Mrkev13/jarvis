@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::personality::CachedPersonality;
 use crate::protocol::AppRef;
 
 pub const MAX_APPS: usize = 50;
@@ -59,6 +60,9 @@ pub struct AgentConfig {
     /// MRK-174: aplikaci restartovala aktualizace → po startu zůstat na pozadí (jednorázové, po startu se smaže)
     #[serde(default)]
     pub resume_hidden: bool,
+    /// MRK-185: poslední známý profil osobnosti z Hubu – drak podle něj žije i bez spojení
+    #[serde(default)]
+    pub personality: Option<CachedPersonality>,
 }
 
 fn default_true() -> bool {
@@ -81,6 +85,7 @@ impl Default for AgentConfig {
             last_greeting_date: None,
             auto_update: true,
             resume_hidden: false,
+            personality: None,
         }
     }
 }

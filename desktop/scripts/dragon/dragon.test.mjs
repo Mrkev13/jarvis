@@ -228,3 +228,96 @@ test("záběr kamery drží celého draka po celou dobu každé akce (MRK-179)",
     assert.ok(minY >= -1 && maxY <= 1, `${name}: y ${minY.toFixed(3)}…${maxY.toFixed(3)} mimo plátno`);
   }
 });
+
+// ---------- MRK-185: osobnost v řeči těla ----------
+const behavior = await import("../../ui/dragon-behavior.js");
+const seq = (...xs) => {
+  let i = 0;
+  return () => xs[i++ % xs.length];
+};
+const draws = (traits, n = 4000) => {
+  // deterministický „náhodný“ los rovnoměrně přes 0..1, s pamětí posledních akcí jako v runtime
+  let history = [];
+  const counts = Object.fromEntries(IDLE_VARIANTS.map((v) => [v, 0]));
+  for (let i = 0; i < n; i += 1) {
+    const name = behavior.pickVariant(IDLE_VARIANTS, traits, history, () => ((i * 0.618034) % 1));
+    counts[name] += 1;
+    history = behavior.remember(history, name);
+  }
+  return counts;
+};
+
+test("osobnost: každá klidová akce modelu má v chování váhu a výchozí profil = Hub (MRK-185)", () => {
+  assert.deepEqual(Object.keys(behavior.VARIANTS).sort(), [...IDLE_VARIANTS].sort());
+  assert.deepEqual(behavior.DEFAULT_TRAITS, {
+    curiosity: 70, playfulness: 65, sarcasm: 45, talkativeness: 30, autonomy: 85, expressiveness: 45,
+  });
+  assert.deepEqual(behavior.normalizeTraits(null), behavior.DEFAULT_TRAITS, "bez profilu výchozí");
+  const t = behavior.normalizeTraits({ curiosity: 250, playfulness: -3, sarcasm: "x", autonomy: 12.6 });
+  assert.equal(t.curiosity, 100);
+  assert.equal(t.playfulness, 0);
+  assert.equal(t.sarcasm, 45, "nesmysl = výchozí");
+  assert.equal(t.autonomy, 13);
+});
+
+test("osobnost: neopakuje žádnou z posledních tří akcí", () => {
+  let history = [];
+  const rand = seq(0.01, 0.99, 0.5, 0.2, 0.8, 0.35);
+  for (let i = 0; i < 300; i += 1) {
+    const name = behavior.pickVariant(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, history, rand);
+    assert.ok(!history.includes(name), `${name} se opakuje po ${history.join(", ")}`);
+    history = behavior.remember(history, name);
+  }
+  assert.equal(history.length, behavior.HISTORY);
+  // málo klipů: vynechá aspoň tu poslední
+  assert.equal(behavior.pickVariant(["A", "B"], {}, ["A", "B"], () => 0), "A");
+  assert.equal(behavior.pickVariant(["A"], {}, ["A"], () => 0), "A");
+  assert.equal(behavior.pickVariant([], {}, [], () => 0), null);
+});
+
+test("osobnost: zvědavost a hravost mění, co drak dělá; vzácné akce zůstávají vzácné", () => {
+  const curious = draws({ ...behavior.DEFAULT_TRAITS, curiosity: 100, playfulness: 0 });
+  const playful = draws({ ...behavior.DEFAULT_TRAITS, curiosity: 0, playfulness: 100 });
+  const look = (c) => c.Idle_Look + c.Idle_WingCheck;
+  const play = (c) => c.Idle_TailWag + c.Idle_Stretch + c.Idle_Shake;
+  assert.ok(look(curious) > look(playful) * 1.4, `zvědavý ${look(curious)} vs hravý ${look(playful)}`);
+  assert.ok(play(playful) > play(curious) * 1.4, `hravý ${play(playful)} vs zvědavý ${play(curious)}`);
+  const def = draws(behavior.DEFAULT_TRAITS);
+  const total = Object.values(def).reduce((a, b) => a + b, 0);
+  assert.ok(def.Idle_Shake / total < 0.12, `otřepání ${def.Idle_Shake}/${total} není vzácné`);
+  for (const v of IDLE_VARIANTS) assert.ok(def[v] > 0, `${v} se ve výchozím profilu nikdy neukáže`);
+});
+
+test("osobnost: samostatnost řídí pauzy, výchozí profil drží původních 20–60 s", () => {
+  const gap = (autonomy, r) => behavior.variantGap({ autonomy }, () => r);
+  assert.equal(gap(85, 0), 20);
+  assert.equal(gap(85, 1), 60);
+  assert.equal(gap(0, 0), 80);
+  assert.equal(gap(0, 1), 240);
+  assert.equal(gap(100, 0), 15);
+  for (let a = 0; a < 100; a += 5) assert.ok(gap(a, 0.5) >= gap(a + 5, 0.5), `pauza roste se samostatností u ${a}`);
+});
+
+test("osobnost: expresivita, sledování kurzoru, klik a náhled", () => {
+  const w = (expressiveness) => behavior.motionWeight({ expressiveness });
+  assert.equal(w(0), 0.55);
+  assert.ok(Math.abs(w(45) - 0.9) < 1e-9);
+  assert.equal(w(100), 1);
+  for (let e = 0; e < 100; e += 5) assert.ok(w(e) <= w(e + 5));
+  assert.ok(Math.abs(behavior.lookGain(behavior.DEFAULT_TRAITS) - 0.452) < 1e-9, "výchozí ≈ původních 0,45");
+  assert.ok(behavior.lookGain({ curiosity: 0 }) < behavior.lookGain({ curiosity: 100 }));
+
+  assert.equal(behavior.clickFollowUp({ playfulness: 50 }, () => 0), null, "do 50 nikdy");
+  assert.equal(behavior.clickFollowUp({ playfulness: 100 }, () => 0.59), "Idle_TailWag");
+  assert.equal(behavior.clickFollowUp({ playfulness: 100 }, () => 0.61), null, "max 60 %");
+
+  assert.equal(behavior.previewVariant(IDLE_VARIANTS, { curiosity: 100, playfulness: 0 }), "Idle_Look");
+  assert.equal(behavior.previewVariant(IDLE_VARIANTS, { curiosity: 0, playfulness: 100 }), "Idle_TailWag");
+  assert.notEqual(behavior.previewVariant(IDLE_VARIANTS, { curiosity: 0, playfulness: 100 }), "Idle_Shake");
+
+  assert.equal(behavior.blend(0, 4, 0.5), 0);
+  assert.equal(behavior.blend(0.25, 4, 0.5), 0.5);
+  assert.equal(behavior.blend(2, 4, 0.5), 1);
+  assert.equal(behavior.blend(3.75, 4, 0.5), 0.5);
+  assert.equal(behavior.blend(4, 4, 0.5), 0);
+});

@@ -177,6 +177,9 @@ pub struct AgentState {
     pub greeting: Option<(String, u64)>,
     /// MRK-174: právě se instaluje nová verze (číslo verze) – postavička to ukáže v bublině
     pub updating: Option<String>,
+    /// MRK-185: osobnost pro řeč těla draka (z Hubu / cache) a počítadlo změn – postavička po změně předvede náhled
+    pub personality: crate::personality::Personality,
+    pub personality_rev: u32,
 }
 
 pub fn command_label(cmd: &Command, cfg: &AgentConfig) -> String {

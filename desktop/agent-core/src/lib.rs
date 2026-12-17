@@ -6,6 +6,7 @@ pub mod client;
 pub mod config;
 pub mod greeting;
 pub mod mascot;
+pub mod personality;
 pub mod protocol;
 pub mod replays;
 pub mod update;

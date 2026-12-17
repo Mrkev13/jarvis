@@ -7,6 +7,8 @@ const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const jarvis = document.getElementById("jarvis");
 const bubble = document.getElementById("bubble");
 
+let lastPersonality = "";
+
 async function refresh() {
   try {
     const v = await invoke("mascot_state");
@@ -16,6 +18,13 @@ async function refresh() {
     bubble.hidden = !v.bubble;
     bubble.textContent = v.bubble || "";
     bubble.classList.toggle("long", (v.bubble || "").length > 90); // ranní pozdrav (MRK-163)
+    // MRK-185: osobnost pro řeč těla 3D draka (mascot3d.js) – jen při změně
+    const p = JSON.stringify([v.personality || null, v.personality_rev || 0]);
+    if (p !== lastPersonality) {
+      lastPersonality = p;
+      jarvis.dataset.personality = JSON.stringify({ traits: v.personality || null, rev: v.personality_rev || 0 });
+      jarvis.dispatchEvent(new CustomEvent("jarvis-personality"));
+    }
   } catch {
     jarvis.dataset.mood = "warning";
   }

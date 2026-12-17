@@ -20,6 +20,7 @@ use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
 use agent_core::greeting::GreetingTracker;
 use agent_core::mascot::{self, MascotView};
+use agent_core::personality::{self, PersonalityTracker};
 use agent_core::protocol::PairRequest;
 use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
 use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
@@ -119,11 +120,13 @@ fn agent_loop(shared: Arc<Shared>) {
     let mut watcher = ReplayWatcher::default();
     let mut next_replay_scan = Instant::now();
     let mut greeting = GreetingTracker::default();
+    let mut personality = PersonalityTracker::default();
     loop {
         let session = *lock(&shared.session);
         if session != current_session {
             agent.reset(); // dávka i výsledky staré relace (jiný token / pauza) se zahodí
             greeting.reset();
+            personality.reset();
             current_session = session;
             failures = 0;
         }
@@ -143,6 +146,7 @@ fn agent_loop(shared: Arc<Shared>) {
         }
         if cfg.mascot_enabled {
             greet(&shared, &cfg, &hub, &mut greeting);
+            refresh_personality(&shared, &cfg, &hub, &mut personality);
         }
         match agent.tick(
             &hub,
@@ -177,6 +181,32 @@ fn greet(shared: &Shared, cfg: &AgentConfig, hub: &HttpHub, tracker: &mut Greeti
     };
     lock(&shared.state).greeting = Some((due.text, now));
     let _ = shared.update_config(|c| c.last_greeting_date = Some(due.date));
+}
+
+/// MRK-185: profil osobnosti z Hubu (jednou za minutu). Změna se uloží do nastavení (cache) a zvýší počítadlo –
+/// postavička pak předvede ukázkovou reakci. Chyba nic nemaže: drak dál žije podle cache.
+fn refresh_personality(
+    shared: &Shared,
+    cfg: &AgentConfig,
+    hub: &HttpHub,
+    tracker: &mut PersonalityTracker,
+) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let Ok(Some(fresh)) = tracker.poll(hub, cfg.personality.as_ref(), now) else {
+        return;
+    };
+    {
+        let mut st = lock(&shared.state);
+        // náhled jen při skutečné změně rysů (ne při prvním stažení výchozího profilu)
+        if st.personality != fresh.traits {
+            st.personality = fresh.traits;
+            st.personality_rev = st.personality_rev.wrapping_add(1);
+        }
+    }
+    let _ = shared.update_config(|c| c.personality = Some(fresh));
 }
 
 /// MRK-158: jedno prohledání složky replayů (každých 20 s mezi obrátkami agenta). Nahrává jen pro aktuální relaci.
@@ -735,8 +765,12 @@ fn main() {
         let _ = cfg.save(&path);
     }
     let shared = Arc::new(Shared {
-        config: Mutex::new(cfg),
-        state: Mutex::new(AgentState::default()),
+        config: Mutex::new(cfg.clone()),
+        // MRK-185: drak žije od startu podle posledního známého profilu (bez něj výchozí), i když Hub ještě neodpověděl
+        state: Mutex::new(AgentState {
+            personality: personality::effective(cfg.personality.as_ref()),
+            ..Default::default()
+        }),
         timer: Arc::new(Mutex::new(PowerTimer::default())),
         config_path: path,
         replays: Mutex::new(ReplayState::load(
