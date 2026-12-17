@@ -124,6 +124,16 @@ export function previewVariant(names, traits) {
   return best;
 }
 
+/**
+ * MRK-180: průběh klidové akce smíchané s klidovou smyčkou podle času klipu (ne hodin). Klip je LoopOnce se
+ * zastavením na konci, takže zpomalený mixer (noc, únava) akci prodlouží a dohraje celou: `k` = váha akce
+ * (expresivita × náběh/doběh), `done` = klip dohrál.
+ */
+export function mixStep(clipTime, duration, weight, fade) {
+  if (clipTime >= duration) return { k: 0, done: true };
+  return { k: weight * blend(clipTime, duration, fade), done: false };
+}
+
 /** Plynulé prolnutí váhy během akce: náběh a doběh `fade` s, mezi tím plná váha. */
 export function blend(elapsed, duration, fade) {
   if (elapsed <= 0 || elapsed >= duration) return 0;

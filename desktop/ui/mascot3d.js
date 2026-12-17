@@ -7,12 +7,12 @@ import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
 import {
   DEFAULT_TRAITS,
   WELCOME_WINDOW,
-  blend,
   clickFollowUp,
   lifeGapFactor,
   lifeGlow,
   lifeSpeed,
   lookGain,
+  mixStep,
   motionWeight,
   normalizeLife,
   normalizeTraits,
@@ -304,7 +304,7 @@ async function start() {
   const playMix = (action, t) => {
     const base = current;
     action.reset().setEffectiveWeight(0).play();
-    mix = { action, base, start: t, end: t + action.getClip().duration, weight: motionWeight(traits) };
+    mix = { action, base, weight: motionWeight(traits) }; // konec podle času klipu (mixStep), ne hodin
     jarvis.dataset.action = action.getClip().name; // diagnostika a UI test: co drak právě dělá
   };
   const endMix = () => {
@@ -391,11 +391,13 @@ async function start() {
     }
     if (once && (force || t >= once.end)) finishOnce(t, force);
     if (mix) {
-      if (force || t >= mix.end) {
+      // čas klipu, ne hodiny: zpomalený mixer (noc, únava) akci prodlouží, ale dohraje ji celou
+      const step = mixStep(mix.action.time, mix.action.getClip().duration, mix.weight, VARIANT_FADE);
+      if (force || step.done) {
         endMix();
         if (mood === "idle") scheduleVariant(t);
       } else {
-        const k = mix.weight * blend(t - mix.start, mix.end - mix.start, VARIANT_FADE);
+        const k = step.k;
         mix.action.setEffectiveWeight(k);
         mix.base.setEffectiveWeight(1 - k);
       }

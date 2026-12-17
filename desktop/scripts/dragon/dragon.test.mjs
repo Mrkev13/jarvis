@@ -408,3 +408,41 @@ test("kurzor: stojí nad drakem → naklonění hlavy, pomalý tah → hlazení,
   assert.equal(behavior.trackPointer(still, null, 3), null, "kurzor odešel");
   assert.equal(behavior.pointerGesture(null, 3), null);
 });
+
+test("zpomalená klidová akce se dohraje celá – konec podle času klipu, ne hodin (MRK-180, Codex P2)", () => {
+  const { root } = buildDragon();
+  const clip = buildClips(root).find((c) => c.name === "Idle_Look");
+  const dt = 1 / 15; // snímky jako runtime v klidu
+  const run = (scale) => {
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1); // stejně jako runtime (mascot3d.js `once`)
+    action.clampWhenFinished = true;
+    action.reset().setEffectiveWeight(0).play();
+    mixer.timeScale = scale;
+    let frames = 0;
+    let maxTime = 0;
+    let peak = 0;
+    for (;;) {
+      const step = behavior.mixStep(action.time, clip.duration, 1, 0.5);
+      if (step.done) break;
+      peak = Math.max(peak, step.k);
+      action.setEffectiveWeight(step.k);
+      mixer.update(dt);
+      maxTime = Math.max(maxTime, action.time);
+      frames += 1;
+      assert.ok(frames < 10000, "akce nikdy neskončila");
+    }
+    return { frames, maxTime, peak };
+  };
+  const normal = run(1);
+  const slow = run(behavior.lifeSpeed({ daypart: "night", fatigue: 100 })); // 0,75
+  assert.equal(slow.maxTime, clip.duration, "dohraje celý klip");
+  assert.equal(normal.maxTime, clip.duration);
+  assert.equal(slow.peak, 1, "plná váha uprostřed");
+  const ratio = slow.frames / normal.frames;
+  assert.ok(Math.abs(ratio - 1 / 0.75) < 0.05, `zpomalená trvá 1/0,75× déle (poměr ${ratio})`);
+  // změna rychlosti během akce nic nepřeskočí: konec je vždy až na konci klipu
+  assert.deepEqual(behavior.mixStep(clip.duration - 0.001, clip.duration, 0.9, 0.5).done, false);
+  assert.deepEqual(behavior.mixStep(clip.duration, clip.duration, 0.9, 0.5), { k: 0, done: true });
+});
