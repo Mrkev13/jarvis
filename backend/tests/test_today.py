@@ -309,3 +309,32 @@ class TodayApiTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoundedReminderQueryTestCase(TodayBase):
+    """MRK-87: Dnes nečte všechny hotové připomínky z historie, jen ty, které se dne týkají."""
+
+    def test_today_loads_only_reminders_relevant_to_the_day(self):
+        from sqlalchemy import event
+        old = [Reminder(id=100 + i, title=f"Stará {i}", due_at=utc(2026, 9, 1 + i % 28, 9), status="done") for i in range(40)]
+        self.add(*old,
+                 Reminder(id=1, title="Dnes", due_at=utc(2026, 10, 10, 18), status="scheduled"),
+                 Reminder(id=2, title="Hotovo dnes", due_at=utc(2026, 10, 10, 8), status="done"),
+                 Reminder(id=3, title="Odloženo na dnes", due_at=utc(2026, 10, 20, 9), snoozed_until=utc(2026, 10, 10, 15),
+                          status="scheduled"),
+                 Reminder(id=4, title="Zítra", due_at=utc(2026, 10, 11, 9), status="scheduled"),
+                 Reminder(id=5, title="Nevyřízená", due_at=utc(2026, 10, 8, 9), status="fired"))
+        loaded = []
+        listener = lambda target, ctx: loaded.append(target.id)  # noqa: E731
+        event.listen(Reminder, "load", listener)
+        try:
+            self.db.expunge_all()
+            out = self.build()
+        finally:
+            event.remove(Reminder, "load", listener)
+        ids = self.ids(out["timeline"])
+        self.assertIn("reminder:1", ids)
+        self.assertIn("reminder:2", ids)
+        self.assertIn("reminder:3", ids)
+        self.assertFalse(any(i >= 100 for i in loaded), f"hotové připomínky z historie se nenačítají: {sorted(set(loaded))}")
+        self.assertEqual(sorted(set(loaded)), [1, 2, 3, 4, 5])
