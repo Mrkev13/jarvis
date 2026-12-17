@@ -22,10 +22,11 @@ import wot_stats_service
 import wot_wargaming
 from activity_service import log_activity
 from domain_events import append_domain_event
-from models import WotMilestone, WotReplay, WotVehicleMastery
+from models import WotAccount, WotMilestone, WotReplay, WotVehicleMastery
 from time_utils import to_local, today_local, utc_now
 
 AREA = "wot"
+PRIMARY = 0  # account_ref hlavního účtu (env WOT_NICKNAME); další účty = wot_accounts.id
 SYNC_EVERY = timedelta(minutes=50)  # MRK-146: každý hodinový běh (dřív 6 h), rezerva na posun scheduleru
 PAIR_AFTER_DETECTION = timedelta(days=1)   # replay bitvy odehrané po detekci + 1 den = jiné (opakované) M
 ACE = 4
@@ -94,14 +95,14 @@ def row_dict(r: WotVehicleMastery, aces: dict[str, int], pending: set[int]) -> d
     }
 
 
-def all_rows(db: Session) -> list[WotVehicleMastery]:
-    rows = db.query(WotVehicleMastery).all()
+def all_rows(db: Session, account: int = PRIMARY) -> list[WotVehicleMastery]:
+    rows = db.query(WotVehicleMastery).filter(WotVehicleMastery.account_ref == account).all()
     # nejvyšší tier a odznak nahoře, pak název – „co mám nejdál“ na první pohled
     return sorted(rows, key=lambda r: (-(r.tier or 0), -r.mark_of_mastery, norm_name(r.name), r.tank_id))
 
 
-def summary(db: Session, rows: list[WotVehicleMastery] | None = None) -> dict:
-    rows = all_rows(db) if rows is None else rows
+def summary(db: Session, rows: list[WotVehicleMastery] | None = None, account: int = PRIMARY) -> dict:
+    rows = all_rows(db, account) if rows is None else rows
     by_mark = {label: 0 for label in ("M", "I", "II", "III", "–")}
     for r in rows:
         by_mark[MARK_LABELS.get(r.mark_of_mastery, "–")] += 1
@@ -110,22 +111,49 @@ def summary(db: Session, rows: list[WotVehicleMastery] | None = None) -> dict:
             "pending_replays": len(_pending_ids(db))}
 
 
-def overview(db: Session) -> dict:
-    rows = all_rows(db)
+def accounts(db: Session) -> list[dict]:
+    """Účty pro přepínač: hlavní (env) a další z `wot_accounts`. Přezdívku hlavního účtu API nevrací (je v env)."""
+    out = [{"id": PRIMARY, "label": "Hlavní účet", "nickname": None, "primary": True,
+            "last_sync_at": None, "last_result": None}]
+    for a in db.query(WotAccount).order_by(WotAccount.id).all():
+        out.append({"id": a.id, "label": a.nickname, "nickname": a.nickname, "primary": False,
+                    "last_sync_at": _iso(a.last_sync_at), "last_result": a.last_result,
+                    "message": ERROR_TEXT.get(a.last_result or "")})
+    return out
+
+
+def account_ref(db: Session, raw) -> int:
+    """`?account=` z adresy → existující account_ref; neznámý / neplatný → hlavní účet."""
+    try:
+        ref = int(raw)
+    except (TypeError, ValueError):
+        return PRIMARY
+    return ref if ref != PRIMARY and db.get(WotAccount, ref) is not None else PRIMARY
+
+
+def overview(db: Session, account: int = PRIMARY) -> dict:
+    rows = all_rows(db, account)
     aces, pending = _ace_counts(db), _pending_ids(db)
-    return {"config": wot_wargaming.config_status(), "summary": summary(db, rows),
+    return {"config": wot_wargaming.config_status(), "summary": summary(db, rows, account),
+            "account": account, "accounts": accounts(db),
             "tanks": [row_dict(r, aces, pending) for r in rows]}
 
 
 def query(db: Session, *, tier: int | None = None, nation: str | None = None, mastery: str | None = None,
-          limit: int = 50) -> dict:
+          limit: int = 50, account: str | None = None) -> dict:
     """AI read tool „M-ka po tancích“: spočítaný výsledek z uloženého snapshotu (žádné API, žádné LLM).
-    `mastery`: ace | first | second | third | none | without_ace."""
+    `mastery`: ace | first | second | third | none | without_ace. `account` = přezdívka dalšího účtu (jinak hlavní)."""
+    ref, label = PRIMARY, "hlavní účet"
+    if account and account.strip():
+        a = db.query(WotAccount).filter(func.lower(WotAccount.nickname) == account.strip().lower()).first()
+        if a is None:
+            return {"error": "unknown_account", "accounts": [x["label"] for x in accounts(db)]}
+        ref, label = a.id, a.nickname
     want = {"ace": {4}, "first": {3}, "second": {2}, "third": {1}, "none": {0}, "without_ace": {0, 1, 2, 3}}.get(
         (mastery or "").strip().lower())
     nation_key = (nation or "").strip().lower()
     nation_keys = {k for k, v in NATION_LABELS.items() if nation_key in (k, v.lower())} if nation_key else None
-    rows = [r for r in all_rows(db)
+    rows = [r for r in all_rows(db, ref)
             if (tier is None or r.tier == tier)
             and (nation_keys is None or (r.nation or "") in nation_keys)
             and (want is None or r.mark_of_mastery in want)]
@@ -133,8 +161,8 @@ def query(db: Session, *, tier: int | None = None, nation: str | None = None, ma
     limit = max(1, min(int(limit or 50), 200))
     items = [{k: d[k] for k in ("name", "tier", "nation_label", "type_label", "mark_label", "battles", "ace_count")}
              for d in (row_dict(r, aces, pending) for r in rows[:limit])]
-    s = summary(db)
-    return {"source": "Wargaming API (nejvyšší odznak na tank)", "last_synced_at": s["last_synced_at"],
+    s = summary(db, account=ref)
+    return {"source": "Wargaming API (nejvyšší odznak na tank)", "account": label, "last_synced_at": s["last_synced_at"],
             "matching": len(rows), "returned": len(items), "items": items,
             "note": "API zná jen nejvyšší odznak; ace_count = M milníky v Hubu (včetně opakovaných ručních)."}
 
@@ -142,28 +170,48 @@ def query(db: Session, *, tier: int | None = None, nation: str | None = None, ma
 # ---------- synchronizace ----------
 
 
-def sync(db: Session, client: wot_wargaming.Client | None, *, now: datetime | None = None, force: bool = False,
-         user_context: str = "system") -> dict:
-    """Stáhne odznaky všech tanků. Vrací {"result": ok | skipped | <kód chyby>, ...}; kvůli API nikdy nevyhazuje."""
+def sync_all(db: Session, client: wot_wargaming.Client | None, *, now: datetime | None = None, force: bool = False,
+             user_context: str = "system") -> dict:
+    """Hlavní účet a pak každý další (každý s vlastním omezením 1× za 50 min). Výsledek hlavního + `accounts`."""
+    out = sync(db, client, now=now, force=force, user_context=user_context)
+    out["accounts"] = {a.nickname: sync(db, client, account=a, now=now, force=force, user_context=user_context)["result"]
+                       for a in db.query(WotAccount).order_by(WotAccount.id).all()}
+    return out
+
+
+def sync(db: Session, client: wot_wargaming.Client | None, *, account: WotAccount | None = None,
+         now: datetime | None = None, force: bool = False, user_context: str = "system") -> dict:
+    """Stáhne odznaky všech tanků účtu (bez `account` hlavní). Vrací {"result": ok | skipped | <kód chyby>, ...};
+    kvůli API nikdy nevyhazuje. U dalšího účtu si výsledek a čas zapíše do `wot_accounts`."""
     now = now or utc_now()
     if client is None:
         return {"result": "not_configured"}
-    existing = {r.tank_id: r for r in db.query(WotVehicleMastery).all()}
+    ref = account.id if account is not None else PRIMARY
+    existing = {r.tank_id: r for r in db.query(WotVehicleMastery).filter(WotVehicleMastery.account_ref == ref).all()}
     newest = max((r.updated_at for r in existing.values()), default=None)
     if not force and newest is not None and newest > now - SYNC_EVERY:
         return {"result": "skipped"}
     try:
-        account_id = client.account_id()
+        if account is None:
+            account_id = client.account_id()
+        else:
+            account_id = account.wg_account_id or client.account_id(account.nickname)
+            account.wg_account_id = account_id
         stats = client.tank_stats(account_id)
         missing = [s["tank_id"] for s in stats if s["tank_id"] not in existing or not existing[s["tank_id"]].name]
         info = client.vehicles(missing) if missing else {}
     except wot_wargaming.WargamingError as err:
+        if account is not None:
+            account.last_result = err.code
+            db.flush()
         return {"result": err.code}
+    if account is not None:
+        account.last_result, account.last_sync_at = "ok", now
     # MRK-153: statistiky po bitvách – snímek tanků (jen změněné) a osobní hodnocení; chyba hodnocení nic neblokuje
-    wot_stats_service.record_tanks(db, stats, now)
+    wot_stats_service.record_tanks(db, stats, now, ref)
     try:
         rating = client.account_rating(account_id)
-        wot_stats_service.record_rating(db, rating["global_rating"], rating["battles"], now)
+        wot_stats_service.record_rating(db, rating["global_rating"], rating["battles"], now, ref)
     except wot_wargaming.WargamingError:
         pass
     baseline = not existing  # první synchronizace: stará M bez data, žádné milníky
@@ -174,7 +222,7 @@ def sync(db: Session, client: wot_wargaming.Client | None, *, now: datetime | No
         row = existing.get(s["tank_id"])
         meta = info.get(s["tank_id"])
         if row is None:
-            row = _insert(db, s, meta, now)
+            row = _insert(db, s, meta, now, ref)
             if row is None:
                 continue  # souběžný sync tank právě vložil – další běh ho uvidí
             changed += 1
@@ -201,9 +249,10 @@ def sync(db: Session, client: wot_wargaming.Client | None, *, now: datetime | No
                 new_aces.append(row)
     db.flush()
     for row in new_aces:
-        _record_ace(db, row, now, user_context, seen_before.get(row.tank_id))
+        _record_ace(db, row, now, user_context, seen_before.get(row.tank_id), account)
     if changed:
-        log_activity(db, AREA, "sync", f"WoT odznaky z Wargaming API: {changed} tanků změněno"
+        who = f" ({account.nickname})" if account is not None else ""
+        log_activity(db, AREA, "sync", f"WoT odznaky z Wargaming API{who}: {changed} tanků změněno"
                      + (f", nová M: {len(new_aces)}" if new_aces else ""),
                      entity_type="wot_vehicle_mastery", delta={"changed": changed, "new_aces": len(new_aces),
                                                                "baseline": baseline},
@@ -216,11 +265,11 @@ def _apply_meta(row: WotVehicleMastery, meta: dict) -> None:
     row.tier, row.nation, row.vehicle_type = meta["tier"], meta["nation"], meta["type"]
 
 
-def _insert(db: Session, s: dict, meta: dict | None, now: datetime) -> WotVehicleMastery | None:
+def _insert(db: Session, s: dict, meta: dict | None, now: datetime, ref: int = PRIMARY) -> WotVehicleMastery | None:
     try:
         with db.begin_nested():
-            row = WotVehicleMastery(tank_id=s["tank_id"], mark_of_mastery=s["mark_of_mastery"], battles=s["battles"],
-                                    updated_at=now)
+            row = WotVehicleMastery(account_ref=ref, tank_id=s["tank_id"], mark_of_mastery=s["mark_of_mastery"],
+                                    battles=s["battles"], updated_at=now)
             if meta:
                 _apply_meta(row, meta)
             db.add(row)
@@ -230,11 +279,22 @@ def _insert(db: Session, s: dict, meta: dict | None, now: datetime) -> WotVehicl
         return None
 
 
+def _milestone_account(db: Session, m: WotMilestone) -> int | None:
+    """Čí je M: účet hráče z propojeného replaye. Bez replaye s hráčem (ruční zápis, starší replay) = hlavní účet –
+    před dalšími účty patřilo všechno jemu. Replay cizího hráče → None (nepatří žádnému účtu)."""
+    players = [p for (p,) in db.query(WotReplay.player_name).filter(WotReplay.linked_milestone_id == m.id,
+                                                                    WotReplay.player_name.isnot(None))]
+    if not players:
+        return PRIMARY
+    return account_for_player(db, players[0])
+
+
 def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | None) -> WotMilestone | None:
     """M tohoto tanku zapsané od minulé synchronizace (z replaye nebo ručně) = tatáž bitva, kterou API teď hlásí.
 
     API přešlo na Ace poprvé, takže dřív než minulá synchronizace (kdy ještě hlásila méně) M neexistovalo – starší
     záznam je jiná bitva. Bez data minulé synchronizace (nový tank) stačí jakýkoli den kolem detekce.
+    Jen M stejného účtu (Codex review #149): M z replaye druhého účtu není M hlavního účtu.
     """
     names = {norm_name(row.name), norm_name(row.short_name)} - {""}
     if not names:
@@ -248,13 +308,15 @@ def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | Non
         if m.id in taken or norm_name(m.tank) not in names:
             continue
         when = m.played_on or (to_local(m.created_at).date() if m.created_at else None)
-        if since_day is None or (when is not None and when >= since_day):
+        if since_day is not None and (when is None or when < since_day):
+            continue
+        if _milestone_account(db, m) == row.account_ref:
             return m
     return None
 
 
 def _record_ace(db: Session, row: WotVehicleMastery, now: datetime, user_context: str,
-                seen_before: datetime | None = None) -> None:
+                seen_before: datetime | None = None, account: WotAccount | None = None) -> None:
     """Nové M tanku → milník „čeká na replay“ (+ cíl M-ka celkem) a doménová událost pro „Mise splněna“.
     Když už stejné M zapsal replay / ručně (pořadí replay → API), API řádek se jen připojí (Codex review #116)."""
     import wot_service  # líně: wot_service → goal_history_service → … (bez cyklu při importu modulu)
@@ -268,14 +330,15 @@ def _record_ace(db: Session, row: WotVehicleMastery, now: datetime, user_context
 
     m = wot_service.create_milestone(db, {
         "tank": row.name or f"Tank {row.tank_id}", "mastery": "ace", "played_on": today_local(now).isoformat(),
-        "notes": PENDING_NOTE,
+        "notes": PENDING_NOTE + (f" Účet: {account.nickname}." if account is not None else ""),
     }, user_context=user_context)
     m.source = "api"
     row.ace_detected_at = now
     row.ace_milestone_id = m.id
     db.flush()
     append_domain_event(db, event_type=ACE_EVENT, aggregate_type="milestone", aggregate_id=m.id, now=now,
-                        payload={"milestone_id": m.id, "tank_id": row.tank_id, "tier": row.tier})
+                        payload={"milestone_id": m.id, "tank_id": row.tank_id, "tier": row.tier,
+                                 "account_ref": row.account_ref})
 
 
 # ---------- lidský název tanku u replaye (MRK-159) ----------
@@ -348,16 +411,37 @@ def _replay_tag(r: WotReplay) -> str:
     return (r.tank_tag or "").split(":", 1)[-1].strip().lower()
 
 
-def pending_match(db: Session, r: WotReplay) -> WotMilestone | None:
+def account_for_player(db: Session, player_name: str | None) -> int | None:
+    """Hráč z hlavičky replaye → account_ref (hlavní = 0, další účet = id). None = cizí hráč / neznámý účet."""
+    name = (player_name or "").strip().lower()
+    if not name:
+        return None
+    cfg = wot_wargaming.load_config()
+    if cfg is not None and cfg.nickname.lower() == name:
+        return PRIMARY
+    a = db.query(WotAccount).filter(func.lower(WotAccount.nickname) == name).first()
+    return a.id if a is not None else None
+
+
+def pending_match(db: Session, r: WotReplay, player_name: str | None = None) -> WotMilestone | None:
     """Čekající M milník z API pro tenhle replay: stejný tank (tag z hlavičky, jinak název), odznak M a bitva
-    nejpozději den po detekci (pozdější bitva = opakované M, to se nepáruje). Jinak None."""
+    nejpozději den po detekci (pozdější bitva = opakované M, to se nepáruje). Jinak None.
+    Se známým hráčem z hlavičky (`player_name`, jinak uložený `r.player_name`) jen milník jeho účtu; replay cizího
+    hráče se nepáruje vůbec."""
+    player_name = player_name or r.player_name
     if r.mastery != "ace" or r.linked_milestone_id is not None:
         return None
     pending = _pending_ids(db)
     if not pending:
         return None
+    q = db.query(WotVehicleMastery).filter(WotVehicleMastery.ace_milestone_id.in_(pending))
+    if player_name:
+        ref = account_for_player(db, player_name)
+        if ref is None:
+            return None
+        q = q.filter(WotVehicleMastery.account_ref == ref)
     tag, name = _replay_tag(r), norm_name(r.tank_name)
-    for row in db.query(WotVehicleMastery).filter(WotVehicleMastery.ace_milestone_id.in_(pending)).all():
+    for row in q.all():
         same = (tag and (row.tag or "").lower() == tag) or (name and name in {norm_name(row.name), norm_name(row.short_name)})
         if not same:
             continue

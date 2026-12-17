@@ -125,14 +125,15 @@ class Client:
             raise WargamingError("invalid_response")
         return data
 
-    def account_id(self) -> int:
-        """Přesná shoda přezdívky (bez ohledu na velikost písmen, jak ji vrací API)."""
-        rows = self._get("account/list", {"search": self.cfg.nickname, "type": "exact", "fields": "account_id,nickname"})
+    def account_id(self, nickname: str | None = None) -> int:
+        """Přesná shoda přezdívky (bez ohledu na velikost písmen, jak ji vrací API). Bez `nickname` hlavní účet."""
+        nickname = nickname or self.cfg.nickname
+        rows = self._get("account/list", {"search": nickname, "type": "exact", "fields": "account_id,nickname"})
         if not isinstance(rows, list):
             raise WargamingError("invalid_response")
         for row in rows:
             if (isinstance(row, dict) and isinstance(row.get("account_id"), int)
-                    and str(row.get("nickname", "")).lower() == self.cfg.nickname.lower()):
+                    and str(row.get("nickname", "")).lower() == nickname.lower()):
                 return row["account_id"]
         raise WargamingError("not_found")
 

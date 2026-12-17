@@ -141,6 +141,9 @@ def parse_replay(data: bytes) -> ReplayParseResult:
     if not magic_ok:
         warnings.append("Neznámá signatura souboru – údaje zkontroluj.")
 
+    player = _text(header.get("playerName"), 24)
+    if player:
+        meta["player_name"] = player  # neukládá se; jen pro párování s M-kem správného účtu
     m = _VEHICLE_RE.match(header.get("playerVehicle") or "")
     if m:
         meta["tank_tag"] = f"{m.group(1)}:{m.group(2)}"

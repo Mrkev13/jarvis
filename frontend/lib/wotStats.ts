@@ -11,6 +11,9 @@ export type WotTankStat = WotSummary & { tank_id: number; name: string; tier: nu
 export type WotDaily = WotSummary & { date: string };
 export type WotPoint = { at: string; value: number };
 export type WotStats = {
+  account?: number;
+  /** jen u hlavního účtu: souhrn dalších účtů za totéž období */
+  other_accounts?: (WotSummary & { id: number; label: string })[];
   period: WotStatsPeriod; label: string; periods: { key: WotStatsPeriod; label: string }[];
   from: string | null; to: string; data_since: string | null; partial: boolean;
   summary: WotSummary; best_tank: WotTankStat | null; tanks: WotTankStat[]; daily: WotDaily[];
