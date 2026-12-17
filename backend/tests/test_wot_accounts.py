@@ -149,3 +149,67 @@ class ReadAndRemoveTestCase(AccountsBase):
         self.assertEqual(left, (0, 0, 3))
         acts = self.q(lambda db: [a.summary for a in db.query(ActivityLog).filter_by(entity_type="wot_account")])
         self.assertEqual(acts, ["WoT: přidán další účet druhy_ucet", "WoT: odebrán další účet druhy_ucet"])
+
+
+class CrossAccountDedupTestCase(AccountsBase):
+    """Codex review #149: M z replaye druhého účtu nesmí spolknout pozdější M hlavního účtu (pořadí replay → API)."""
+
+    def make_from_replay(self, player):
+        data = fx.build(fx.header(player=player), fx.results())
+
+        def go(db):
+            r = wrs.upload_replay(db, data, "x.wotreplay", tank_name="Progetto M35 mod. 46")
+            db.commit()
+            _, m = wrs.create_milestone_from_replay(db, r.id)
+            db.commit()
+            return r.id, m.id
+        return self.q(go)
+
+    def test_second_account_replay_ace_is_not_reused_for_main_account(self):
+        self.clock[0] = NOW - timedelta(hours=7)
+        self.sync()                       # hlavní účet: Progetto I (3)
+        self.add()                        # druhý účet: Progetto už M (4) – výchozí stav, bez milníku
+        self.clock[0] = NOW
+        rid, mid = self.make_from_replay("Druhy_Ucet")
+        self.assertEqual(self.q(lambda db: db.get(wrs.WotReplay, rid).player_name), "Druhy_Ucet")
+        self.clock[0] = NOW + timedelta(hours=1)
+        self.api.marks[1] = 4             # teď M i na hlavním účtu
+        self.sync()
+        self.assertEqual(self.q(lambda db: db.query(WotMilestone).count()), 2, "dvě různá M dvou účtů")
+        row = self.q(lambda db: db.query(WotVehicleMastery).filter_by(account_ref=0, tank_id=1).one())
+        self.assertNotEqual(row.ace_milestone_id, mid, "hlavní účet nepřevezme M druhého účtu")
+        self.assertEqual(self.aces_events(), 1)
+
+    def test_main_account_replay_ace_is_still_reused(self):
+        self.clock[0] = NOW - timedelta(hours=7)
+        self.sync()
+        self.add()
+        self.clock[0] = NOW
+        _, mid = self.make_from_replay("Tester_1")
+        self.clock[0] = NOW + timedelta(hours=1)
+        self.api.marks[1] = 4
+        self.sync()
+        self.assertEqual(self.q(lambda db: db.query(WotMilestone).count()), 1)
+        row = self.q(lambda db: db.query(WotVehicleMastery).filter_by(account_ref=0, tank_id=1).one())
+        self.assertEqual(row.ace_milestone_id, mid)
+
+    def test_second_account_api_ace_reuses_its_own_replay(self):
+        self.clock[0] = NOW - timedelta(hours=7)
+        self.sync()
+        self.api.marks2[3] = 2
+        ref = self.add()                  # druhý účet: tank 3 má II
+        self.clock[0] = NOW
+        data = fx.build(fx.header(player="Druhy_Ucet"), fx.results())
+
+        def go(db):
+            r = wrs.upload_replay(db, data, "x.wotreplay", tank_name="IS-3")
+            db.commit()
+            _, m = wrs.create_milestone_from_replay(db, r.id)
+            db.commit()
+            return m.id
+        mid = self.q(go)
+        self.clock[0] = NOW + timedelta(hours=1)
+        self.api.marks2[3] = 4
+        self.q(lambda db: (svc.sync_all(db, wg.client(), now=self.clock[0], force=True), db.commit()))
+        row = self.q(lambda db: db.query(WotVehicleMastery).filter_by(account_ref=ref, tank_id=3).one())
+        self.assertEqual(row.ace_milestone_id, mid, "M druhého účtu se připojí k jeho vlastnímu replayi")
