@@ -93,6 +93,8 @@ function torsoSurface(y, dir = 1) {
   return v3(0, y, c.z + dir * torsoRadius(best) * DEPTH);
 }
 
+const DROP = 0.12;
+
 export function buildDragon() {
   const mats = materials();
   const root = new THREE.Group();
@@ -164,10 +166,10 @@ export function buildDragon() {
     const sh = v3(side * 0.3, 1.27, 0.2);
     const arm = node(`Arm_${L}`, body, sh.clone().sub(v3(0, 0.55, -0.3)).toArray());
     b = bucket();
-    const el = v3(side * 0.36, 0.8, 0.13);
-    const wr = v3(side * 0.34, 0.17, 0.4);
+    const el = v3(side * 0.36, 0.86, 0.13);
+    const wr = v3(side * 0.34, 0.17 + DROP, 0.4);
     const upper = [sh, v3(side * 0.345, 1.05, 0.15), el];
-    const fore = [el, v3(side * 0.35, 0.5, 0.27), wr];
+    const fore = [el, v3(side * 0.35, 0.58, 0.27), wr];
     b.graphite.push(taperTube(upper, (t) => 0.12 - 0.035 * t, { radial: 11, segments: 8, depth: 1.15 }));
     b.graphite.push(taperTube(fore, (t) => 0.078 - 0.02 * t, { radial: 11, segments: 8 }));
     b.joint.push(sphere(0.07, [1, 1, 1], el, 10));
@@ -176,17 +178,17 @@ export function buildDragon() {
     // dvouvrstvý ramenní kryt (překrývající se skořepiny) – výraznější rameno bez „krabice“
     b.titanium.push(mirrorIf(shell(0.15, [1.0, 0.95, 1.12], -0.15, Math.PI * 0.95, 0.12, Math.PI * 0.42, 14).rotateZ(-0.35).translate(0.31, 1.27, 0.2), side));
     b.graphite.push(mirrorIf(shell(0.138, [1.0, 0.95, 1.1], -0.1, Math.PI * 0.9, Math.PI * 0.38, Math.PI * 0.2, 14).rotateZ(-0.3).translate(0.325, 1.23, 0.2), side));
-    b.titanium.push(armorBand([v3(side * 0.358, 0.64, 0.2), v3(side * 0.352, 0.5, 0.27), v3(side * 0.347, 0.36, 0.33)],
+    b.titanium.push(armorBand([v3(side * 0.358, 0.72, 0.2), v3(side * 0.352, 0.6, 0.27), v3(side * 0.347, 0.47, 0.33)],
       (t) => 0.093 - 0.012 * t, { ...arc(-0.5, 2.1), thick: 0.016, side: sideDir, arcSeg: 8, segments: 6 }));
-    b.glow.push(plateBetween(v3(side * 0.43, 0.58, 0.245), v3(side * 0.42, 0.44, 0.305), 0.014, 0.012, 0.005));
+    b.glow.push(plateBetween(v3(side * 0.43, 0.68, 0.245), v3(side * 0.42, 0.55, 0.305), 0.014, 0.012, 0.005));
     const paw = plate(0.16, 0.08, 0.22, 0.03);
-    paw.translate(side * 0.34, 0.055, 0.49);
+    paw.translate(side * 0.34, 0.055 + DROP, 0.49);
     b.graphite.push(paw);
     const toe = plate(0.13, 0.03, 0.1, 0.012);
-    toe.translate(side * 0.34, 0.105, 0.47);
+    toe.translate(side * 0.34, 0.105 + DROP, 0.47);
     b.titanium.push(toe);
     for (const dx of [-0.06, 0, 0.06]) {
-      b.joint.push(cone(v3(side * 0.34 + dx, 0.05, 0.59), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
+      b.joint.push(cone(v3(side * 0.34 + dx, 0.05 + DROP, 0.59), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
     }
     b.flush(arm, mats);
   }
@@ -258,6 +260,9 @@ export function buildDragon() {
     }
   }
   b.flush(hips, mats);
+
+  // trup níž (kompaktnější sed, kratší přední nohy) – tlapy výše počítají s DROP, takže stojí na zemi
+  body.position.y -= DROP;
 
   // ================= ocas: 10 článků, stočený kolem tlap =================
   buildTail(root, mats);
@@ -335,7 +340,7 @@ function buildHead(head, mats) {
 // odklon spodní hrany od těla (roll); ruka se sklápí v rovině křídla (hand).
 export const WING_ROOT = [0.3, 1.43, -0.08];
 export const WING_POSES = {
-  folded: { yaw: Math.PI / 2 - 0.1, lift: -0.42, roll: 0.1, hand: -0.75 },
+  folded: { yaw: Math.PI / 2 - 0.1, lift: -0.36, roll: 0.17, hand: -0.8 },
   half: { yaw: 0.95, lift: 0.42, roll: 0.3, hand: -0.15 },
   spread: { yaw: 0.45, lift: 0.5, roll: 0.25, hand: 0.1 },
 };
@@ -383,20 +388,22 @@ function buildWing(body, side, mats) {
     { a0: Math.PI / 2 - 0.9, a1: Math.PI / 2 + 0.9, thick: 0.012, side: v3(0, 0, 1), width: 0.6, depth: 1.38, arcSeg: 6, segments: 6 })));
   b.joint.push(m(sphere(0.05, [1, 1, 0.8], E, 12)));
   b.graphite.push(m(panel([S, E, M, B])));
-  b.graphite.push(m(panel([E, W, W.clone().add(F[2]), M])));
+  b.graphite.push(m(panel([E, W, W.clone().addScaledVector(F[2], 0.45), M])));
   b.glow.push(m(tube([E.clone().add(v3(0.01, -0.045, 0.03)), W.clone().add(v3(-0.02, -0.04, 0.03))], 0.008, 0.008, 6)));
   b.flush(wing, mats, false);
 
   const hand = node(`Wing_${L}_Hand`, wing, [side * W.x, W.y, 0]);
   hand.quaternion.copy(handQuat(side, WING_POSES.folded));
   const h = bucket();
+  // ruka leží o kousek vně membrány paže – složené křídlo se nepřekrývá (žádné probliknutí ploch)
+  const out = (g) => g.translate(0, 0, 0.018);
   const O = v3(0, 0, 0);
   h.joint.push(m(sphere(0.04, [1, 1, 1], O, 12)));
   h.titanium.push(m(new THREE.ConeGeometry(0.03, 0.12, 10).translate(0, 0.06, 0).rotateZ(0.3).translate(0, 0.03, 0))); // dráp na zápěstí
-  for (const f of F) h.titanium.push(m(tube([O, f.clone().multiplyScalar(0.5).add(v3(0, 0, 0.01)), f], 0.026, 0.007, 8)));
-  h.graphite.push(m(panel([O, F[0], V[0]])));
-  h.graphite.push(m(panel([O, V[0], F[1], V[1]])));
-  h.graphite.push(m(panel([O, V[1], F[2]])));
+  for (const f of F) h.titanium.push(m(out(tube([O, f.clone().multiplyScalar(0.5).add(v3(0, 0, 0.01)), f], 0.026, 0.007, 8))));
+  h.graphite.push(m(out(panel([O, F[0], V[0]]))));
+  h.graphite.push(m(out(panel([O, V[0], F[1], V[1]]))));
+  h.graphite.push(m(out(panel([O, V[1], F[2]]))));
   h.flush(hand, mats, false);
 }
 

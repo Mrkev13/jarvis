@@ -1,12 +1,12 @@
 {
   "name": "jarvis-agent",
   "private": true,
-  "description": "MRK-156: Tauri CLI pro sestavení Jarvise pro PC (npm run build → instalátor NSIS). MRK-175: three.js pro 3D postavičku.",
+  "description": "MRK-156: Tauri CLI pro sestavení Jarvise pro PC (npm run build → instalátor NSIS). MRK-175: three.js pro 3D postavičku. MRK-178: model draka se staví do GLB (scripts/build-dragon.mjs).",
   "scripts": {
     "tauri": "tauri",
-    "vendor": "node scripts/vendor-three.mjs",
-    "dev": "node scripts/vendor-three.mjs && tauri dev",
-    "build": "node scripts/vendor-three.mjs && tauri build",
+    "vendor": "node scripts/vendor-three.mjs && node scripts/build-dragon.mjs",
+    "dev": "npm run vendor && tauri dev",
+    "build": "npm run vendor && tauri build",
     "icons": "tauri icon ../frontend/public/icon-512.png -o src-tauri/icons"
   },
   "devDependencies": {
