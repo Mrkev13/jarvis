@@ -3,7 +3,8 @@
 Další WoT účty (druhý účet hráče). Nová tabulka `wot_accounts` a sloupec `account_ref` (0 = hlavní účet z env
 `WOT_NICKNAME`) v `wot_vehicle_mastery`, `wot_tank_snapshots` a `wot_account_snapshots`. Stávající řádky dostanou 0,
 takže patří hlavnímu účtu jako dosud. Unikát tanku v `wot_vehicle_mastery` se mění z `tank_id` na
-(`account_ref`, `tank_id`). Downgrade zahodí data dalších účtů (kopie z Wargaming API) a vrátí původní stav.
+(`account_ref`, `tank_id`). Replay si pamatuje hráče z hlavičky (`wot_replays.player_name`), aby M z replaye
+patřilo správnému účtu. Downgrade zahodí data dalších účtů (kopie z Wargaming API) a vrátí původní stav.
 
 Revision ID: 0038_wot_accounts
 Revises: 0037_computer_devices
@@ -46,6 +47,7 @@ def upgrade() -> None:
     )
     for table in DATA_TABLES:
         op.add_column(table, sa.Column("account_ref", sa.Integer(), nullable=False, server_default="0"))
+    op.add_column("wot_replays", sa.Column("player_name", sa.String(length=40), nullable=True))
     with _batch() as batch:
         batch.drop_constraint(_old_uq_name(), type_="unique")
         batch.create_unique_constraint("uq_wot_vehicle_mastery_account_tank", ["account_ref", "tank_id"])
@@ -57,6 +59,7 @@ def downgrade() -> None:
     with _batch() as batch:
         batch.drop_constraint("uq_wot_vehicle_mastery_account_tank", type_="unique")
         batch.create_unique_constraint(_old_uq_name(), ["tank_id"])
+    op.drop_column("wot_replays", "player_name")
     for table in DATA_TABLES:
         op.drop_column(table, "account_ref")
     op.drop_table("wot_accounts")

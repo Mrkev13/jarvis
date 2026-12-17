@@ -279,11 +279,22 @@ def _insert(db: Session, s: dict, meta: dict | None, now: datetime, ref: int = P
         return None
 
 
+def _milestone_account(db: Session, m: WotMilestone) -> int | None:
+    """Čí je M: účet hráče z propojeného replaye. Bez replaye s hráčem (ruční zápis, starší replay) = hlavní účet –
+    před dalšími účty patřilo všechno jemu. Replay cizího hráče → None (nepatří žádnému účtu)."""
+    players = [p for (p,) in db.query(WotReplay.player_name).filter(WotReplay.linked_milestone_id == m.id,
+                                                                    WotReplay.player_name.isnot(None))]
+    if not players:
+        return PRIMARY
+    return account_for_player(db, players[0])
+
+
 def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | None) -> WotMilestone | None:
     """M tohoto tanku zapsané od minulé synchronizace (z replaye nebo ručně) = tatáž bitva, kterou API teď hlásí.
 
     API přešlo na Ace poprvé, takže dřív než minulá synchronizace (kdy ještě hlásila méně) M neexistovalo – starší
     záznam je jiná bitva. Bez data minulé synchronizace (nový tank) stačí jakýkoli den kolem detekce.
+    Jen M stejného účtu (Codex review #149): M z replaye druhého účtu není M hlavního účtu.
     """
     names = {norm_name(row.name), norm_name(row.short_name)} - {""}
     if not names:
@@ -297,7 +308,9 @@ def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | Non
         if m.id in taken or norm_name(m.tank) not in names:
             continue
         when = m.played_on or (to_local(m.created_at).date() if m.created_at else None)
-        if since_day is None or (when is not None and when >= since_day):
+        if since_day is not None and (when is None or when < since_day):
+            continue
+        if _milestone_account(db, m) == row.account_ref:
             return m
     return None
 
@@ -413,7 +426,9 @@ def account_for_player(db: Session, player_name: str | None) -> int | None:
 def pending_match(db: Session, r: WotReplay, player_name: str | None = None) -> WotMilestone | None:
     """Čekající M milník z API pro tenhle replay: stejný tank (tag z hlavičky, jinak název), odznak M a bitva
     nejpozději den po detekci (pozdější bitva = opakované M, to se nepáruje). Jinak None.
-    Se známým hráčem z hlavičky (`player_name`) jen milník jeho účtu; replay cizího hráče se nepáruje vůbec."""
+    Se známým hráčem z hlavičky (`player_name`, jinak uložený `r.player_name`) jen milník jeho účtu; replay cizího
+    hráče se nepáruje vůbec."""
+    player_name = player_name or r.player_name
     if r.mastery != "ace" or r.linked_milestone_id is not None:
         return None
     pending = _pending_ids(db)
