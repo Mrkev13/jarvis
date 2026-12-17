@@ -9,6 +9,8 @@ export type TradingStrategy = {
   total: number | null;
   return_pct: number | null;
   vs_spy: number | null;
+  /** MRK-160: podíl kapitálu v pozicích (%); bez něj je srovnání se SPY zavádějící. */
+  invested_pct: number | null;
   active: boolean;
   disabled_reason: string | null;
 };
@@ -68,9 +70,22 @@ export function returnTone(value: number | null | undefined): Tone {
   return value > 0 ? "success" : "danger";
 }
 
+/** MRK-160: množství akcií – frakční (krok 0,0001), česky a bez nul navíc: 2 → „2“, 0.91790 → „0,9179“. */
+export function qtyLabel(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "–";
+  return value.toFixed(4).replace(/\.?0+$/, "").replace(".", ",");
+}
+
+/** MRK-160: podíl v trhu jako celé procento; nenulový pod 1 % = „<1 %“. */
+export function shareLabel(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "–";
+  if (value > 0 && value < 1) return `<1${nbsp}%`;
+  return `${Math.round(value)}${nbsp}%`;
+}
+
 /** „nákup 2× AAPL“ / „prodej 1,5× XOM“. */
 export function fillLabel(f: Pick<TradingFill, "side" | "symbol" | "qty">): string {
-  const qty = f.qty == null ? "" : `${String(f.qty).replace(".", ",")}× `;
+  const qty = f.qty == null ? "" : `${qtyLabel(f.qty)}× `;
   return `${f.side === "buy" ? "nákup" : "prodej"} ${qty}${f.symbol}`;
 }
 
