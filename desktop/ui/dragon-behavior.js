@@ -43,14 +43,17 @@ export function normalizeTraits(raw) {
   return out;
 }
 
-/** Váhy akcí pro profil. Neznámé klipy (starší/novější model) mají neutrální váhu 1. */
-export function variantWeights(names, traits) {
+/**
+ * Váhy akcí pro profil. Neznámé klipy (starší/novější model) mají neutrální váhu 1. Volitelný `life` (MRK-180)
+ * váhy ještě násobí podle denní doby a únavy.
+ */
+export function variantWeights(names, traits, life = null) {
   const t = normalizeTraits(traits);
   return Object.fromEntries(
     names.map((n) => {
       const v = VARIANTS[n];
-      if (!v) return [n, 1];
-      return [n, v.base + (v.trait ? (v.gain * t[v.trait]) / 100 : 0)];
+      const w = v ? v.base + (v.trait ? (v.gain * t[v.trait]) / 100 : 0) : 1;
+      return [n, life ? w * lifeFactor(n, life) : w];
     }),
   );
 }
@@ -59,13 +62,13 @@ export function variantWeights(names, traits) {
  * Další klidová akce: vážený los mimo posledních `HISTORY` akcí (ochrana před opakováním). Když by nic nezbylo
  * (málo klipů), vynechá jen tu úplně poslední. `rand` = 0..1 (testy dosazují pevnou hodnotu).
  */
-export function pickVariant(names, traits, history = [], rand = Math.random) {
+export function pickVariant(names, traits, history = [], rand = Math.random, life = null) {
   if (!names.length) return null;
   const recent = history.slice(-HISTORY);
   let pool = names.filter((n) => !recent.includes(n));
   if (!pool.length) pool = names.filter((n) => n !== history[history.length - 1]);
   if (!pool.length) pool = names;
-  const w = variantWeights(pool, traits);
+  const w = variantWeights(pool, traits, life);
   const total = pool.reduce((sum, n) => sum + w[n], 0);
   let r = rand() * total;
   for (const n of pool) {
@@ -125,4 +128,101 @@ export function previewVariant(names, traits) {
 export function blend(elapsed, duration, fade) {
   if (elapsed <= 0 || elapsed >= duration) return 0;
   return clamp01(Math.min(elapsed / fade, (duration - elapsed) / fade, 1));
+}
+
+// ---------- MRK-180: drak žije s PC (denní doba, únava, návrat, kurzor) ----------
+// `life` posílá agent v mascot_state (agent-core/src/life.rs): { daypart, fatigue 0–100, away, return_rev }.
+// Mění jen klidové chování; výraz (přemýšlí, varování, chyba, spánek) má dál přednost.
+
+export const DAYPARTS = Object.freeze(["morning", "day", "evening", "night"]);
+/** Jak dlouho po návratu k PC drak ještě stihne přivítat (= agent-core WELCOME_SECONDS). */
+export const WELCOME_WINDOW = 20;
+/** Kurzor stojí nad drakem tak dlouho (s) → zvědavě nakloní hlavu. */
+export const TILT_AFTER = 2;
+/** Pomalé přejíždění aspoň tak dlouho (s) → „hlazení“. */
+export const PET_AFTER = 0.6;
+// rychlost kurzoru v polovinách okna za sekundu: pod STILL stojí, mezi STILL a PET_MAX hladí, nad tím jen přejíždí
+const STILL_SPEED = 0.08;
+const PET_MAX = 1.6;
+// pohyby od sebe dál než tohle (s) nejsou jeden tah
+const STROKE_BREAK = 0.3;
+
+/** Stav z agenta → bezpečný tvar (chybějící/poškozený = den, bez únavy). */
+export function normalizeLife(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const f = Number(r.fatigue);
+  const rev = Number(r.return_rev);
+  return {
+    daypart: DAYPARTS.includes(r.daypart) ? r.daypart : "day",
+    fatigue: Number.isFinite(f) ? Math.min(100, Math.max(0, Math.round(f))) : 0,
+    away: r.away === true,
+    returnRev: Number.isFinite(rev) ? rev : 0,
+  };
+}
+
+// násobky vah klidových akcí podle denní doby: ráno se protahuje, večer a v noci zívá a míň dovádí
+const DAYPART_WEIGHTS = {
+  morning: { Idle_Stretch: 2.5, Idle_Yawn: 0.8 },
+  day: {},
+  evening: { Idle_Yawn: 2, Idle_Shake: 0.6 },
+  night: { Idle_Yawn: 3, Idle_TailWag: 0.5, Idle_Shake: 0.3, Idle_Stretch: 0.7 },
+};
+
+/** Násobek váhy akce podle života kolem PC (denní doba × únava). */
+export function lifeFactor(name, life) {
+  const l = normalizeLife(life);
+  const f = l.fatigue / 100;
+  let k = DAYPART_WEIGHTS[l.daypart][name] ?? 1;
+  if (name === "Idle_Yawn") k *= 1 + 2 * f; // unavený víc zívá
+  if (name === "Idle_TailWag" || name === "Idle_Shake") k *= 1 - 0.6 * f; // a míň dovádí
+  return k;
+}
+
+/** Pauza mezi klidovými akcemi × tohle: v noci a s únavou delší, když uživatel není u PC, skoro nic nedělá. */
+export function lifeGapFactor(life) {
+  const l = normalizeLife(life);
+  if (l.away) return 4;
+  const part = { morning: 0.9, day: 1, evening: 1.15, night: 1.6 }[l.daypart];
+  return part * (1 + (0.8 * l.fatigue) / 100);
+}
+
+/** Rychlost klidových pohybů (timeScale mixeru): unavený a v noci línější, nejpomaleji 0,75. */
+export function lifeSpeed(life) {
+  const l = normalizeLife(life);
+  return Math.max(0.75, 1 - (0.15 * l.fatigue) / 100 - (l.daypart === "night" ? 0.12 : 0));
+}
+
+/** Jas reaktoru v klidu: v noci tlumený, večer o kousek méně. */
+export function lifeGlow(life) {
+  return { morning: 1, day: 1, evening: 0.92, night: 0.72 }[normalizeLife(life).daypart];
+}
+
+/** Přivítání po návratu k PC: zvedne hlavu a zamává křídlem (Idle_WingCheck), u jiného modelu rozhlédnutí. */
+export function welcomeVariant(names) {
+  for (const n of ["Idle_WingCheck", "Idle_Look"]) if (names.includes(n)) return n;
+  return names[0] ?? null;
+}
+
+/**
+ * Sledování kurzoru nad drakem. `p` = {x, y} v -1..1 (null = kurzor odešel), `t` v s. Vrací nový stav:
+ * kdy se naposledy pohnul (`moved`) a jak dlouho trvá souvislý pomalý tah (`stroke`).
+ */
+export function trackPointer(prev, p, t) {
+  if (!p) return null;
+  if (!prev) return { x: p.x, y: p.y, at: t, moved: t, stroke: 0 };
+  const dt = t - prev.at;
+  if (dt <= 0) return { ...prev, x: p.x, y: p.y };
+  const speed = Math.hypot(p.x - prev.x, p.y - prev.y) / dt;
+  let stroke = prev.stroke;
+  if (speed > PET_MAX || dt > STROKE_BREAK) stroke = 0;
+  else if (speed >= STILL_SPEED) stroke += dt;
+  return { x: p.x, y: p.y, at: t, moved: speed >= STILL_SPEED ? t : prev.moved, stroke };
+}
+
+/** Co kurzor právě dělá: "pet" (pomalé hlazení), "tilt" (stojí nad drakem ≥ 2 s) nebo null. */
+export function pointerGesture(track, t) {
+  if (!track) return null;
+  if (track.stroke >= PET_AFTER && t - track.at < STROKE_BREAK) return "pet";
+  if (t - track.moved >= TILT_AFTER) return "tilt";
+  return null;
 }

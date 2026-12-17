@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::agent::AgentState;
+use crate::life::Life;
 use crate::personality::Personality;
 
 /// Jak dlouho po události (příkaz, replay) se ukazuje bublina.
@@ -35,6 +36,8 @@ pub struct MascotView {
     /// MRK-185: osobnost (jen řeč těla – výraz výše má vždy přednost) a počítadlo změn profilu pro náhled
     pub personality: Personality,
     pub personality_rev: u32,
+    /// MRK-180: denní doba, únava, nepřítomnost a počítadlo návratů – jen řeč těla, výraz výše má přednost
+    pub life: Life,
 }
 
 fn short(text: &str) -> String {
@@ -59,6 +62,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         title,
         personality: state.personality,
         personality_rev: state.personality_rev,
+        life: state.life,
     }
 }
 

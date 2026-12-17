@@ -19,6 +19,7 @@ use agent_core::agent::{
 use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
 use agent_core::greeting::GreetingTracker;
+use agent_core::life::{Presence, Step};
 use agent_core::mascot::{self, MascotView};
 use agent_core::personality::{self, PersonalityTracker};
 use agent_core::protocol::PairRequest;
@@ -53,6 +54,8 @@ struct Shared {
     /// MRK-174: výsledek poslední kontroly aktualizací pro okno a „zkontrolovat hned“ z okna
     update_status: Mutex<Option<String>>,
     update_now: AtomicBool,
+    /// MRK-180: uživatel se vrátil k PC – agent se hned zeptá na ranní pozdrav (spojí se s přivítáním)
+    greet_now: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -143,6 +146,9 @@ fn agent_loop(shared: Arc<Shared>) {
         if Instant::now() >= next_replay_scan {
             next_replay_scan = Instant::now() + REPLAY_SCAN_EVERY;
             scan_replays(&shared, &cfg, &hub, &mut watcher, &mut agent, session);
+        }
+        if shared.greet_now.swap(false, Ordering::SeqCst) {
+            greeting.reset(); // návrat k PC: ranní pozdrav hned, ne až za 30 min
         }
         if cfg.mascot_enabled {
             greet(&shared, &cfg, &hub, &mut greeting);
@@ -335,8 +341,10 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
     let exec = system::SystemExecutor::new();
     let mut last_tip = String::new();
     let mut mascot_shown = None;
+    let mut presence = Presence::default();
     loop {
         run_due_power(&shared.timer, &exec, &shared.state, Instant::now());
+        track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app, &mut mascot_shown);
         let tip = tray_tooltip(&shared, load_token().is_some());
         if tip != last_tip {
@@ -347,6 +355,19 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         }
         thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// MRK-180: přítomnost u PC (nečinnost vstupu, zamčení) → denní doba, únava a návrat pro draka.
+fn track_presence(shared: &Shared, presence: &mut Presence) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let step = presence.tick(now, system::idle_seconds(), system::session_locked());
+    if step == Step::Returned {
+        shared.greet_now.store(true, Ordering::SeqCst);
+    }
+    lock(&shared.state).life = presence.life(now, system::local_hour());
 }
 
 /// MRK-174: automatické aktualizace. Plugin stáhne `latest.json` z GitHub Releases (kanál `desktop-latest`),
@@ -781,6 +802,7 @@ fn main() {
         session: Mutex::new(0),
         update_status: Mutex::new(None),
         update_now: AtomicBool::new(false),
+        greet_now: AtomicBool::new(false),
     });
 
     tauri::Builder::default()

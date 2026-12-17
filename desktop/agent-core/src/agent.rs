@@ -180,6 +180,8 @@ pub struct AgentState {
     /// MRK-185: osobnost pro řeč těla draka (z Hubu / cache) a počítadlo změn – postavička po změně předvede náhled
     pub personality: crate::personality::Personality,
     pub personality_rev: u32,
+    /// MRK-180: denní doba, únava a návrat k PC (počítá `life::Presence` v power smyčce)
+    pub life: crate::life::Life,
 }
 
 pub fn command_label(cmd: &Command, cfg: &AgentConfig) -> String {

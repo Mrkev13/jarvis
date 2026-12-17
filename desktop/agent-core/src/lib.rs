@@ -5,6 +5,7 @@ pub mod agent;
 pub mod client;
 pub mod config;
 pub mod greeting;
+pub mod life;
 pub mod mascot;
 pub mod personality;
 pub mod protocol;

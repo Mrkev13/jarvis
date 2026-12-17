@@ -64,3 +64,6 @@ Drak na PC se podle profilu chová jinak – jen řečí těla, bez textu. Logik
 - **Přednost výrazu:** klidové akce běží jen ve výrazu „idle“. Přemýšlení, varování, chyba ani spánek se osobností
   nemění a změna výrazu přeruší i rozběhnutý náhled.
 - Sarkasmus a upovídanost se týkají bublin (MRK-186), drak je zatím jen přenáší.
+- **Život kolem PC (MRK-180):** denní doba a únava váhy akcí ještě násobí (ráno protahování, večer a v noci
+  zívání, unavený míň dovádí) a prodlužují pauzy. Osobnost určuje povahu, život kolem PC náladu chvíle – popis v
+  `docs/computer.md` → *Drak žije s PC*.

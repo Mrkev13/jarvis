@@ -24,4 +24,10 @@ dirs = "5"
 
 # MRK-17: „běží hra / celá obrazovka?“ (SHQueryUserNotificationState) – postavička se pak schová
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_UI_Shell",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_SystemInformation",
+  "Win32_System_StationsAndDesktops",
+] }

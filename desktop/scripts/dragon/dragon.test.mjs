@@ -321,3 +321,90 @@ test("osobnost: expresivita, sledování kurzoru, klik a náhled", () => {
   assert.equal(behavior.blend(3.75, 4, 0.5), 0.5);
   assert.equal(behavior.blend(4, 4, 0.5), 0);
 });
+
+// ---------- MRK-180: drak žije s PC ----------
+const lifeDraws = (life, n = 4000) => {
+  // seedovaný generátor (LCG): opakovatelné jako test, ale bez rytmu, který by se potkal s pamětí posledních akcí
+  let seed = 12345;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  let history = [];
+  const counts = Object.fromEntries(IDLE_VARIANTS.map((v) => [v, 0]));
+  for (let i = 0; i < n; i += 1) {
+    const name = behavior.pickVariant(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, history, rand, life);
+    counts[name] += 1;
+    history = behavior.remember(history, name);
+  }
+  return counts;
+};
+
+test("život: stav z agenta se čte bezpečně, bez něj den bez únavy (MRK-180)", () => {
+  assert.deepEqual(behavior.normalizeLife(null), { daypart: "day", fatigue: 0, away: false, returnRev: 0 });
+  assert.deepEqual(behavior.normalizeLife({ daypart: "night", fatigue: 140, away: true, return_rev: 3 }), {
+    daypart: "night", fatigue: 100, away: true, returnRev: 3,
+  });
+  assert.equal(behavior.normalizeLife({ daypart: "brunch", fatigue: "x" }).daypart, "day");
+  assert.equal(behavior.normalizeLife({ fatigue: -5 }).fatigue, 0);
+  // bez `life` zůstávají váhy MRK-185 beze změny; den bez únavy je taky nemění
+  const plain = behavior.variantWeights(IDLE_VARIANTS, behavior.DEFAULT_TRAITS);
+  assert.deepEqual(behavior.variantWeights(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, { daypart: "day", fatigue: 0 }), plain);
+});
+
+test("život: ráno se protahuje, večer a v noci zívá, unavený míň dovádí", () => {
+  const w = (life) => behavior.variantWeights(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, life);
+  const share = (c, name) => c[name] / Object.values(c).reduce((a, b) => a + b, 0);
+  const day = w({ daypart: "day" });
+  assert.ok(w({ daypart: "morning" }).Idle_Stretch > day.Idle_Stretch * 2, "ráno víc protahování");
+  assert.ok(w({ daypart: "evening" }).Idle_Yawn > day.Idle_Yawn * 1.5, "večer víc zívání");
+  assert.ok(w({ daypart: "night" }).Idle_Yawn > w({ daypart: "evening" }).Idle_Yawn, "v noci ještě víc");
+  assert.ok(w({ daypart: "night" }).Idle_TailWag < day.Idle_TailWag, "v noci míň dovádí");
+  const tired = w({ daypart: "day", fatigue: 100 });
+  assert.ok(tired.Idle_Yawn > day.Idle_Yawn * 2, "unavený víc zívá");
+  assert.ok(tired.Idle_TailWag < day.Idle_TailWag && tired.Idle_Shake < day.Idle_Shake, "a míň dovádí");
+  // ve skutečném losu (s pamětí posledních akcí) se to projeví a nic úplně nezmizí
+  const dayDraws = lifeDraws({ daypart: "day" });
+  assert.ok(share(lifeDraws({ daypart: "morning" }), "Idle_Stretch") > share(dayDraws, "Idle_Stretch") * 1.2);
+  assert.ok(share(lifeDraws({ daypart: "night" }), "Idle_Yawn") > share(dayDraws, "Idle_Yawn") * 1.2);
+  for (const part of behavior.DAYPARTS) {
+    const c = lifeDraws({ daypart: part, fatigue: 100 });
+    for (const v of IDLE_VARIANTS) assert.ok(c[v] > 0, `${v} (${part}, unavený) úplně nezmizí`);
+  }
+});
+
+test("život: pauzy, rychlost a jas podle denní doby a únavy", () => {
+  assert.equal(behavior.lifeGapFactor({ daypart: "day", fatigue: 0 }), 1, "den bez únavy = pauzy MRK-185");
+  assert.ok(behavior.lifeGapFactor({ daypart: "night" }) > behavior.lifeGapFactor({ daypart: "evening" }));
+  assert.ok(behavior.lifeGapFactor({ fatigue: 100 }) > behavior.lifeGapFactor({ fatigue: 0 }));
+  assert.equal(behavior.lifeGapFactor({ away: true }), 4, "bez uživatele u PC skoro nic nedělá");
+  assert.equal(behavior.lifeSpeed({ daypart: "day", fatigue: 0 }), 1);
+  assert.ok(behavior.lifeSpeed({ fatigue: 100 }) < 1);
+  assert.equal(behavior.lifeSpeed({ daypart: "night", fatigue: 100 }), 0.75, "nejpomaleji 0,75");
+  assert.equal(behavior.lifeGlow({ daypart: "day" }), 1);
+  assert.ok(behavior.lifeGlow({ daypart: "night" }) < behavior.lifeGlow({ daypart: "evening" }));
+  assert.equal(behavior.welcomeVariant(IDLE_VARIANTS), "Idle_WingCheck", "přivítání = mávnutí křídlem");
+  assert.equal(behavior.welcomeVariant(["Idle_Look", "X"]), "Idle_Look");
+  assert.equal(behavior.welcomeVariant([]), null);
+  assert.equal(behavior.WELCOME_WINDOW, 20, "= agent-core WELCOME_SECONDS");
+});
+
+test("kurzor: stojí nad drakem → naklonění hlavy, pomalý tah → hlazení, rychlý přejezd nic", () => {
+  const move = (points) => points.reduce((tr, [x, y, t]) => behavior.trackPointer(tr, { x, y }, t), null);
+  // stojí: po 2 s naklonění, dřív ne
+  const still = move([[0, 0, 0], [0.001, 0, 0.5]]);
+  assert.equal(behavior.pointerGesture(still, 1.5), null);
+  assert.equal(behavior.pointerGesture(still, 2.1), "tilt");
+  // pomalé hlazení: 0,4 poloviny okna za s po krocích 50 ms
+  const slow = move(Array.from({ length: 20 }, (_, i) => [-0.4 + i * 0.02, 0, i * 0.05]));
+  assert.equal(behavior.pointerGesture(slow, 0.97), "pet");
+  assert.equal(behavior.pointerGesture(slow, 1.5), null, "tah skončil – hlazení dozní");
+  // rychlý přejezd přes okno není hlazení
+  const fast = move(Array.from({ length: 20 }, (_, i) => [-1 + i * 0.1, 0, i * 0.05]));
+  assert.equal(behavior.pointerGesture(fast, 0.97), null);
+  // dlouhá mezera přeruší tah
+  const broken = move([[0, 0, 0], [0.02, 0, 0.05], [0.04, 0, 0.1], [0.06, 0, 0.9], [0.08, 0, 0.95]]);
+  assert.ok(broken.stroke < behavior.PET_AFTER);
+  assert.equal(behavior.trackPointer(still, null, 3), null, "kurzor odešel");
+  assert.equal(behavior.pointerGesture(null, 3), null);
+});
