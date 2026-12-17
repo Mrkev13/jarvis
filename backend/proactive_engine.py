@@ -149,11 +149,18 @@ def _clean_expired(db: Session, now: datetime) -> int:
     return len(rows)
 
 
+def _rank(severity: str | None) -> int:
+    return SEVERITIES.index(severity) if severity in SEVERITIES else 0
+
+
 def _apply(db: Session, rule: WatchRule, a: WatchAlert, now: datetime) -> str:
     existing = _open(db).filter(Notification.dedupe_key == a.dedupe_key).order_by(Notification.id).first()
     if existing is not None:
         existing.area, existing.title, existing.message = a.area, a.title, a.message
-        existing.severity = a.severity if a.severity in SEVERITIES else "info"
+        severity = a.severity if a.severity in SEVERITIES else "info"
+        if _rank(severity) > _rank(existing.severity):
+            existing.raised_at = now  # eskalace = nový důvod k pushi, i když upozornění vzniklo dávno
+        existing.severity = severity
         existing.notification_type, existing.source_type, existing.source_id = (
             a.notification_type, a.source_type, a.source_id)
         existing.expires_at, existing.action_url = a.expires_at, a.action_url
@@ -172,7 +179,7 @@ def _apply(db: Session, rule: WatchRule, a: WatchAlert, now: datetime) -> str:
         severity=a.severity if a.severity in SEVERITIES else "info", read=False, created_at=now,
         expires_at=a.expires_at, notification_type=a.notification_type, source_type=a.source_type,
         source_id=a.source_id, dedupe_key=a.dedupe_key, last_triggered_at=now, resolved=False,
-        action_url=a.action_url, rule_id=rule.id,
+        action_url=a.action_url, rule_id=rule.id, raised_at=now,
     ))
     return "created"
 

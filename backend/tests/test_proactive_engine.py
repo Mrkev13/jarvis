@@ -297,6 +297,58 @@ class EngineTestCase(DbCase):
         with patch.object(engine, "available_rules", lambda access=None: [(None, self.rule)]):
             self.assertEqual(delivery_service.enqueue_deliveries(self.db, [Provider()], now=NOW), 0)
 
+    def test_snooze_after_enqueue_postpones_the_queued_push(self):
+        """Review #158: odložení po založení fronty – pending pokus se neodešle, posune se na konec odložení."""
+        self.current = [alert("imp", severity="important")]
+        self.run_engine()
+        sent = []
+
+        class Provider:
+            channel = "webpush"
+
+            def targets(self, db):
+                return [(1, None)]
+
+            def send(self, db, target_id, message, key):
+                sent.append(message["title"])
+                return delivery_service.DeliveryResult(True)
+
+        with patch.object(engine, "available_rules", lambda access=None: [(None, self.rule)]):
+            self.assertEqual(delivery_service.enqueue_deliveries(self.db, [Provider()], now=NOW), 1)
+            n = self.db.query(Notification).one()
+            engine.snooze(self.db, n.id, 24, now=NOW)
+            self.db.commit()
+            stats = delivery_service.process_deliveries(self.db, [Provider()], now=NOW + timedelta(seconds=1))
+            self.assertEqual((stats["sent"], stats["postponed"], sent), (0, 1, []))
+            d = self.db.query(Delivery).one()
+            self.assertEqual((d.status, d.next_attempt_at), ("pending", NOW + timedelta(hours=24)))
+            self.assertEqual(delivery_service.process_deliveries(self.db, [Provider()], now=NOW + timedelta(hours=2))["sent"], 0)
+            stats = delivery_service.process_deliveries(self.db, [Provider()], now=NOW + timedelta(hours=24, seconds=1))
+            self.assertEqual((stats["sent"], sent), (1, ["Problém"]), "po odložení se pošle (není zastaralé)")
+
+    def test_escalation_to_important_is_pushed_even_for_an_old_alert(self):
+        """Review #158: upozornění vzniklé jako warning před 14 dny se po eskalaci na important pushne."""
+        self.current = [alert("col", severity="warning")]
+        self.run_engine()
+
+        class Provider:
+            channel = "webpush"
+
+            def targets(self, db):
+                return [(1, NOW)]
+
+        later = NOW + timedelta(days=14)
+        with patch.object(engine, "available_rules", lambda access=None: [(None, self.rule)]):
+            self.assertEqual(delivery_service.enqueue_deliveries(self.db, [Provider()], now=NOW), 0, "warning ne")
+            self.current = [alert("col", severity="important")]
+            self.run_engine(later)
+            n = self.db.query(Notification).one()
+            self.assertEqual((n.severity, n.created_at, n.raised_at), ("important", NOW, later))
+            self.assertEqual(delivery_service.enqueue_deliveries(self.db, [Provider()], now=later + timedelta(minutes=5)), 1)
+            self.current = [alert("col", severity="warning")]
+            self.run_engine(later + timedelta(hours=1))
+            self.assertEqual(self.db.query(Notification).one().raised_at, later, "pokles závažnosti nic neposouvá")
+
     def test_overview_lists_rules_with_state(self):
         self.run_engine()
         rules = engine.rules_overview(self.db, now=NOW, access=self.access)

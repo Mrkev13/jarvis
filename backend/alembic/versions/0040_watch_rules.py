@@ -1,7 +1,8 @@
 """watch_rules
 
 MRK-170: Proactive Engine – upozornění si pamatují pravidlo, odložení a způsob vyřešení
-(`notifications.rule_id`, `snoozed_until`, `resolved_at`, `resolution`) a nová tabulka `watch_rule_settings`
+(`notifications.rule_id`, `snoozed_until`, `resolved_at`, `resolution`, `raised_at` = kdy upozornění dosáhlo
+aktuální závažnosti – od něj se počítá způsobilost pro push) a nová tabulka `watch_rule_settings`
 (zapnutí, push, parametry a stav posledního běhu pravidla). Jen aditivní změny: nové sloupce jsou nullable,
 stávající upozornění zůstanou bez pravidla, dokud je engine nepřevezme. Downgrade sloupce i tabulku zahodí
 (přijdeš o nastavení pravidel a historii vyřešení).
@@ -23,6 +24,7 @@ def upgrade() -> None:
     op.add_column("notifications", sa.Column("snoozed_until", sa.DateTime(), nullable=True))
     op.add_column("notifications", sa.Column("resolved_at", sa.DateTime(), nullable=True))
     op.add_column("notifications", sa.Column("resolution", sa.String(length=20), nullable=True))
+    op.add_column("notifications", sa.Column("raised_at", sa.DateTime(), nullable=True))
     op.create_index("ix_notifications_rule_id", "notifications", ["rule_id"], unique=False)
     op.create_table(
         "watch_rule_settings",
@@ -40,6 +42,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("watch_rule_settings")
     op.drop_index("ix_notifications_rule_id", table_name="notifications")
+    op.drop_column("notifications", "raised_at")
     op.drop_column("notifications", "resolution")
     op.drop_column("notifications", "resolved_at")
     op.drop_column("notifications", "snoozed_until")
