@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BENCHMARK_COLOR, SERIES_COLORS, chartModel, fillLabel, hoverIndex, linePath, maxDrawdown, pct, pnlByStrategy, price, returnTone, seriesColors, shortDate, signalLabel, tradingCore, usd, usdSigned } from "./lib.ts";
+import { BENCHMARK_COLOR, SERIES_COLORS, chartModel, fillLabel, hoverIndex, linePath, maxDrawdown, pct, pnlByStrategy, price, qtyLabel, returnTone, seriesColors, shareLabel, shortDate, signalLabel, tradingCore, usd, usdSigned } from "./lib.ts";
 
 const s = (name, ret, vs, extra = {}) => ({ name, label: name, benchmark: false, total: 10000, return_pct: ret, vs_spy: vs, active: true, disabled_reason: null, ...extra });
 const ok = (strategies, health = { ok: true, data_until: "2026-11-24", stale: false, runs: [] }) => ({
@@ -84,4 +84,23 @@ test("hover index maps the pointer inside the plot area straight to the day (Cod
   assert.equal(hoverIndex(-0.2, 5), 0);
   assert.equal(hoverIndex(1.4, 5), 4);
   assert.equal(hoverIndex(Number.NaN, 5), 0);
+});
+
+test("MRK-160: frakční množství česky a bez nul navíc", () => {
+  assert.equal(qtyLabel(2), "2");
+  assert.equal(qtyLabel(0.9179), "0,9179");
+  assert.equal(qtyLabel(1.5), "1,5");
+  assert.equal(qtyLabel(10.5), "10,5");
+  assert.equal(qtyLabel(100), "100");
+  assert.equal(qtyLabel(3.68479999), "3,6848");
+  assert.equal(qtyLabel(null), "–");
+  assert.equal(fillLabel({ side: "buy", symbol: "COST", qty: 0.9179 }), "nákup 0,9179× COST");
+});
+
+test("MRK-160: podíl v trhu", () => {
+  assert.equal(shareLabel(15.2), "15 %");
+  assert.equal(shareLabel(94.6), "95 %");
+  assert.equal(shareLabel(0), "0 %");
+  assert.equal(shareLabel(0.4), "<1 %");
+  assert.equal(shareLabel(null), "–");
 });
