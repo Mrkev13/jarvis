@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from activity_service import log_activity
 from domain_events import ActivityProjection, append_domain_event
+from modules.computer import app_time
 from modules.computer.models import COMMAND_KINDS, Device, DeviceCommand, DevicePairingCode
 from time_utils import utc_now
 
@@ -275,6 +276,7 @@ def heartbeat(db: Session, device: Device, status: dict | None, apps, agent_vers
     clean_apps = sanitize_apps(apps)
     device.apps = clean_apps
     device.status = sanitize_status(status, {a["id"] for a in clean_apps})
+    app_time.track(db, device, device.status["running"], clean_apps, now)  # MRK-164
     device.last_seen_at = now
     if agent_version:
         device.agent_version = _clean_text(agent_version, 40)

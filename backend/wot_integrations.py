@@ -12,9 +12,11 @@ from module_contracts import (
     ScheduledStep, SearchSource,
 )
 from wot_account_router import router as account_router
+from wot_accounts_router import router as accounts_router
 from wot_mastery_router import router as mastery_router
 from wot_stats_router import router as stats_router
 import wot_stats_service
+import wot_weekly_report
 from text_utils import format_date_cz, format_num_cz, join_parts
 from time_utils import to_local
 
@@ -126,12 +128,20 @@ def context_mastery(req: ContextRequest) -> list[str]:
             f"II {by['II']}, III {by['III']}, bez odznaku {by['–']}")
     if s["pending_replays"]:
         line += f"; M čekající na replay: {s['pending_replays']}"
-    return [line]
+    lines = [line]
+    # další účty (druhý účet hráče) – stejný souhrn, každý zvlášť
+    for a in wot_mastery_service.accounts(req.db)[1:]:
+        x = wot_mastery_service.summary(req.db, account=a["id"])
+        if x["tanks"]:
+            b = x["by_mark"]
+            lines.append(f"WoT odznaky účtu {a['nickname']}: {x['tanks']} tanků, M {b['M']}, I {b['I']}, "
+                         f"II {b['II']}, III {b['III']}, bez odznaku {b['–']}")
+    return lines
 
 
 def hourly_mastery(db):
     client = wot_wargaming.client()
-    out = wot_mastery_service.sync(db, client)
+    out = wot_mastery_service.sync_all(db, client)  # hlavní účet a pak další účty
     # MRK-159: replaye jen s technickým tagem (z PC) dostanou lidský název; chyba API sync nezhorší
     out["replay_names"] = wot_mastery_service.fill_replay_tank_names(db, client)["filled"]
     return out
@@ -164,6 +174,7 @@ INTEGRATIONS = ModuleIntegrations(
                        build=context_wot, covered_tools=("get_wot_resources", "get_wot_grinds"), name_hints=tank_names),
     ),
     hourly=(ScheduledStep("wot mastery sync", hourly_mastery),  # MRK-146: každou hodinu (nejvýš 1× za 50 min), bez klíčů nic
-            ScheduledStep("wot resources sync", hourly_resources)),  # MRK-105: jen s propojeným účtem
-    routers=(mastery_router, account_router, stats_router),
+            ScheduledStep("wot resources sync", hourly_resources),  # MRK-105: jen s propojeným účtem
+            ScheduledStep("wot weekly report", wot_weekly_report.weekly_report)),  # MRK-165: neděle večer, po syncu
+    routers=(mastery_router, account_router, stats_router, accounts_router),
 )

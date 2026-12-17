@@ -38,7 +38,7 @@ Uživatel (session):
 
 | | |
 |---|---|
-| `GET /devices` | aktivní zařízení: `online`, `last_seen_at`, `status`, `apps` (nikdy token ani hash) |
+| `GET /devices` | aktivní zařízení: `online`, `last_seen_at`, `status`, `apps` (nikdy token ani hash); `app_time` = čas v aplikacích (MRK-164) |
 | `POST /devices/pairing-code` | `{code, expires_at}` |
 | `PATCH /devices/{id}` | přejmenování `{name}` |
 | `POST /devices/{id}/revoke` | odvolání |
@@ -134,6 +134,23 @@ a poslední záloha.
   Zapnout, vypnout a změnit složku jde v okně aplikace. Přepínač v Hubu by potřeboval nový druh příkazu (migrace
   CHECK constraintu), proto není.
 
+## Čas v aplikacích (MRK-164)
+
+Kolik času na PC běžely aplikace ze seznamu (hlavně hry). Počítá se deterministicky z heartbeatu, bez AI.
+- `modules/computer/app_time.py`: heartbeat (`service.heartbeat`) promítne `running` do intervalů
+  `device_app_sessions` (migrace `0039_device_app_sessions`).
+  - Nový řádek vzniká jen při spuštění aplikace. Dokud běží, posouvá se `last_seen_at`. Po zavření se nastaví
+    `ended_at`.
+  - Výpadek heartbeatu delší než 2 min (PC vypnuté, uspané, offline) interval ukončí v čase posledního heartbeatu.
+    Mezera se nepočítá.
+- `app_time.summary`: dnes, tento týden (po–ne) a posledních 7 dní, po pražských dnech (interval přes půlnoc se
+  rozdělí), jen z aktivních (neodvolaných) PC. Na stránce Počítač je karta **Čas v aplikacích**.
+- Jarvis dostane v kontextu modulu Počítač řádek „Čas v aplikacích na PC dnes / tento týden: …“, takže umí
+  odpovědět na „kolik jsem dnes hrál“.
+- Je to provozní telemetrie jako heartbeat, proto bez Aktivity. Odvolání PC jeho čas ze souhrnu vyřadí, smazání
+  řádku PC (nikdy se neděje) by intervaly smazalo (`ON DELETE CASCADE`).
+- Přesnost: aplikace se počítá od prvního heartbeatu, kdy běží (až 30 s rozdíl).
+
 ## Postavička na ploše (MRK-17)
 
 Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy navrchu, bez tlačítka na hlavním panelu.
@@ -158,5 +175,6 @@ Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bubli
 
 Testy: `backend/tests/test_device_greeting.py`, Rust `greeting::tests` a `mascot::tests`.
 
-Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`), testy
-`backend/tests/test_computer_devices.py`, `backend/tests/test_computer_ai.py`.
+Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`) a
+`0039_device_app_sessions` (MRK-164), testy `backend/tests/test_computer_devices.py`,
+`backend/tests/test_computer_ai.py`, `backend/tests/test_computer_app_time.py`.

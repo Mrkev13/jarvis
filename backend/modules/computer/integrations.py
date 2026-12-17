@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from context_format import short
 from module_contracts import ChangeSource, ContextRequest, ContextSection, ModuleIntegrations, event_changes
-from modules.computer import service
+from modules.computer import app_time, service
 from modules.computer.models import Device
 from modules.computer.router import agent_router, router
 from modules.computer.service import EVENTS
@@ -43,6 +43,14 @@ def context_computer(req: ContextRequest) -> list[str]:
             c = last[0]
             parts.append(f"poslední příkaz {short(c['label'], 40)}: {c['status']}")
         lines.append("; ".join(parts))
+    if lines:
+        # MRK-164: kolik času dnes / tento týden v aplikacích z PC (deterministicky z intervalů heartbeatu)
+        t = app_time.summary(req.db, now)
+        for label, block in (("dnes", t["today"]), ("tento týden", t["week"])):
+            if block["apps"]:
+                apps = ", ".join(f"{short(a['name'], 25)} {app_time.duration_label(a['minutes'])}"
+                                 for a in block["apps"][:4])
+                lines.append(f"Čas v aplikacích na PC {label}: {apps}")
     return lines or ["Počítač: žádný spárovaný (stránka Počítač → Spárovat)."]
 
 

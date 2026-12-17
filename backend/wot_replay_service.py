@@ -218,6 +218,8 @@ def upload_replay(db: Session, data: bytes, filename: str | None, *, tank_name: 
         # MRK-159: bez názvu od frontendu (upload z PC) se název dohledá v tabulce tanků z Wargaming API (bez sítě)
         tank_name=(_tank_name_hint(tank_name, result.metadata.get("tank_tag"))
                    or wot_mastery_service.tank_name_for_tag(db, result.metadata.get("tank_tag"))),
+        # hráč z hlavičky: komu patří M z tohoto replaye (další WoT účty)
+        player_name=(str(result.metadata.get("player_name") or "").strip()[:40] or None),
     )
     try:
         db.add(r)

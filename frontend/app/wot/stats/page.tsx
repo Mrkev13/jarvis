@@ -2,6 +2,7 @@
 
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { AccountSwitcher } from "@/components/wot/AccountSwitcher";
 import { DailyBars } from "@/components/wot/stats/DailyBars";
 import { StepChart } from "@/components/wot/stats/StepChart";
 import { GameImage } from "@/components/games/GameImage";
@@ -23,6 +24,7 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { RESOURCE_LABELS } from "@/lib/wot";
 import { changeLabel, compactNumber, pct, PERIOD_OPTIONS, pointLabel, type WotStats, type WotStatsPeriod } from "@/lib/wotStats";
 import { cx } from "@/lib/ui";
+import { parseAccount, withAccount } from "@/lib/wotAccounts";
 
 const RESOURCES = ["credits", "gold", "bonds", "free_xp"] as const;
 
@@ -36,8 +38,10 @@ function Stats() {
   const params = useSearchParams();
   const raw = params.get("period");
   const period: WotStatsPeriod = PERIOD_OPTIONS.some((o) => o.value === raw) ? (raw as WotStatsPeriod) : "week";
-  const res = useApiResource<WotStats>(`/wot/stats?period=${period}`);
-  const s = res.data?.period === period ? res.data : null;
+  const account = parseAccount(params.get("account"));
+  const res = useApiResource<WotStats>(withAccount(`/wot/stats?period=${period}`, account));
+  const s = res.data?.period === period && (res.data.account ?? 0) === account ? res.data : null;
+  const href = (p: WotStatsPeriod, a: number) => withAccount(p === "week" ? "/wot/stats" : `/wot/stats?period=${p}`, a);
 
   return (
     <ContentContainer className="theme-wot">
@@ -53,14 +57,15 @@ function Stats() {
         }
       />
 
-      {/* filtr období – jeden řádek nad grafy, platí pro všechno na stránce */}
+      {/* účet (hlavní / další) a období – platí pro všechno na stránce */}
+      <AccountSwitcher account={account} onSelect={(id) => router.replace(href(period, id), { scroll: false })} />
       <div role="group" aria-label="Období" className="mb-5 flex flex-wrap gap-1.5" data-wot-periods>
         {PERIOD_OPTIONS.map((o) => (
           <button
             key={o.value}
             type="button"
             aria-pressed={period === o.value}
-            onClick={() => router.replace(o.value === "week" ? "/wot/stats" : `/wot/stats?period=${o.value}`, { scroll: false })}
+            onClick={() => router.replace(href(o.value, account), { scroll: false })}
             className={cx(
               "motion-press min-h-9 pointer-coarse:min-h-11 rounded-full border px-3 text-sm font-medium transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70",
@@ -115,7 +120,8 @@ function Stats() {
             <StepChart title="Osobní hodnocení" points={s.rating} from={s.from} to={s.to} format={(v) => Math.round(v).toLocaleString("cs-CZ")} testId="wot-rating-chart" wide />
           </Card>
 
-          <Card as="section" aria-labelledby="wot-stats-resources">
+          {/* zdroje jsou jen u hlavního účtu (propojení přes Wargaming přihlášení je jedno) */}
+          {account === 0 ? <Card as="section" aria-labelledby="wot-stats-resources">
             <CardHeader title={<span id="wot-stats-resources">Zdroje v čase</span>} description="Z propojeného Wargaming účtu. Každá měna má vlastní graf (jiná měřítka)." />
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               {RESOURCES.map((k) => (
@@ -125,7 +131,7 @@ function Stats() {
                 </div>
               ))}
             </div>
-          </Card>
+          </Card> : null}
 
           {s.daily.length > 1 ? (
             <Card as="section" aria-labelledby="wot-stats-daily">

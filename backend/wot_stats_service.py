@@ -21,7 +21,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from models import WotAccountSnapshot, WotTankSnapshot, WotVehicleMastery
+from models import WotAccount, WotAccountSnapshot, WotTankSnapshot, WotVehicleMastery
 from time_utils import APP_TZ, today_local, utc_now
 
 PERIODS = {"today": 1, "3d": 3, "week": 7, "month": 30, "half": 182, "all": None}
@@ -29,40 +29,44 @@ PERIOD_LABELS = {"today": "Dnes", "3d": "3 dny", "week": "Týden", "month": "Mě
 FIELDS = ("battles", "wins", "damage", "frags", "xp", "survived")
 RESOURCE_KEYS = ("credits", "gold", "free_xp", "bonds")
 BEST_MIN_BATTLES = 3
+PRIMARY = 0  # account_ref hlavního účtu; další účty = wot_accounts.id
 
 
 # ---------- ukládání ----------
 
 
-def record_tanks(db: Session, rows: list[dict], now: datetime | None = None) -> int:
+def record_tanks(db: Session, rows: list[dict], now: datetime | None = None, account: int = PRIMARY) -> int:
     """Uloží snímek tanků, kterým se změnil počet bitev (nebo jsou nové). → počet nových řádků. Nic necommituje."""
     now = now or utc_now()
     latest = dict(db.query(WotTankSnapshot.tank_id, func.max(WotTankSnapshot.battles))
+                  .filter(WotTankSnapshot.account_ref == account)
                   .group_by(WotTankSnapshot.tank_id).all())  # bitvy jen rostou → max = poslední stav
     added = 0
     for r in rows:
         battles = r.get("battles")
         if not isinstance(r.get("tank_id"), int) or battles is None or latest.get(r["tank_id"]) == battles:
             continue
-        db.add(WotTankSnapshot(tank_id=r["tank_id"], taken_at=now, battles=battles, wins=r.get("wins"),
+        db.add(WotTankSnapshot(account_ref=account, tank_id=r["tank_id"], taken_at=now, battles=battles, wins=r.get("wins"),
                                damage=r.get("damage"), frags=r.get("frags"), xp=r.get("xp"), survived=r.get("survived")))
         added += 1
     db.flush()
     return added
 
 
-def _last(db: Session, kind: str) -> WotAccountSnapshot | None:
-    return (db.query(WotAccountSnapshot).filter(WotAccountSnapshot.kind == kind)
+def _last(db: Session, kind: str, account: int = PRIMARY) -> WotAccountSnapshot | None:
+    return (db.query(WotAccountSnapshot).filter(WotAccountSnapshot.kind == kind, WotAccountSnapshot.account_ref == account)
             .order_by(WotAccountSnapshot.taken_at.desc(), WotAccountSnapshot.id.desc()).first())
 
 
-def record_rating(db: Session, rating: int | None, battles: int | None, now: datetime | None = None) -> bool:
+def record_rating(db: Session, rating: int | None, battles: int | None, now: datetime | None = None,
+                  account: int = PRIMARY) -> bool:
     if rating is None:
         return False
-    last = _last(db, "rating")
+    last = _last(db, "rating", account)
     if last is not None and (last.global_rating, last.battles) == (rating, battles):
         return False
-    db.add(WotAccountSnapshot(kind="rating", taken_at=now or utc_now(), global_rating=rating, battles=battles))
+    db.add(WotAccountSnapshot(account_ref=account, kind="rating", taken_at=now or utc_now(), global_rating=rating,
+                              battles=battles))
     db.flush()
     return True
 
@@ -95,8 +99,8 @@ class _Tank:
         return self.rows[0] if self.baseline_first else (0,) * len(FIELDS)
 
 
-def _load(db: Session) -> tuple[dict[int, _Tank], datetime | None]:
-    snaps = (db.query(WotTankSnapshot).order_by(WotTankSnapshot.tank_id, WotTankSnapshot.taken_at,
+def _load(db: Session, account: int = PRIMARY) -> tuple[dict[int, _Tank], datetime | None]:
+    snaps = (db.query(WotTankSnapshot).filter(WotTankSnapshot.account_ref == account).order_by(WotTankSnapshot.tank_id, WotTankSnapshot.taken_at,
                                                  WotTankSnapshot.id).all())
     first_sync = min((s.taken_at for s in snaps), default=None)
     tanks: dict[int, _Tank] = {}
@@ -129,8 +133,9 @@ def _iso(dt: datetime) -> str:
     return dt.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _series(db: Session, kind: str, keys: tuple[str, ...], since: datetime | None) -> dict[str, list[dict]]:
-    q = db.query(WotAccountSnapshot).filter(WotAccountSnapshot.kind == kind)
+def _series(db: Session, kind: str, keys: tuple[str, ...], since: datetime | None,
+            account: int = PRIMARY) -> dict[str, list[dict]]:
+    q = db.query(WotAccountSnapshot).filter(WotAccountSnapshot.kind == kind, WotAccountSnapshot.account_ref == account)
     rows = q.order_by(WotAccountSnapshot.taken_at, WotAccountSnapshot.id).all()
     if since is not None:
         before = [r for r in rows if r.taken_at < since]
@@ -139,14 +144,15 @@ def _series(db: Session, kind: str, keys: tuple[str, ...], since: datetime | Non
                 for r in rows if getattr(r, k) is not None] for k in keys}
 
 
-def stats(db: Session, period: str = "week", now: datetime | None = None) -> dict:
-    """GET /wot/stats?period=… → souhrn, tanky, bitvy po dnech, hodnocení a zdroje v čase."""
+def stats(db: Session, period: str = "week", now: datetime | None = None, account: int = PRIMARY) -> dict:
+    """GET /wot/stats?period=…&account=… → souhrn, tanky, bitvy po dnech, hodnocení a zdroje v čase.
+    Zdroje (kredity…) jsou jen u hlavního účtu – propojení přes Wargaming přihlášení (MRK-105) je jedno."""
     if period not in PERIODS:
         period = "week"
     now = now or utc_now()
     today = today_local(now)
-    tanks, first_sync = _load(db)
-    names = {m.tank_id: m for m in db.query(WotVehicleMastery).all()}
+    tanks, first_sync = _load(db, account)
+    names = {m.tank_id: m for m in db.query(WotVehicleMastery).filter(WotVehicleMastery.account_ref == account).all()}
     days = PERIODS[period]
     since = None if days is None else _local_midnight_utc(today - timedelta(days=days - 1))
 
@@ -175,7 +181,7 @@ def stats(db: Session, period: str = "week", now: datetime | None = None) -> dic
                 dt = tuple(a + b for a, b in zip(dt, _diff(t.at(hi), t.at(lo))))
             daily.append({"date": day.isoformat(), **_summary(dt)})
 
-    rating = _series(db, "rating", ("global_rating",), since)["global_rating"]
+    rating = _series(db, "rating", ("global_rating",), since, account)["global_rating"]
     return {
         "period": period, "label": PERIOD_LABELS[period], "periods": [{"key": k, "label": v} for k, v in PERIOD_LABELS.items()],
         "from": _iso(since) if since else None, "to": _iso(now),
@@ -185,16 +191,27 @@ def stats(db: Session, period: str = "week", now: datetime | None = None) -> dic
         "summary": _summary(total), "best_tank": best, "tanks": per_tank[:50], "daily": daily,
         "rating": rating, "rating_now": rating[-1]["value"] if rating else None,
         "rating_change": (rating[-1]["value"] - rating[0]["value"]) if len(rating) > 1 else None,
-        "resources": _series(db, "resources", RESOURCE_KEYS, since),
+        "resources": _series(db, "resources", RESOURCE_KEYS, since, account),
+        "account": account,
+        # u hlavního účtu krátký souhrn dalších účtů za totéž období (karta „Dnes ve WoT“ ukáže všechny účty)
+        "other_accounts": _others(db, period, now) if account == PRIMARY else [],
     }
 
 
+def _others(db: Session, period: str, now: datetime) -> list[dict]:
+    return [{"id": a.id, "label": a.nickname, **stats(db, period, now, a.id)["summary"]}
+            for a in db.query(WotAccount).order_by(WotAccount.id).all()]
+
+
 def context_lines(db: Session, now: datetime | None = None) -> list[str]:
-    """Pro AI kontext WoT jen spočítaný výsledek (dnes a týden)."""
+    """Pro AI kontext WoT jen spočítaný výsledek (dnes a týden), u každého účtu zvlášť."""
     out = []
-    for period in ("today", "week"):
-        s = stats(db, period, now)["summary"]
-        if s["battles"]:
-            out.append(f"WoT {PERIOD_LABELS[period].lower()}: {s['battles']} bitev, výhry {s['win_rate']} %, "
-                       f"průměrný damage {s['avg_damage']:.0f}")
+    accounts = [(PRIMARY, "")] + [(a.id, f" (účet {a.nickname})")
+                                  for a in db.query(WotAccount).order_by(WotAccount.id).all()]
+    for ref, who in accounts:
+        for period in ("today", "week"):
+            s = stats(db, period, now, ref)["summary"]
+            if s["battles"]:
+                out.append(f"WoT{who} {PERIOD_LABELS[period].lower()}: {s['battles']} bitev, výhry {s['win_rate']} %, "
+                           f"průměrný damage {s['avg_damage']:.0f}")
     return out

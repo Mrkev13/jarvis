@@ -25,6 +25,7 @@ export type MasteryRow = {
 };
 
 export type MasteryOverview = {
+  account?: number;
   config: { configured: boolean; region: string | null };
   summary: {
     tanks: number;

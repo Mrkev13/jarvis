@@ -1198,7 +1198,7 @@ async function qaType(page, text) {
   // nejednoznačné: „Albert 820" → otázka, Uložit zakázané, Enter nic, „Ano" povolí
   await qaType(page, "Albert 820");
   const save = dialog.getByTestId("quick-add-save");
-  check("quick add: „Albert 820“ se ptá „Je to 820 Kč?“", (await dialog.getByText("Je to 820 Kč?").count()) >= 1 && (await preview.getByText("Zkontroluj").count()) === 1);
+  check("quick add: „Albert 820“ se ptá „Je to 820 Kč?“", await eventually(async () => (await dialog.getByText("Je to 820 Kč?").count()) >= 1 && (await preview.getByText("Zkontroluj").count()) === 1, 5000));
   check("quick add: nejednoznačné nejde uložit", await save.isDisabled());
   await input.press("Enter");
   await page.waitForTimeout(400);
@@ -1233,7 +1233,7 @@ async function qaType(page, text) {
   await qaType(page, "přednáška od 9");
   check("quick add: „přednáška od 9“ = čas 09:00", (await preview.getAttribute("data-kind")) === "reminder" && (await dialog.getByLabel(/^Kdy/).inputValue()) === "2026-10-12T09:00");
   await qaType(page, "práce 4 h");
-  check("quick add: „práce 4 h“ zůstává délkou práce", (await preview.getAttribute("data-kind")) === "work" && (await dialog.getByLabel(/^Hodiny/).inputValue()) === "4");
+  check("quick add: „práce 4 h“ zůstává délkou práce", await eventually(async () => (await preview.getAttribute("data-kind")) === "work" && (await dialog.getByLabel(/^Hodiny/).count()) === 1 && (await dialog.getByLabel(/^Hodiny/).inputValue()) === "4", 5000));
 
   // škola: předmět + datum; neznámý předmět = otázka, výběr ze seznamu povolí uložení
   await qaType(page, "test z fyziky 18. 10.");
@@ -2458,7 +2458,9 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   // oblíbení
   await replayRow(page, 3).getByRole("button", { name: "Oblíbit replay: Leopard 1" }).click();
   await settle(page, 600);
-  check("replaye: oblíbení přepne značku (aria-pressed)", (await replayRow(page, 3).getByTestId("replay-favorite").count()) === 1 && (await replayRow(page, 3).getByRole("button", { name: "Zrušit oblíbení: Leopard 1" }).getAttribute("aria-pressed")) === "true");
+  // na pomalém runneru (CI #152) nestačilo pevných 600 ms – počkat na stav, ne na čas
+  check("replaye: oblíbení přepne značku (aria-pressed)", await eventually(async () => (await replayRow(page, 3).getByTestId("replay-favorite").count()) === 1
+    && (await replayRow(page, 3).getByRole("button", { name: "Zrušit oblíbení: Leopard 1" }).getAttribute("aria-pressed").catch(() => null)) === "true", 5000));
 
   // upload: neplatný soubor, pak replay → kontrola údajů → uložení
   const input = page.getByTestId("replay-file-input");
@@ -4211,6 +4213,58 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// ===== 43b. Druhý WoT účet: přidání přezdívkou, přepínač na statistikách a M-kách, odebrání s potvrzením =====
+{
+  await wotReset();
+  for (const [w, label] of [[1366, "desktop"], [390, "mobil"]]) {
+    const { ctx, page, errors } = await open("/wot/stats", { width: w, height: w < 500 ? 844 : 900, setup: (p) => withGameAssets(p) });
+    const sw = page.locator("[data-wot-accounts]");
+    await sw.waitFor({ timeout: 6000 }).catch(() => undefined);
+    check(`wot účty ${label}: hlavní účet vybraný`, (await sw.locator('[data-wot-account="0"]').getAttribute("aria-pressed")) === "true");
+    if (w > 500) {
+      await sw.getByRole("button", { name: "+ Další účet" }).click();
+      const form = page.locator("[data-wot-account-form]");
+      await form.getByLabel("Přezdívka ve hře").fill("Nikdo_Takovy");
+      await form.getByRole("button", { name: "Přidat" }).click();
+      check("wot účty: neznámá přezdívka = chyba", await eventually(async () => /nenašel/.test(await sw.innerText()), 4000));
+      await form.getByLabel("Přezdívka ve hře").fill("nicitel_tanku0330");
+      await form.getByRole("button", { name: "Přidat" }).click();
+      check("wot účty: přidaný účet je vybraný", await eventually(async () => page.url().includes("account=")
+        && (await sw.getByRole("button", { name: "nicitel_tanku0330" }).getAttribute("aria-pressed")) === "true", 4000));
+      check("wot účty: statistiky dalšího účtu bez zdrojů", await eventually(async () => (await page.locator("[data-wot-stats]").count()) === 1
+        && (await page.locator('[data-testid^="wot-resource-chart-"]').count()) === 0, 4000));
+      // období zachová účet
+      await page.locator("[data-wot-periods]").getByRole("button", { name: "Měsíc" }).click();
+      check("wot účty: období drží účet", await eventually(async () => page.url().includes("period=month") && page.url().includes("account=")
+        && (await page.locator('[data-wot-stats="month"]').count()) === 1, 4000));
+    } else {
+      check("wot účty mobil: přidaný účet v přepínači", await eventually(async () => (await sw.getByRole("button", { name: "nicitel_tanku0330" }).count()) === 1, 4000));
+      await sw.getByRole("button", { name: "nicitel_tanku0330" }).click();
+      check("wot účty mobil: přepnuto", await eventually(async () => page.url().includes("account=")
+        && (await page.locator("[data-wot-stats]").count()) === 1, 4000));
+    }
+    check(`wot účty ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}wot-accounts-stats-${label}.png`, fullPage: true });
+    check(`wot účty ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  const { ctx, page, errors } = await open("/wot/mastery", { width: 1366, height: 900, setup: (p) => withGameAssets(p) });
+  const sw = page.locator("[data-wot-accounts]");
+  await sw.getByRole("button", { name: "nicitel_tanku0330" }).click();
+  check("wot účty: M-ka dalšího účtu", await eventually(async () => (await page.locator("[data-mastery-row]").count()) === 3, 4000));
+  await page.screenshot({ path: `${OUT}wot-accounts-mastery.png`, fullPage: true });
+  await sw.getByRole("button", { name: "Odebrat účet" }).click();
+  const dialog = page.getByRole("dialog");
+  check("wot účty: odebrání se potvrzuje", await eventually(async () => (await dialog.count()) === 1, 3000));
+  await dialog.getByRole("button", { name: "Odebrat" }).click();
+  check("wot účty: po odebrání zpět hlavní účet", await eventually(async () => !page.url().includes("account=")
+    && (await sw.getByRole("button", { name: "nicitel_tanku0330" }).count()) === 0
+    && (await page.locator("[data-mastery-row]").count()) === 6, 4000));
+  check("wot účty M-ka: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+  await wotReset();
+}
+
 // ===== 44. MRK-157: Počítač – stav PC, spuštění aplikace, napájení s potvrzením, párovací kód, odvolání =====
 {
   await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
@@ -4225,8 +4279,15 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`počítač ${label}: replaye z PC (MRK-158)`, /zatím 3/.test(await card.locator("[data-device-replays]").innerText().catch(() => "")));
     check(`počítač ${label}: 4 aplikace ke spuštění`, (await card.locator("[data-launch]").count()) === 4);
     check(`počítač ${label}: napájení + časovač`, (await card.locator("[data-power]").count()) === 3 && (await card.locator("[data-power-delay] option").count()) === 6);
+    // MRK-164: čas v aplikacích – dnes, týden, 7 pruhů po dnech
+    const time = page.locator("[data-app-time]");
+    check(`počítač ${label}: čas v aplikacích (MRK-164)`, /1 h 50 min/.test(await time.locator("[data-app-time-today]").innerText().catch(() => ""))
+      && /6 h 50 min/.test(await time.locator("[data-app-time-week]").innerText().catch(() => ""))
+      && (await time.locator("[data-app-time-days] li").count()) === 7
+      && /World of Tanks 5 h 25 min/.test(await time.locator("[data-app-time-apps]").innerText().catch(() => "")));
     check(`počítač ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
     await page.screenshot({ path: `${OUT}computer-${label}.png`, fullPage: true });
+    await time.screenshot({ path: `${OUT}computer-app-time-${label}.png` }).catch(() => undefined);
     if (w > 500) {
       // spuštění aplikace → odesláno, za chvíli „Hotovo“ v posledních příkazech
       await card.locator('[data-launch="steam"]').click();

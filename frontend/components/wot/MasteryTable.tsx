@@ -7,6 +7,7 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import { cx } from "@/lib/ui";
+import { withAccount } from "@/lib/wotAccounts";
 import {
   EMPTY_FILTER,
   filterMastery,
@@ -32,8 +33,8 @@ const SHOWN = 60; // víc řádků až na „Zobrazit vše“ – stovky tanků 
  * MRK-106: M-ka všech tanků z Wargaming API – nejvyšší odznak na tank, filtry (tier, národ, „jen bez M“ = co dohrát)
  * a řazení. Nová M se zapíšou sama do milníků („čeká na replay“); opakovaná M na jednom tanku API nezná.
  */
-export function MasteryTable({ onSynced }: { onSynced?: () => void }) {
-  const res = useApiResource<MasteryOverview>("/wot/mastery");
+export function MasteryTable({ onSynced, account = 0 }: { onSynced?: () => void; account?: number }) {
+  const res = useApiResource<MasteryOverview>(withAccount("/wot/mastery", account));
   const [filter, setFilter] = useState<MasteryFilter>(EMPTY_FILTER);
   const [sort, setSort] = useState<MasterySort>("tier");
   const [showAll, setShowAll] = useState(false);
@@ -41,7 +42,7 @@ export function MasteryTable({ onSynced }: { onSynced?: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const data = res.data;
+  const data = (res.data?.account ?? 0) === account ? res.data : null;
   const configured = data?.config.configured ?? false;
   const rows = data ? sortMastery(filterMastery(data.tanks, filter), sort) : [];
   const options = data ? masteryOptions(data.tanks) : { tiers: [], nations: [] };
@@ -52,7 +53,7 @@ export function MasteryTable({ onSynced }: { onSynced?: () => void }) {
     setNotice(null);
     setError(null);
     try {
-      const out = (await apiJson("/wot/mastery/refresh", jsonBody("POST", {}))) as { result: string; message?: string | null; new_aces?: number };
+      const out = (await apiJson(withAccount("/wot/mastery/refresh", account), jsonBody("POST", {}))) as { result: string; message?: string | null; new_aces?: number };
       await res.reload();
       if (out.result === "ok") {
         setNotice(out.new_aces ? `Nová M: ${out.new_aces} – zapsaná do milníků, čekají na replay.` : "Odznaky aktualizované.");
@@ -79,7 +80,7 @@ export function MasteryTable({ onSynced }: { onSynced?: () => void }) {
       {error ? <ErrorState message={error} /> : null}
       {notice ? <p role="status" className="mt-2 text-sm text-ink-2">{notice}</p> : null}
 
-      {res.loading ? (
+      {res.loading || (!data && res.status !== "error") ? (
         <LoadingState lines={3} label="Načítám odznaky…" />
       ) : res.status === "error" || !data ? (
         <ErrorState message="Odznaky se nepodařilo načíst." onRetry={() => void res.reload()} />

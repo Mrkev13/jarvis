@@ -73,6 +73,8 @@ def deliverable_types() -> tuple[str, ...]:
         types.append("ops_alert")  # MRK-57: off-machine backup/check failures (fixed text, no secrets)
     if env_bool("ATTENDANCE_PUSH", True):
         types.append("attendance_prompt")  # MRK-149: „Byl jsi na hodině?“ s akcemi Byl / Nebyl
+    if env_bool("WOT_WEEKLY_PUSH", True):
+        types.append("wot_weekly_report")  # MRK-165: týden ve WoT v neděli večer (spočítané, bez AI)
     return tuple(types)
 
 

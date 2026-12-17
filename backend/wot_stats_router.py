@@ -5,15 +5,16 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 import database
+import wot_mastery_service
 import wot_stats_service as service
 
 router = APIRouter(prefix="/wot/stats", tags=["wot"])
 
 
 @router.get("")
-def wot_stats(period: str = "week"):
+def wot_stats(period: str = "week", account: int = 0):
     db = database.SessionLocal()
     try:
-        return service.stats(db, period)
+        return service.stats(db, period, account=wot_mastery_service.account_ref(db, account))
     finally:
         db.close()

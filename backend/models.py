@@ -243,6 +243,7 @@ class WotTankSnapshot(Base):
     __tablename__ = "wot_tank_snapshots"
 
     id = Column(Integer, primary_key=True)
+    account_ref = Column(Integer, nullable=False, default=0, server_default="0")  # 0 = hlavní účet, jinak wot_accounts.id
     tank_id = Column(Integer, nullable=False)
     taken_at = Column(DateTime, nullable=False)  # naive UTC
     battles = Column(Integer, nullable=False)
@@ -263,6 +264,7 @@ class WotAccountSnapshot(Base):
     __tablename__ = "wot_account_snapshots"
 
     id = Column(Integer, primary_key=True)
+    account_ref = Column(Integer, nullable=False, default=0, server_default="0")  # 0 = hlavní účet, jinak wot_accounts.id
     kind = Column(String(20), nullable=False)
     taken_at = Column(DateTime, nullable=False)  # naive UTC
     global_rating = Column(Integer, nullable=True)
@@ -274,6 +276,20 @@ class WotAccountSnapshot(Base):
 
 
 Index("ix_wot_account_snapshots_kind_taken", WotAccountSnapshot.kind, WotAccountSnapshot.taken_at)
+
+
+class WotAccount(Base):
+    """Další WoT účet (druhý účet hráče) – jen veřejná data z Wargaming API (odznaky, statistiky, hodnocení).
+    Hlavní účet zůstává v env `WOT_NICKNAME` (`account_ref = 0` v datových tabulkách); tady jsou jen další.
+    Řádky dat se váží přes `account_ref = wot_accounts.id`; smazání účtu je maže v kódu (bez FK, 0 není řádek)."""
+    __tablename__ = "wot_accounts"
+
+    id = Column(Integer, primary_key=True)
+    nickname = Column(String(24), nullable=False, unique=True)
+    wg_account_id = Column(BigInteger, nullable=True)   # dohledá se přes account/list při přidání
+    created_at = Column(DateTime, nullable=False)       # naive UTC
+    last_sync_at = Column(DateTime, nullable=True)
+    last_result = Column(String(40), nullable=True)     # ok | kód chyby Wargaming API
 
 
 class WotAccountLink(Base):
@@ -396,6 +412,7 @@ class WotReplay(Base):
     parser_version = Column(String(20), nullable=True)
     parser_warnings = Column(JsonAsText, nullable=True)
     linked_milestone_id = Column(Integer, ForeignKey("wot_milestones.id", ondelete="SET NULL"), nullable=True, index=True)
+    player_name = Column(String(40), nullable=True)  # hráč z hlavičky replaye – čí je M (další WoT účty, migrace 0038)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -407,9 +424,11 @@ class WotVehicleMastery(Base):
     `mark_of_mastery` 0–4, názvy z `encyclopedia/vehicles`). API dává jen NEJVYŠŠÍ odznak, ne počet M-ek; opakovaná M
     zůstávají v ručních milnících. Přechod na 4 (Ace) po první synchronizaci = nový milník `source="api"`."""
     __tablename__ = "wot_vehicle_mastery"
+    __table_args__ = (UniqueConstraint("account_ref", "tank_id", name="uq_wot_vehicle_mastery_account_tank"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    tank_id = Column(Integer, nullable=False, unique=True)
+    account_ref = Column(Integer, nullable=False, default=0, server_default="0")  # 0 = hlavní účet, jinak wot_accounts.id
+    tank_id = Column(Integer, nullable=False)
     name = Column(String(100), nullable=True)
     short_name = Column(String(60), nullable=True)
     tag = Column(String(100), nullable=True)            # „R157_Object_279R" – páruje se s tagem z replaye
@@ -895,7 +914,9 @@ from modules.calendar.models import CalendarSource, CalendarEvent  # noqa: E402
 from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  # noqa: E402
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry  # noqa: E402
 from modules.wow.models import WowCharacter, WowCollectionSnapshot, WowWish  # noqa: E402  (MRK-127, MRK-128)
-from modules.computer.models import Device, DeviceCommand, DevicePairingCode  # noqa: E402  (MRK-155)
+from modules.computer.models import (  # noqa: E402  (MRK-155, MRK-164)
+    Device, DeviceAppSession, DeviceCommand, DevicePairingCode,
+)
 from modules.finance.models import (  # noqa: E402
     FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision,
 )
@@ -905,7 +926,7 @@ install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession)
 
 
 class DomainEvent(Base):
