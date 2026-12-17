@@ -3391,7 +3391,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
 // 26) MRK-125 – jednotné hlavičky stránek: HUD štítek + jeden h1 v PageHeader; mobilní Řídicí centrum bez řádku tlačítek
 {
   const PAGES = ["/", "/today", "/planner", "/school", "/school/materials", "/reminders", "/calendar", "/habits", "/goals", "/work",
-    "/finance", "/fitness", "/wot", "/wot/replays", "/wow", "/mff", "/review", "/settings", "/changes", "/activity", "/memory"];
+    "/finance", "/fitness", "/wot", "/wot/replays", "/wow", "/mff", "/review", "/settings", "/jarvis/settings", "/changes", "/activity", "/memory"];
   const { ctx, page } = await open("/", { width: 1366, height: 900 });
   const bad = [];
   for (const path of PAGES) {
@@ -3453,6 +3453,46 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await link.click();
   check("push připomínky: odkaz vede na kartu v Nastavení", await eventually(async () => page.url().endsWith("/settings#push") && (await page.locator("#push-settings").count()) === 1, 4000), page.url());
   check("push připomínky: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
+// 28a) MRK-184 – Jarvis → Osobnost: šest posuvníků, hotové profily, uložení, obnovení výchozích, budoucí sekce
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  await fetch(`${MOCK}/__mock/personality/reset`);
+  const { ctx, page, errors } = await open("/jarvis/settings", { width, height: 900 });
+  const card = page.getByTestId("jarvis-personality");
+  await card.locator('input[type="range"]').first().waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`osobnost ${label}: šest posuvníků`, (await card.locator('input[type="range"]').count()) === 6);
+  const presets = card.getByTestId("jarvis-presets");
+  const pressed = async () => (await presets.locator('button[aria-pressed="true"]').textContent())?.trim();
+  const save = card.getByRole("button", { name: "Uložit" });
+  check(`osobnost ${label}: výchozí profil, nic k uložení`, (await pressed()) === "Výchozí" && (await save.isDisabled()));
+  await presets.getByRole("button", { name: "Tichý" }).click();
+  check(`osobnost ${label}: profil Tichý nastaví posuvníky`, (await pressed()) === "Tichý" && (await card.locator("#jarvis-trait-talkativeness").inputValue()) === "5" && !(await save.isDisabled()));
+  await card.locator("#jarvis-trait-sarcasm").fill("55");
+  check(`osobnost ${label}: ruční změna = Vlastní`, (await pressed()) === "Vlastní");
+  await save.click();
+  const calls = async () => (await (await fetch(`${MOCK}/__mock/personality`)).json()).calls;
+  check(`osobnost ${label}: uložení pošle celý profil`, await eventually(async () => {
+    const c = await calls();
+    return c.length === 1 && c[0].method === "PUT" && c[0].traits.sarcasm === 55 && c[0].traits.talkativeness === 5;
+  }, 4000), JSON.stringify(await calls()));
+  check(`osobnost ${label}: po uložení stav Uloženo`, await eventually(async () => (await card.textContent()).includes("Uloženo") && (await save.isDisabled()), 4000));
+  if (label === "desktop") await page.screenshot({ path: `${OUT}jarvis-personality-desktop.png`, fullPage: true });
+  await card.getByRole("button", { name: "Obnovit výchozí" }).click();
+  check(`osobnost ${label}: obnovení výchozích`, await eventually(async () => (await pressed()) === "Výchozí" && (await card.locator("#jarvis-trait-sarcasm").inputValue()) === "45", 4000));
+  check(`osobnost ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (label === "mobil") await page.screenshot({ path: `${OUT}jarvis-personality-mobile.png`, fullPage: true });
+  await page.getByRole("tab", { name: "Hlas" }).click();
+  check(`osobnost ${label}: budoucí sekce Hlas = připravujeme`, (await page.getByTestId("jarvis-section-voice").textContent()).includes("připravujeme"));
+  if (label === "desktop") check("osobnost desktop: v navigaci svítí Nastavení", (await page.locator('aside a[href="/settings"][aria-current="page"]').count()) === 1);
+  if (label === "desktop") {
+    await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+    const link = page.locator('[data-settings-jarvis] a[href="/jarvis/settings"]');
+    await link.waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("osobnost desktop: Nastavení odkazuje na Nastavení Jarvise", (await link.count()) === 1);
+  }
+  check(`osobnost ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
 

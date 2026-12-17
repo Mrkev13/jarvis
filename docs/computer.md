@@ -54,6 +54,7 @@ Agent (token zařízení, kromě párování):
 | `GET /device/agent/commands?wait=0..25` | long-poll; vrací a označí `delivered` čekající platné příkazy |
 | `POST /device/agent/commands/{id}/result` | `{ok, message}` → `succeeded` / `failed` |
 | `GET /device/agent/greeting` | ranní pozdrav (MRK-163): `{date, text}`; `text` = null před 5:00 |
+| `GET /device/agent/personality` | profil osobnosti Jarvise (MRK-184): `{version, traits, preset, is_default, updated_at}` – jen styl projevu draka; agent si ho drží v cache |
 
 Heartbeat ukládá jen známá pole s mezemi (`service.sanitize_status`): `cpu_percent`, `ram_percent`,
 `uptime_minutes`, `disks` [`name`, `free_gb`, `total_gb`] (max 12) a `running` (jen id z nahlášených aplikací).

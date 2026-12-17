@@ -949,6 +949,16 @@ class UiPreference(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class JarvisSetting(Base):
+    """MRK-184: nastavení Jarvise jako asistenta (osobnost; později vzhled, chování, hlas). Klíč z allowlistu
+    (`jarvis_personality.KEY`…), hodnota = ověřený JSON. Bez řádku = výchozí hodnoty z kódu."""
+    __tablename__ = "jarvis_settings"
+
+    key = Column(String(50), primary_key=True)
+    value = Column(Text, nullable=False)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 # ---------- modely modulů v balíčcích modules/<id>/ (Platform 2.0) ----------
 # Jeden řádek na modul: registrace tabulek do Base pro Alembic, create_all v testech a kontrolu driftu schématu.
 from modules.habits.models import Habit, HabitEntry  # noqa: E402
