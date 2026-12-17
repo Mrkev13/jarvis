@@ -623,6 +623,8 @@ class Notification(Base):
     snoozed_until = Column(DateTime, nullable=True)
     resolved_at = Column(DateTime, nullable=True)
     resolution = Column(String(20), nullable=True)  # auto | manual | expired | rule_disabled | module_disabled
+    # MRK-170: kdy upozornění dosáhlo aktuální závažnosti (vznik / eskalace) – od toho se počítá push, ne od created_at
+    raised_at = Column(DateTime, nullable=True)
 
 
 class WatchRuleSetting(Base):

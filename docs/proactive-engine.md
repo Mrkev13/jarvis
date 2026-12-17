@@ -59,12 +59,16 @@ Vyřešená upozornění zůstávají v tabulce jako **historie** (`resolved_at`
   známé parametry stejného typu (jinak 422). Každá změna, odložení i ruční vyřešení se zapíše do Aktivity ve
   stejné transakci.
 - **Push**: důležitá upozornění pravidel se zapnutým push jdou stávající frontou `delivery_service`
-  (`deliverable_types` + `watch_push_rules`), jen jednou na `dedupe_key`. `WATCH_ALERT_PUSH=false` (env) vypne
+  (`deliverable_types` + `watch_push_rules`), jen jednou na `dedupe_key`. Čerstvost pro push (12 h) se počítá od
+  `push_since` = nejpozději z vzniku, eskalace závažnosti (`raised_at`) a konce odložení – upozornění, které
+  vzniklo jako warning a později se zhorší na important, se tak pushne. Doručení založené před odložením se
+  neodešle, posune se na konec odložení. `WATCH_ALERT_PUSH=false` (env) vypne
   push všech pravidel; zvoneček zůstává.
 
 ## Data (migrace `0040_watch_rules`, jen aditivní)
 
-- `notifications`: `rule_id`, `snoozed_until`, `resolved_at`, `resolution` (vše nullable) + index `rule_id`.
+- `notifications`: `rule_id`, `snoozed_until`, `resolved_at`, `resolution`, `raised_at` (vše nullable) + index
+  `rule_id`.
 - `watch_rule_settings`: `rule_id` PK, `enabled`, `push` (NULL = výchozí pravidla), `params` (JSON),
   `last_evaluated_at`, `last_error`, `updated_at`.
 
