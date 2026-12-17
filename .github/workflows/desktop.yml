@@ -1,7 +1,8 @@
 name: Desktop agent
 
 # MRK-156: Jarvis pro PC (desktop/). Jádro se testuje na Linuxu, aplikace se staví na Windows
-# a instalátor (NSIS, .exe) se nahraje jako artefakt `jarvis-pro-pc-windows`.
+# a instalátor (NSIS, .exe) se nahraje jako artefakt `jarvis-pro-pc-windows`. Push do main navíc vydá podepsanou
+# verzi 0.2.<číslo běhu> jako GitHub Release a aktualizuje kanál `desktop-latest` (MRK-174, automatické aktualizace).
 on:
   push:
     paths:
@@ -43,10 +44,14 @@ jobs:
         run: cargo clippy -p agent-core --all-targets --locked -- -D warnings
       - name: Tests (agent-core)
         run: cargo test -p agent-core --locked
+      - name: Release manifest tests (MRK-174)
+        run: node --test scripts/release-manifest.test.mjs
 
   windows:
     name: Windows build and installer
     runs-on: windows-latest
+    permissions:
+      contents: write # MRK-174: vydání verze (jen push do main)
     timeout-minutes: 45
     defaults:
       run:
@@ -71,11 +76,41 @@ jobs:
         run: cargo clippy -p jarvis-agent --locked -- -D warnings
       - name: Install Tauri CLI
         run: npm ci
-      - name: Build installer
-        run: npm run build -- --ci
+      # MRK-174: PR a ruční běhy staví bez podpisu (bez aktualizačních souborů); push do main vydá podepsanou verzi
+      - name: Build installer (unsigned)
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        run: npm run build -- --ci --config src-tauri/tauri.unsigned.conf.json
+      - name: Set release version
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: |
+          v="0.2.${{ github.run_number }}"
+          sed -i "0,/^version = \".*\"/s//version = \"$v\"/" src-tauri/Cargo.toml
+          grep -m1 '^version' src-tauri/Cargo.toml
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build installer (signed)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Chybí secret TAURI_SIGNING_PRIVATE_KEY (MRK-174) – bez něj nejde vydat aktualizaci."
+            exit 1
+          fi
+          npm run build -- --ci
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-pro-pc-windows
           path: desktop/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
+      # MRK-174: verze jako GitHub Release + kanál `desktop-latest` (latest.json pro aplikaci a stálý odkaz na instalátor)
+      - name: Publish release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node scripts/release-manifest.mjs "$APP_VERSION" target/release/bundle/nsis dist "$REPO" && bash scripts/publish-release.sh "$APP_VERSION" dist

@@ -175,6 +175,8 @@ pub struct AgentState {
     pub pending_power: Option<(PowerAction, u64)>,
     /// MRK-163: ranní pozdrav (text, kdy se ukázal – unix s); bublina vydrží `mascot::GREETING_SECONDS`
     pub greeting: Option<(String, u64)>,
+    /// MRK-174: právě se instaluje nová verze (číslo verze) – postavička to ukáže v bublině
+    pub updating: Option<String>,
 }
 
 pub fn command_label(cmd: &Command, cfg: &AgentConfig) -> String {

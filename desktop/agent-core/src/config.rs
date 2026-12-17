@@ -53,6 +53,12 @@ pub struct AgentConfig {
     /// MRK-163: den (pražské datum z Hubu), kdy postavička naposledy pozdravila – jednou denně
     #[serde(default)]
     pub last_greeting_date: Option<String>,
+    /// MRK-174: automatické aktualizace (výchozí zapnuto; jen podepsané verze z GitHub Releases)
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
+    /// MRK-174: aplikaci restartovala aktualizace → po startu zůstat na pozadí (jednorázové, po startu se smaže)
+    #[serde(default)]
+    pub resume_hidden: bool,
 }
 
 fn default_true() -> bool {
@@ -73,6 +79,8 @@ impl Default for AgentConfig {
             mascot_pos: None,
             hub_web_url: None,
             last_greeting_date: None,
+            auto_update: true,
+            resume_hidden: false,
         }
     }
 }
@@ -294,6 +302,13 @@ mod tests {
             AgentConfig::default().mascot_enabled,
             "postavička je ve výchozím stavu zapnutá"
         );
+    }
+
+    #[test]
+    fn auto_update_is_on_also_for_old_config_files() {
+        assert!(AgentConfig::default().auto_update);
+        let old: AgentConfig = serde_json::from_str(r#"{"hub_url": "https://hub"}"#).unwrap();
+        assert!(old.auto_update, "nastavení z verze před MRK-174");
     }
 
     #[test]

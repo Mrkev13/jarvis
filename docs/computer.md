@@ -76,6 +76,21 @@ Napájení běží přes časovač v aplikaci (okamžitá akce počká 3 s na na
 `.github/workflows/desktop.yml` (jádro na Linuxu, build + instalátor NSIS na Windows → artefakt
 `jarvis-pro-pc-windows`).
 
+### Automatické aktualizace (MRK-174)
+
+- **Vydání:** push do `main`, který mění `desktop/`, spustí workflow Desktop agent. Ten nastaví verzi
+  `0.2.<číslo běhu>` (jen v CI, v gitu zůstává 0.1.0), postaví podepsaný instalátor a vydá GitHub Release
+  `desktop-v<verze>`. Pak do release `desktop-latest` nahraje `latest.json` a stálý `Jarvis-pro-PC-setup.exe`
+  (`desktop/scripts/release-manifest.mjs`, `publish-release.sh`). PR buildy jsou bez podpisu a nic nevydávají.
+- **Podpis:** soukromý klíč je jen v GitHub Secrets `TAURI_SIGNING_PRIVATE_KEY` a
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich vydání selže. Veřejný klíč je v `desktop/src-tauri/tauri.conf.json`.
+  Aplikace ověří podpis instalátoru před instalací. Výměna klíče = nová verze s novým veřejným klíčem podepsaná
+  ještě starým klíčem (jinak je potřeba ruční reinstalace).
+- **Aplikace** (`agent-core/src/update.rs`, vlákno `update` v `main.rs`): první kontrola 2 min po startu, pak
+  každých 6 h, po chybě za hodinu. Během hry (`fullscreen_busy`) nebo časovače napájení instalaci odloží o 5 min.
+  Instaluje NSIS v režimu passive a aplikace se po restartu spustí na pozadí (`resume_hidden`). Hub v tom roli nemá:
+  aplikace stahuje jen z GitHub Releases a Hub jí nemůže podstrčit adresu ani soubor.
+
 ## Stránka Počítač a Jarvis (MRK-157)
 
 - **Stránka `/devices`** (navigace „Počítač“ ve skupině Další, `frontend/modules/computer/`). Ukazuje:
