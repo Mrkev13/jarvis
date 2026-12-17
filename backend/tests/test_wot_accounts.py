@@ -16,7 +16,7 @@ import wot_mastery_service as svc  # noqa: E402
 import wot_replay_service as wrs  # noqa: E402
 import wot_stats_service as stats  # noqa: E402
 import wot_wargaming as wg  # noqa: E402
-from models import ActivityLog, WotAccount, WotMilestone, WotTankSnapshot, WotVehicleMastery  # noqa: E402
+from models import ActivityLog, WotAccount, WotAccountMastery, WotMilestone, WotTankSnapshot, WotVehicleMastery  # noqa: E402
 from test_wot_mastery_api import ACCOUNT2, APP_ID, NOW, MasteryBase  # noqa: E402
 
 
@@ -43,6 +43,10 @@ class AddAndSyncTestCase(AccountsBase):
         self.assertEqual(self.q(lambda db: db.query(WotMilestone).count()), 0)  # výchozí stav: stará M bez milníků
         snaps = self.q(lambda db: sorted((s.account_ref, s.tank_id) for s in db.query(WotTankSnapshot)))
         self.assertEqual(snaps, [(0, 1), (0, 2), (0, 3), (ref, 1), (ref, 3)])
+        # MRK-173: hlavní účet ve wot_vehicle_mastery (unikát tank_id), další účty ve wot_account_mastery
+        tables = self.q(lambda db: (sorted((r.account_ref, r.tank_id) for r in db.query(WotVehicleMastery)),
+                                    sorted((r.account_ref, r.tank_id) for r in db.query(WotAccountMastery))))
+        self.assertEqual(tables, ([(0, 1), (0, 2), (0, 3)], [(ref, 1), (ref, 3)]))
 
     def test_add_validates(self):
         cases = [("x", "invalid_nickname"), ("tester_1", "duplicate"), ("Nikdo_Takovy", "not_found")]
@@ -143,7 +147,7 @@ class ReadAndRemoveTestCase(AccountsBase):
             self.assertNotIn(secret, body)
         self.assertEqual(self.client.delete(f"/wot/accounts/{ref}").status_code, 200)
         self.assertEqual(self.client.delete(f"/wot/accounts/{ref}").status_code, 404)
-        left = self.q(lambda db: (db.query(WotVehicleMastery).filter_by(account_ref=ref).count(),
+        left = self.q(lambda db: (db.query(WotAccountMastery).filter_by(account_ref=ref).count(),
                                   db.query(WotTankSnapshot).filter_by(account_ref=ref).count(),
                                   db.query(WotVehicleMastery).count()))
         self.assertEqual(left, (0, 0, 3))
@@ -211,5 +215,5 @@ class CrossAccountDedupTestCase(AccountsBase):
         self.clock[0] = NOW + timedelta(hours=1)
         self.api.marks2[3] = 4
         self.q(lambda db: (svc.sync_all(db, wg.client(), now=self.clock[0], force=True), db.commit()))
-        row = self.q(lambda db: db.query(WotVehicleMastery).filter_by(account_ref=ref, tank_id=3).one())
+        row = self.q(lambda db: db.query(WotAccountMastery).filter_by(account_ref=ref, tank_id=3).one())
         self.assertEqual(row.ace_milestone_id, mid, "M druhého účtu se připojí k jeho vlastnímu replayi")
