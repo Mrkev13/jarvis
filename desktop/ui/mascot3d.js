@@ -121,9 +121,26 @@ async function build(renderer) {
   };
   const halos = [halo(node("Reactor"), 0.62, 0.45), ...eyes.map((e) => halo(e.eye, 0.26, 0.4))];
 
-  // kamera: drak celý v záběru, kousek místa nad hlavou na ukazatele výrazu
-  scene.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(pivot);
+  const mixer = new THREE.AnimationMixer(root);
+  const actions = {};
+  for (const [mood, name] of Object.entries(CLIP_FOR_MOOD)) {
+    const clip = gltf.animations.find((c) => c.name === name);
+    if (!clip) throw new Error(`model bez klipu ${name}`);
+    actions[mood] = mixer.clipAction(clip);
+  }
+
+  // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu), nad hlavou místo na ukazatele
+  const box = new THREE.Box3();
+  const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
+  for (const [mood, action] of Object.entries(actions)) {
+    mixer.stopAllAction();
+    action.play();
+    mixer.setTime(0);
+    scene.updateMatrixWorld(true);
+    box.union(new THREE.Box3().setFromObject(pivot));
+    if (mood === "sleep") new THREE.Box3().setFromObject(head).getCenter(sleepHead);
+  }
+  mixer.stopAllAction();
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const camera = new THREE.PerspectiveCamera(24, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
@@ -186,15 +203,9 @@ async function build(renderer) {
     z.position.set(i * 0.12, i * 0.13, 0);
     zzz.add(z);
   });
-  signs.add(dots, bang, zzz);
-
-  const mixer = new THREE.AnimationMixer(root);
-  const actions = {};
-  for (const [mood, name] of Object.entries(CLIP_FOR_MOOD)) {
-    const clip = gltf.animations.find((c) => c.name === name);
-    if (!clip) throw new Error(`model bez klipu ${name}`);
-    actions[mood] = mixer.clipAction(clip);
-  }
+  signs.add(dots, bang);
+  zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
+  scene.add(zzz);
 
   return { scene, camera, mixer, actions, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }

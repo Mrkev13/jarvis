@@ -66,11 +66,11 @@ function wingPose(from, to, k, breath = 0) {
  * Společná kostra postoje: trup (náklon a výška), přední nohy kompenzují náklon trupu, aby tlapy zůstaly na zemi,
  * krk a hlava, ocas jako vlna od kořene. Všechny funkce dostanou fázi p.
  */
-function posture({ body = zero, lift = () => 0, neck = zero, head = zero, jaw = () => 0, tail = () => [0, 0, 0], chest = one, core = one, extra = {} }) {
+function posture({ body = zero, lift = () => 0, slide = () => 0, arms = () => 0, plant = true, neck = zero, head = zero, jaw = () => 0, tail = () => [0, 0, 0], chest = one, core = one, extra = {} }) {
   const rot = {
     Body: (p) => body(p),
-    Arm_L: (p) => [-body(p)[0], 0, 0],
-    Arm_R: (p) => [-body(p)[0], 0, 0],
+    Arm_L: (p) => [-body(p)[0] + arms(p), 0, 0],
+    Arm_R: (p) => [-body(p)[0] + arms(p), 0, 0],
     Neck: neck,
     Head: head,
     Jaw: (p) => [jaw(p), 0, 0],
@@ -82,7 +82,11 @@ function posture({ body = zero, lift = () => 0, neck = zero, head = zero, jaw = 
   return {
     rot,
     // trup se zvedá/sesouvá, přední nohy to vyrovnají, aby tlapy zůstaly na zemi
-    pos: { Body: (p) => [0, lift(p), 0], Arm_L: (p) => [0, -Math.min(0, lift(p)), 0], Arm_R: (p) => [0, -Math.min(0, lift(p)), 0] },
+    pos: {
+      Body: (p) => [0, lift(p), slide(p)],
+      Arm_L: (p) => [0, plant ? -Math.min(0, lift(p)) : 0, 0],
+      Arm_R: (p) => [0, plant ? -Math.min(0, lift(p)) : 0, 0],
+    },
     scale: { Chest: chest, Reactor_Core: core },
   };
 }
@@ -107,18 +111,21 @@ function idle(root) {
   });
 }
 
-/** Thinking: hlava nakloněná na stranu a mírně vzhůru („přemýšlím“), krk vpřed, ocas ťuká špičkou, reaktor pulzuje rychleji. */
+/** Thinking: hlava výrazně nakloněná na stranu a vzhůru, bližší přední tlapa zvednutá („hmm“), krk vpřed, ocas ťuká špičkou, reaktor pulzuje rychleji. */
 function thinking(root) {
   const br = (p) => Math.sin(p * TAU * 2); // 2 s na nádech
+  const tap = (p) => Math.max(0, Math.sin(p * TAU * 2)) ** 2; // tlapa u brady lehce poklepává
   return makeClip(root, "Thinking", 4, {
     ...posture({
-      body: () => [0.04, 0, 0],
+      body: () => [0.05, 0, 0],
       lift: (p) => 0.006 * br(p),
-      neck: (p) => [0.08, 0.1 + 0.03 * Math.sin(p * TAU), 0.05],
-      head: (p) => [-0.12 + 0.03 * Math.sin(p * TAU), 0.18 + 0.05 * Math.sin(p * TAU), 0.3 + 0.04 * Math.sin(p * TAU * 2)],
+      neck: (p) => [0.1, 0.2 + 0.04 * Math.sin(p * TAU), 0.08],
+      head: (p) => [-0.2 + 0.03 * Math.sin(p * TAU), 0.22 + 0.06 * Math.sin(p * TAU), 0.45 + 0.05 * Math.sin(p * TAU * 2)],
       tail: (p, i) => [i >= 7 ? -0.12 * Math.max(0, Math.sin(p * TAU * 4)) : 0, 0.03 + i * 0.006 + 0.02 * Math.sin(p * TAU - i * 0.5), 0],
       chest: (p) => breathScale(br(p), 0.8),
       core: (p) => pulse(1 + 0.16 * Math.sin(p * TAU * 4)), // 1 Hz – zřetelně rychlejší než v klidu
+      // bližší přední tlapa zvednutá nad zem a lehce poklepává („hmm“)
+      extra: { Arm_L: (p) => [-0.05 - 0.32 - 0.06 * tap(p), 0.08, -0.04] },
     }),
     wings: (p) => wingPose("folded", "half", 0.08, 0.02 * br(p)),
   });
@@ -177,22 +184,29 @@ function error(root) {
   });
 }
 
-/** Sleep: hlava sklopená k hrudi a stočená stranou, trup sesunutý, křídla pevně přitisknutá, ocas přitažený, pomalý hluboký dech. */
+/** Sleep: lehne si jako sfinga – trup k zemi, přední tlapy natažené vpřed, hlava položená na nich, křídla pevně
+ *  složená, ocas stočený kolem těla; pomalý hluboký dech. */
 function sleep(root) {
   const br = (p) => Math.sin(p * TAU * 2); // 5 s na nádech
+  const P = SLEEP_POSE;
   return makeClip(root, "Sleep", 10, {
     ...posture({
-      body: () => [0.16, 0, 0],
-      lift: (p) => -0.045 + 0.012 * br(p),
-      neck: (p) => [0.45 + 0.03 * br(p), -0.7, 0.1], // krk dolů a stočený stranou k divákovi
-      head: (p) => [0.15 + 0.02 * br(p), -0.25, 0.38], // hlava opřená nakřivo, zavřené oči vidět
-      tail: (p, i) => [0, 0.05 + 0.01 * Math.sin(p * TAU - i * 0.4), 0],
-      chest: (p) => breathScale(br(p), 1.6),
+      body: () => [P.body, 0, 0],
+      lift: (p) => P.lift + 0.008 * br(p),
+      arms: () => P.arms,
+      slide: () => P.slide,
+      plant: false,
+      neck: (p) => [P.neck + 0.015 * br(p), -0.08, 0],
+      head: (p) => [P.head + 0.01 * br(p), -0.2, 0.12],
+      tail: (p, i) => [0, P.tail + 0.008 * Math.sin(p * TAU - i * 0.4), 0],
+      chest: (p) => breathScale(br(p), 1.4),
       core: (p) => pulse(0.9 + 0.08 * br(p)),
     }),
-    wings: (p) => ({ ...WING_POSES.folded, roll: WING_POSES.folded.roll - 0.06, hand: WING_POSES.folded.hand - 0.15, lift: WING_POSES.folded.lift + 0.015 * br(p) }),
+    // trup je nakloněný vpřed – křídla se o stejný úhel sklopí, aby dál ležela podél zad
+    wings: (p) => ({ ...WING_POSES.folded, roll: WING_POSES.folded.roll - 0.06, hand: WING_POSES.folded.hand - 0.15, lift: WING_POSES.folded.lift - P.body + 0.012 * br(p) }),
   });
 }
+export const SLEEP_POSE = { body: 0.72, lift: -0.12, slide: -0.3, arms: -1.25, neck: 1.1, head: -1.45, tail: 0.1 };
 
 /** Názvy klipů podle výrazu z mascot.rs (data-mood). */
 export const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };

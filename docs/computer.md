@@ -208,11 +208,14 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
     `_Open/_Happy/_Closed`), `Wing_L/R` (+ `_Hand`), `Arm_L/R`, `Hips`, `Tail_01…10`.
   - Klipy v GLB (`desktop/scripts/dragon/animations.mjs`), každý stav má vlastní postoj:
     - `Idle`: sedí uvolněně, dýchá, pohupuje hlavou, líně vlní ocasem;
-    - `Thinking`: hlava nakloněná na stranu, ocas ťuká špičkou, reaktor pulzuje rychleji, tečky;
+    - `Thinking`: hlava výrazně nakloněná na stranu, jedna tlapa zvednutá k hrudi a poklepává, ocas ťuká špičkou,
+      reaktor pulzuje rychleji, tečky;
     - `Success`: narovná se, hruď ven, hlava nahoru, křídla se pootevřou, oči ^^, zeleně;
     - `Warning`: hlava vysoko, křídla napůl roztažená, ocas napjatý, vykřičník, žlutě;
     - `Error`: přikrčený, napjatý, hlava sklopená vpřed, ocas se cuká, oranžovo-červeně;
-    - `Sleep` (Jarvis pozastavený): hlava sklopená a stočená stranou, zavřené oči, tlumené světlo, pomalý dech, „z z“.
+    - `Sleep` (Jarvis pozastavený): leží jako sfinga, hlava na předních tlapách, křídla složená na zádech, zavřené
+      oči, tlumené světlo, pomalý dech, „z z“ stoupají od hlavy.
+  - Výchozí velikost 160 × 160 px (okno 170 × 250 i s bublinou); kamera zabírá obálku všech postojů.
   - Změna stavu = prolnutí postojů (0,9 s) a barvy. Mrkání, výraz očí a sledování kurzoru přidává runtime
     (`desktop/ui/mascot3d.js`). Ve hře se schová (viz výše).
   - Výkon: v klidu 15 snímků/s, ve spánku 8, při přechodu a pod kurzorem 30; smyčka se mezi snímky neprobouzí

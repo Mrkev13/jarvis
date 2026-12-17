@@ -1,8 +1,8 @@
-/* MRK-17, MRK-175: postavička na průhledném okně (150 × 236; nahoře místo na delší bublinu ranního pozdravu MRK-163). Barvy výrazů stejné jako JarvisEyes v Hubu. */
+/* MRK-17, MRK-175: postavička na průhledném okně (170 × 250, MRK-178; nahoře místo na delší bublinu ranního pozdravu MRK-163). Barvy výrazů stejné jako JarvisEyes v Hubu. */
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none;
   font-family: "Segoe UI", system-ui, sans-serif; }
 body { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
-.bubble { box-sizing: border-box; max-width: 146px; margin: 0 0 4px; padding: 6px 8px; border-radius: 10px;
+.bubble { box-sizing: border-box; max-width: 166px; margin: 0 0 4px; padding: 6px 8px; border-radius: 10px;
   background: rgba(5, 9, 17, .92); border: 1px solid rgba(46, 220, 255, .45); color: #e6edf7; font-size: 11.5px;
   line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
 .bubble[hidden] { display: none; }
@@ -11,8 +11,8 @@ body { display: flex; flex-direction: column; justify-content: flex-end; align-i
   cursor: pointer; border-radius: 50%; --c: #2edcff; }
 .jarvis:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
 .jarvis img, .jarvis .eyes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-/* MRK-175: 3D model (canvas) – větší plocha pro hlavu i tělo; SVG se skryje, až WebGL naběhne */
-.jarvis.has-3d { width: 140px; height: 150px; border-radius: 40%; animation: none; }
+/* MRK-175: 3D model (canvas) – větší plocha pro celého draka (MRK-178: 160 px); SVG se skryje, až WebGL naběhne */
+.jarvis.has-3d { width: 160px; height: 160px; border-radius: 40%; animation: none; }
 .jarvis .model { display: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .jarvis.has-3d .model { display: block; }
 .jarvis.has-3d img, .jarvis.has-3d .eyes { display: none; }
