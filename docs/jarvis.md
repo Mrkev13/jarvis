@@ -42,3 +42,25 @@ Hotové profily: Výchozí, Profesionální, Hravý, Tichý; cokoli jiného je �
 - `DELETE /jarvis/personality` – obnovit výchozí (řádek zmizí, zapíše se do Aktivity).
 - `GET /device/agent/personality` – profil pro agenta na PC (token zařízení). Agent si ho drží v lokální cache;
   když Hub nejde, platí poslední známý profil, bez něj výchozí (MRK-185).
+
+## Osobnost v chování draka (MRK-185)
+
+Drak na PC se podle profilu chová jinak – jen řečí těla, bez textu. Logika je v `desktop/ui/dragon-behavior.js`
+(čisté funkce, testy v `desktop/scripts/dragon/dragon.test.mjs`), runtime v `desktop/ui/mascot3d.js`.
+
+| Vlastnost | Co dělá s drakem |
+| --- | --- |
+| Samostatnost | pauza mezi klidovými akcemi: výchozí 85 = 20–60 s, 0 = 80–240 s, 100 = 15–45 s |
+| Zvědavost | častěji se rozhlíží a kontroluje křídlo; hlava ochotněji sleduje kurzor |
+| Hravost | častěji vrtí ocasem, protahuje se a otřepe; po kliknutí občas ještě zavrtí ocasem (nad 50) |
+| Expresivita | velikost pohybu klidových akcí – klip se míchá s klidovou smyčkou (0 = 55 %, 45 = 90 %, 100 = plný) |
+
+- **Vzácné akce:** otřepání má malou váhu i strop, ve výchozím profilu < 12 % akcí.
+- **Ochrana před opakováním:** žádná z posledních tří akcí se hned nezopakuje.
+- **Náhled:** po změně profilu v Hubu (agent se ptá jednou za minutu) drak předvede akci, kterou nový profil
+  zvýhodňuje nejvíc – jen v klidu, ne při omezeném pohybu.
+- **Cache a fallback:** agent (`desktop/agent-core/src/personality.rs`) si poslední profil uloží do nastavení
+  (`personality` v `jarvis-agent.json`). Bez Hubu platí cache, bez ní výchozí profil. Hodnoty mimo 0–100 se ořežou.
+- **Přednost výrazu:** klidové akce běží jen ve výrazu „idle“. Přemýšlení, varování, chyba ani spánek se osobností
+  nemění a změna výrazu přeruší i rozběhnutý náhled.
+- Sarkasmus a upovídanost se týkají bublin (MRK-186), drak je zatím jen přenáší.
