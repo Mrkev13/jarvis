@@ -2458,7 +2458,9 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   // oblíbení
   await replayRow(page, 3).getByRole("button", { name: "Oblíbit replay: Leopard 1" }).click();
   await settle(page, 600);
-  check("replaye: oblíbení přepne značku (aria-pressed)", (await replayRow(page, 3).getByTestId("replay-favorite").count()) === 1 && (await replayRow(page, 3).getByRole("button", { name: "Zrušit oblíbení: Leopard 1" }).getAttribute("aria-pressed")) === "true");
+  // na pomalém runneru (CI #152) nestačilo pevných 600 ms – počkat na stav, ne na čas
+  check("replaye: oblíbení přepne značku (aria-pressed)", await eventually(async () => (await replayRow(page, 3).getByTestId("replay-favorite").count()) === 1
+    && (await replayRow(page, 3).getByRole("button", { name: "Zrušit oblíbení: Leopard 1" }).getAttribute("aria-pressed").catch(() => null)) === "true", 5000));
 
   // upload: neplatný soubor, pak replay → kontrola údajů → uložení
   const input = page.getByTestId("replay-file-input");
@@ -4277,8 +4279,15 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`počítač ${label}: replaye z PC (MRK-158)`, /zatím 3/.test(await card.locator("[data-device-replays]").innerText().catch(() => "")));
     check(`počítač ${label}: 4 aplikace ke spuštění`, (await card.locator("[data-launch]").count()) === 4);
     check(`počítač ${label}: napájení + časovač`, (await card.locator("[data-power]").count()) === 3 && (await card.locator("[data-power-delay] option").count()) === 6);
+    // MRK-164: čas v aplikacích – dnes, týden, 7 pruhů po dnech
+    const time = page.locator("[data-app-time]");
+    check(`počítač ${label}: čas v aplikacích (MRK-164)`, /1 h 50 min/.test(await time.locator("[data-app-time-today]").innerText().catch(() => ""))
+      && /6 h 50 min/.test(await time.locator("[data-app-time-week]").innerText().catch(() => ""))
+      && (await time.locator("[data-app-time-days] li").count()) === 7
+      && /World of Tanks 5 h 25 min/.test(await time.locator("[data-app-time-apps]").innerText().catch(() => "")));
     check(`počítač ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
     await page.screenshot({ path: `${OUT}computer-${label}.png`, fullPage: true });
+    await time.screenshot({ path: `${OUT}computer-app-time-${label}.png` }).catch(() => undefined);
     if (w > 500) {
       // spuštění aplikace → odesláno, za chvíli „Hotovo“ v posledních příkazech
       await card.locator('[data-launch="steam"]').click();

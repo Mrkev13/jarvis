@@ -110,6 +110,32 @@ export function replaysLabel(s: DeviceStatus | null | undefined): string | null 
   return n ? `Nové replaye z WoT se nahrávají do knihovny · zatím ${n}.` : "Nové replaye z WoT se po bitvě samy nahrají do knihovny.";
 }
 
+/** MRK-164: čas v aplikacích z PC (`GET /devices` → `app_time`), počítá backend z intervalů heartbeatu. */
+export type AppTimeApp = { name: string; minutes: number };
+export type AppTimeBlock = { minutes: number; apps: AppTimeApp[] };
+export type AppTime = { days: (AppTimeBlock & { date: string })[]; today: AppTimeBlock; week: AppTimeBlock };
+
+/** „45 min“, „1 h“, „2 h 10 min“ (stejně jako backend `app_time.duration_label`). */
+export function durationLabel(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  const h = Math.floor(m / 60);
+  if (!h) return `${m} min`;
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
+/** „po 14. 12.“ – krátký popisek dne z ISO data (bez posunu časové zóny). */
+export function shortDayLabel(isoDate: string): string {
+  const [y, mo, d] = isoDate.split("-").map(Number);
+  const wd = ["ne", "po", "út", "st", "čt", "pá", "so"][new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
+  return `${wd} ${d}. ${mo}.`;
+}
+
+/** Podíl dne vůči nejdelšímu dni (0–1) pro šířku pruhu. */
+export function dayShares(days: AppTime["days"]): number[] {
+  const max = Math.max(0, ...days.map((d) => d.minutes));
+  return days.map((d) => (max > 0 ? d.minutes / max : 0));
+}
+
 /**
  * MRK-167: rychlá akce ze zkratky na ploše telefonu (`/devices?akce=zamknout|wot`). Nic se nepošle samo – stránka
  * ukáže potvrzovací dialog. PC: první online, jinak první spárované. WoT: aplikace `wot`, jinak podle názvu.
