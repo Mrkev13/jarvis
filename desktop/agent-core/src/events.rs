@@ -1,0 +1,279 @@
+//! MRK-181: události Hubu pro draka (termíny, návyky, M-ko, čas ve hrách, provoz). Hub je počítá deterministicky
+//! a bez stavu (`GET /device/agent/events`); agent si pamatuje, co už ukázal, a ukazuje je po jedné, až je bublina
+//! volná a PC není ve hře / na celé obrazovce. Každá událost se ukáže jen jednou (i přes restart – `seen` je v
+//! nastavení agenta).
+
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
+use crate::client::ApiError;
+
+/// Jak často se ptát Hubu.
+pub const CHECK_EVERY: u64 = 60;
+/// Po chybě (Hub nedostupný) později – drak bez událostí žije dál.
+pub const RETRY_AFTER_ERROR: u64 = 180;
+/// Jak dlouho drží bublina jednu událost (s) – další přijde až potom.
+pub const SHOW_SECONDS: u64 = 20;
+/// Kolik ukázaných id si agent pamatuje (id nesou datum, starší vypadnou samy).
+pub const SEEN_MAX: usize = 100;
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct HubEvent {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub mood: String,
+    pub text: String,
+    #[serde(default)]
+    pub priority: i32,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct EventsResponse {
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub events: Vec<HubEvent>,
+}
+
+/// Načtení událostí z Hubu (oddělené od `HubApi`, ať testy smyčky nic nového nepotřebují).
+pub trait EventsApi {
+    fn events(&self) -> Result<EventsResponse, ApiError>;
+}
+
+/// Jak se drak tváří u události: klidně, radostně, nebo ve střehu (warning).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Calm,
+    Joy,
+    Alert,
+}
+
+impl Tone {
+    fn parse(mood: &str) -> Self {
+        match mood {
+            "success" => Tone::Joy,
+            "warning" | "error" => Tone::Alert,
+            _ => Tone::Calm,
+        }
+    }
+}
+
+/// Událost, kterou drak právě ukazuje (`at` = kdy se objevila, unix s).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Notice {
+    pub id: String,
+    pub text: String,
+    pub tone: Tone,
+    pub at: u64,
+}
+
+impl Notice {
+    pub fn fresh(&self, now_unix: u64) -> bool {
+        now_unix.saturating_sub(self.at) < SHOW_SECONDS
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct EventTracker {
+    next_try: u64,
+    /// poslední odpověď Hubu (nejvyšší priorita první); co Hub přestal posílat, už neplatí
+    pending: Vec<HubEvent>,
+    seen: VecDeque<String>,
+}
+
+impl EventTracker {
+    /// `seen` = id už ukázaných událostí z nastavení agenta.
+    pub fn new(seen: &[String]) -> Self {
+        EventTracker {
+            seen: seen.iter().rev().take(SEEN_MAX).rev().cloned().collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Zeptá se Hubu, pokud je čas. Chyba nic nemaže – počká a zkusí to znovu.
+    pub fn poll(&mut self, api: &dyn EventsApi, now_unix: u64) -> Result<(), ApiError> {
+        if now_unix < self.next_try {
+            return Ok(());
+        }
+        match api.events() {
+            Err(e) => {
+                self.next_try = now_unix + RETRY_AFTER_ERROR;
+                Err(e)
+            }
+            Ok(r) => {
+                self.next_try = now_unix + CHECK_EVERY;
+                let mut events: Vec<HubEvent> = r
+                    .events
+                    .into_iter()
+                    .filter(|e| !e.id.is_empty() && !e.text.trim().is_empty())
+                    .collect();
+                events.sort_by_key(|e| std::cmp::Reverse(e.priority));
+                self.pending = events;
+                Ok(())
+            }
+        }
+    }
+
+    /// Další událost k ukázání, jen když je bublina volná (`free`): nejvyšší priorita, kterou drak ještě neukázal.
+    /// Vrátí ji jednou a zapamatuje si ji.
+    pub fn next(&mut self, free: bool, now_unix: u64) -> Option<Notice> {
+        if !free {
+            return None;
+        }
+        let pos = self
+            .pending
+            .iter()
+            .position(|e| !self.seen.contains(&e.id))?;
+        let e = self.pending.remove(pos);
+        self.seen.push_back(e.id.clone());
+        while self.seen.len() > SEEN_MAX {
+            self.seen.pop_front();
+        }
+        Some(Notice {
+            id: e.id,
+            text: e.text,
+            tone: Tone::parse(&e.mood),
+            at: now_unix,
+        })
+    }
+
+    /// Co uložit do nastavení (přežije restart).
+    pub fn seen(&self) -> Vec<String> {
+        self.seen.iter().cloned().collect()
+    }
+
+    /// Po spárování / změně relace se zeptat hned.
+    pub fn reset(&mut self) {
+        self.next_try = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct FakeHub {
+        answer: RefCell<Result<EventsResponse, ApiError>>,
+        calls: Cell<u32>,
+    }
+
+    impl EventsApi for FakeHub {
+        fn events(&self) -> Result<EventsResponse, ApiError> {
+            self.calls.set(self.calls.get() + 1);
+            self.answer.borrow().clone()
+        }
+    }
+
+    fn ev(id: &str, mood: &str, priority: i32) -> HubEvent {
+        HubEvent {
+            id: id.into(),
+            kind: "x".into(),
+            mood: mood.into(),
+            text: format!("text {id}"),
+            priority,
+        }
+    }
+
+    fn hub(events: Vec<HubEvent>) -> FakeHub {
+        FakeHub {
+            answer: RefCell::new(Ok(EventsResponse {
+                date: "2026-12-17".into(),
+                events,
+            })),
+            calls: Cell::new(0),
+        }
+    }
+
+    #[test]
+    fn shows_each_event_once_by_priority() {
+        let api = hub(vec![ev("habits:1", "idle", 40), ev("ops:3", "warning", 90)]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 100).unwrap();
+        let first = t.next(true, 100).unwrap();
+        assert_eq!((first.id.as_str(), first.tone), ("ops:3", Tone::Alert));
+        assert!(first.fresh(100 + SHOW_SECONDS - 1));
+        assert!(!first.fresh(100 + SHOW_SECONDS));
+        assert_eq!(t.next(true, 120).unwrap().id, "habits:1");
+        assert_eq!(t.next(true, 140), None);
+        // Hub dál posílá totéž – nic se neopakuje
+        t.poll(&api, 100 + CHECK_EVERY).unwrap();
+        assert_eq!(t.next(true, 200), None);
+        assert_eq!(t.seen(), vec!["ops:3".to_string(), "habits:1".to_string()]);
+    }
+
+    #[test]
+    fn waits_while_bubble_busy_or_fullscreen() {
+        let api = hub(vec![ev("mastery:7", "success", 50)]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        assert_eq!(t.next(false, 0), None, "obsazeno – počká");
+        let n = t.next(true, 30).unwrap();
+        assert_eq!((n.tone, n.at), (Tone::Joy, 30));
+    }
+
+    #[test]
+    fn stale_events_drop_and_seen_survives_restart() {
+        let api = hub(vec![ev("soon:a:15", "idle", 60)]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        *api.answer.borrow_mut() = Ok(EventsResponse {
+            date: String::new(),
+            events: vec![],
+        });
+        t.poll(&api, CHECK_EVERY).unwrap();
+        assert_eq!(
+            t.next(true, CHECK_EVERY),
+            None,
+            "termín, který Hub už neposílá, se neukáže"
+        );
+
+        let mut restarted = EventTracker::new(&["soon:a:15".to_string()]);
+        let api = hub(vec![
+            ev("soon:a:15", "idle", 60),
+            ev("soon:a:5", "warning", 80),
+        ]);
+        restarted.poll(&api, 0).unwrap();
+        assert_eq!(restarted.next(true, 0).unwrap().id, "soon:a:5");
+        assert_eq!(restarted.next(true, 20), None);
+    }
+
+    #[test]
+    fn polls_on_schedule_and_backs_off_after_error() {
+        let api = hub(vec![]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        t.poll(&api, CHECK_EVERY - 1).unwrap();
+        assert_eq!(api.calls.get(), 1);
+        *api.answer.borrow_mut() = Err(ApiError::Network("x".into()));
+        assert!(t.poll(&api, CHECK_EVERY).is_err());
+        t.poll(&api, CHECK_EVERY + RETRY_AFTER_ERROR - 1).unwrap();
+        assert_eq!(api.calls.get(), 2);
+        t.reset();
+        let _ = t.poll(&api, CHECK_EVERY + 1);
+        assert_eq!(api.calls.get(), 3);
+    }
+
+    #[test]
+    fn seen_is_bounded_and_bad_events_ignored() {
+        let many: Vec<String> = (0..SEEN_MAX + 20).map(|i| format!("e{i}")).collect();
+        let t = EventTracker::new(&many);
+        assert_eq!(t.seen().len(), SEEN_MAX);
+        assert_eq!(t.seen()[0], "e20", "drží nejnovější");
+        let mut empty = ev("", "idle", 10);
+        empty.text = "x".into();
+        let mut blank = ev("b", "idle", 10);
+        blank.text = "  ".into();
+        let api = hub(vec![empty, blank]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        assert_eq!(t.next(true, 0), None);
+        let json = r#"{"date":"2026-12-17","events":[{"id":"x","text":"Ahoj","extra":1}]}"#;
+        let r: EventsResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(r.events[0].priority, 0);
+    }
+}

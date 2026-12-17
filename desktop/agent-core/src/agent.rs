@@ -175,6 +175,8 @@ pub struct AgentState {
     pub pending_power: Option<(PowerAction, u64)>,
     /// MRK-163: ranní pozdrav (text, kdy se ukázal – unix s); bublina vydrží `mascot::GREETING_SECONDS`
     pub greeting: Option<(String, u64)>,
+    /// MRK-181: událost z Hubu, kterou drak právě ukazuje (bublina vydrží `events::SHOW_SECONDS`)
+    pub notice: Option<crate::events::Notice>,
     /// MRK-174: právě se instaluje nová verze (číslo verze) – postavička to ukáže v bublině
     pub updating: Option<String>,
     /// MRK-185: osobnost pro řeč těla draka (z Hubu / cache) a počítadlo změn – postavička po změně předvede náhled
