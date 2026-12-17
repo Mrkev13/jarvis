@@ -1010,6 +1010,16 @@ createServer(async (req, res) => {
   }
   if (url.pathname === "/wot/grinds/completed" && req.method === "GET") return respond(200, wotState.completed);
   // MRK-157: Počítač – stavová simulace spárovaného PC (tvar backend/modules/computer service.list_devices)
+  // MRK-167: stránka Stav serveru (veřejné /health)
+  if (url.pathname === "/health" && req.method === "GET") {
+    return respond(200, {
+      status: "healthy", checked_at: new Date().toISOString(), version: { version: "3.1.0", commit: "abc1234def" },
+      database: { status: "reachable" }, migrations: { status: "current", current: ["0037"], head: ["0037"] },
+      scheduler: { status: "running", backup_job_enabled: true, jobs: [] },
+      backup: { status: "fresh", state: "ok", last_attempt_status: "success", last_attempt_at: new Date(Date.now() - 6 * 3600e3).toISOString(),
+        last_success_at: new Date(Date.now() - 6 * 3600e3).toISOString(), age_seconds: 21600, max_age_seconds: 93600 },
+    });
+  }
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
   if (url.pathname === "/devices" && req.method === "GET") return respond(200, { devices: devicesView() }, 120);
   if (url.pathname === "/devices/pairing-code" && req.method === "POST") {

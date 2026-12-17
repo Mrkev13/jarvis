@@ -131,6 +131,15 @@ origin.
 
 - The manifest (`app/manifest.ts`, `/manifest.webmanifest`) has `id`/`scope`/`start_url` `/`, `standalone` display,
   and 192/512 px icons. The manifest, `sw.js` and icons are the only files the auth proxy serves without a session.
+- **Shortcuts (MRK-167):** long-press the installed app icon (Android Chrome; also desktop Chrome/Edge via
+  right-click; iOS has no manifest shortcuts) for:
+  - *Zamknout PC* → `/devices?akce=zamknout`;
+  - *Pusť WoT* → `/devices?akce=wot`;
+  - *Stav serveru* → `/server` (reads the public `/health`).
+
+  The PC actions never run on their own. The Počítač page shows a confirm dialog and removes `?akce=` from the URL
+  after confirming or cancelling, so a reload doesn't repeat the action. After installing, Android may need the app
+  re-added before new shortcuts show up.
 - **Install:**
   - desktop Chrome/Edge: the install icon in the address bar;
   - Android Chrome: menu → *Install app*;
