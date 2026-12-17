@@ -100,6 +100,12 @@ def devices_command_create(device_id: int, body: CommandBody):
         service.create_command(db, device_id, body.kind, body.payload, user_context="manual"))})
 
 
+@router.post("/{device_id}/wake")
+def devices_wake(device_id: int):
+    """MRK-161: zapnout PC přes Wake-on-LAN (tlačítko s potvrzením na stránce Počítač)."""
+    return _run(lambda db: {"ok": True, **service.wake_device(db, device_id, user_context="manual")})
+
+
 # ---------- agent (token zařízení) ----------
 
 

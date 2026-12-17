@@ -5,8 +5,8 @@ use std::sync::Mutex;
 
 use agent_core::agent::{Executor, PowerAction};
 use agent_core::config::AppEntry;
-use agent_core::protocol::{Disk, Status};
-use sysinfo::{Disks, ProcessesToUpdate, System};
+use agent_core::protocol::{wired_mac, Disk, NetIface, Status};
+use sysinfo::{Disks, Networks, ProcessesToUpdate, System};
 
 pub struct SystemExecutor {
     sys: Mutex<System>,
@@ -79,9 +79,22 @@ impl Executor for SystemExecutor {
             disks,
             running,
             uptime_minutes: Some(System::uptime() / 60),
-            ..Default::default() // stav replayů doplní smyčka agenta (Agent::replays)
+            wol_mac: wired_mac(&net_ifaces()), // MRK-161: Wake-on-LAN
+            ..Default::default()               // stav replayů doplní smyčka agenta (Agent::replays)
         }
     }
+}
+
+/// MRK-161: síťová rozhraní pro výběr kabelové síťovky (Wake-on-LAN).
+fn net_ifaces() -> Vec<NetIface> {
+    Networks::new_with_refreshed_list()
+        .iter()
+        .map(|(name, data)| NetIface {
+            name: name.clone(),
+            mac: data.mac_address().to_string(),
+            received: data.total_received(),
+        })
+        .collect()
 }
 
 pub fn detect_apps() -> Vec<AppEntry> {

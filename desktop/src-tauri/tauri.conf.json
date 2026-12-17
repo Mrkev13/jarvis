@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Jarvis pro PC",
-  "version": "0.1.0",
   "identifier": "cz.standahub.jarvis-agent",
   "build": {
     "frontendDist": "../ui"
@@ -58,6 +57,18 @@
         "languages": [
           "Czech"
         ]
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNCQTlCQjRBNEE3MkUzNEMKUldSTTQzSktTcnVwTzNRK0lVR2tocU9LUDZLZDUzK0pRWW1PTDR0ZGlaT1d6TlRxeUVhblBab3kK",
+      "endpoints": [
+        "https://github.com/Mrkev13/jarvis/releases/download/desktop-latest/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

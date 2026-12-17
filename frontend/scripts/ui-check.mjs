@@ -4342,6 +4342,7 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`počítač ${label}: replaye z PC (MRK-158)`, /zatím 3/.test(await card.locator("[data-device-replays]").innerText().catch(() => "")));
     check(`počítač ${label}: 4 aplikace ke spuštění`, (await card.locator("[data-launch]").count()) === 4);
     check(`počítač ${label}: napájení + časovač`, (await card.locator("[data-power]").count()) === 3 && (await card.locator("[data-power-delay] option").count()) === 6);
+    check(`počítač ${label}: online PC nemá Zapnout (MRK-161)`, (await card.locator("[data-power-wake]").count()) === 0);
     // MRK-164: čas v aplikacích – dnes, týden, 7 pruhů po dnech
     const time = page.locator("[data-app-time]");
     check(`počítač ${label}: čas v aplikacích (MRK-164)`, /1 h 50 min/.test(await time.locator("[data-app-time-today]").innerText().catch(() => ""))
@@ -4386,6 +4387,35 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`počítač ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
     await ctx.close();
   }
+}
+
+// ===== 44b. MRK-161: vypnuté PC – Zapnout přes Wake-on-LAN (potvrzení → budíček → PC se ohlásí) =====
+{
+  for (const [w, label] of [[1366, "desktop"], [390, "mobil"]]) {
+    await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
+    await fetch(`${MOCK}/__mock/devices/offline`).catch(() => undefined);
+    const { ctx, page, errors } = await open("/devices", { width: w, height: w < 500 ? 844 : 900 });
+    const card = page.locator("[data-device]");
+    await card.first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const wake = card.locator("[data-power-wake]");
+    check(`zapnutí ${label}: offline PC má Zapnout`, (await card.locator('[data-device-online="0"]').count()) === 1
+      && (await wake.count()) === 1 && await wake.isEnabled());
+    check(`zapnutí ${label}: vypnutí a zamknutí offline nejdou`, await card.locator('[data-power="shutdown"]').isDisabled());
+    check(`zapnutí ${label}: nápověda Wake-on-LAN`, /Wake-on-LAN/.test(await card.locator("[data-offline-hint]").innerText().catch(() => "")));
+    check(`zapnutí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await card.screenshot({ path: `${OUT}computer-wake-${label}.png` });
+    await wake.click();
+    const dialog = page.getByRole("dialog");
+    check(`zapnutí ${label}: chce potvrzení`, await eventually(async () => /Zapnout počítač „Herní PC“\?/.test(await dialog.innerText().catch(() => "")), 3000));
+    await page.waitForTimeout(400);
+    if (w > 500) await page.screenshot({ path: `${OUT}computer-wake-confirm.png` });
+    await dialog.getByRole("button", { name: "Zapnout" }).click();
+    check(`zapnutí ${label}: budíček odeslán`, await eventually(async () => /Budíček odeslán/.test(await page.locator("[data-computer-notice]").innerText().catch(() => "")), 4000));
+    check(`zapnutí ${label}: PC se ohlásilo`, await eventually(async () => (await card.locator('[data-device-online="1"]').count()) === 1, 6000));
+    check(`zapnutí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
 }
 
 // ===== 45. MRK-167: rychlé akce ze zkratek na ploše telefonu + Stav serveru =====

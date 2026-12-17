@@ -34,6 +34,8 @@ def context_computer(req: ContextRequest) -> list[str]:
         apps = {a["id"]: a["name"] for a in (d.apps or [])}
         running = [apps.get(a, a) for a in ((d.status or {}).get("running") or [])]
         state = "online" if service.is_online(d, now) else "offline"
+        if state == "offline" and service.wake_mac(d):
+            state = "offline (jde zapnout na dálku – manage_computer wake)"  # MRK-161
         parts = [f"Počítač „{short(d.name, 30)}“: {state}"]
         if running:
             parts.append("běží " + ", ".join(short(r, 25) for r in running[:5]))

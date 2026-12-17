@@ -22,7 +22,7 @@ import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { cx } from "@/lib/ui";
 import {
   DELAY_OPTIONS, POWER_LABELS, capitalize, quickAction, dayShares, durationLabel, shortDayLabel, type AppTime, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
-  runningNames, timeLabel, uptimeLabel, type Device, type PairingCode, type PowerAction,
+  offlineHint, runningNames, timeLabel, uptimeLabel, type Device, type PairingCode, type PowerAction,
 } from "./lib";
 
 type DevicesResponse = { devices: Device[]; app_time?: AppTime };
@@ -245,6 +245,7 @@ function DeviceCard({ device: d, onChanged, onNotice }: {
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<PowerAction | null>(null);
   const [revoke, setRevoke] = useState(false);
+  const [wake, setWake] = useState(false);
   const running = runningNames(d);
   const status = d.status;
 
@@ -263,6 +264,20 @@ function DeviceCard({ device: d, onChanged, onNotice }: {
 
   function power(action: PowerAction) {
     return send(`power-${action}`, "power", { action, delay_seconds: delay });
+  }
+
+  // MRK-161: Wake-on-LAN – není to příkaz ve frontě (vypnuté PC nic nevyzvedává), Hub rovnou pošle budíček
+  async function wakeUp() {
+    setBusy("wake");
+    try {
+      await apiJson(`/devices/${d.id}/wake`, { method: "POST" });
+      onNotice({ text: `Budíček odeslán. „${d.name}“ se obvykle ohlásí do minuty.`, ok: true });
+      onChanged();
+    } catch (e) {
+      onNotice({ text: errorMessage(e), ok: false });
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -328,6 +343,12 @@ function DeviceCard({ device: d, onChanged, onNotice }: {
       <section className="mt-5" aria-label="Napájení">
         <h3 className="text-sm font-medium text-ink">Napájení</h3>
         <div className="mt-2 flex flex-wrap items-center gap-2">
+          {!d.online ? (
+            <Button size="sm" variant="primary" disabled={!d.wake_ready || busy !== null} busy={busy === "wake"}
+              onClick={() => setWake(true)} data-power-wake="">
+              Zapnout
+            </Button>
+          ) : null}
           <label className="sr-only" htmlFor={`delay-${d.id}`}>Kdy</label>
           <select id={`delay-${d.id}`} className={cx(fieldClass, "w-full sm:w-44")} value={delay} onChange={(e) => setDelay(Number(e.target.value))} data-power-delay="">
             {DELAY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -343,7 +364,7 @@ function DeviceCard({ device: d, onChanged, onNotice }: {
             Zrušit časovač
           </Button>
         </div>
-        {!d.online ? <p className="mt-2 text-xs text-ink-muted">PC je offline – příkazy půjde poslat, až se aplikace zase ohlásí.</p> : null}
+        {offlineHint(d) ? <p className="mt-2 text-xs text-ink-muted" data-offline-hint="">{offlineHint(d)}</p> : null}
       </section>
 
       <section className="mt-5" aria-label="Poslední příkazy">
@@ -380,6 +401,14 @@ function DeviceCard({ device: d, onChanged, onNotice }: {
         danger={confirm === "shutdown"}
         onConfirm={() => { const a = confirm; setConfirm(null); if (a) void power(a); }}
         onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={wake}
+        title={`Zapnout počítač „${d.name}“?`}
+        message="Hub pošle do domácí sítě budíček (Wake-on-LAN). Když se PC do pár minut neohlásí, není Wake-on-LAN zapnuté v BIOSu nebo ve Windows."
+        confirmLabel="Zapnout"
+        onConfirm={() => { setWake(false); void wakeUp(); }}
+        onCancel={() => setWake(false)}
       />
       <ConfirmDialog
         open={revoke}
