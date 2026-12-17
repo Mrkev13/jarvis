@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capitalize, quickAction, codeMinutesLeft, dayShares, durationLabel, shortDayLabel, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
+import { capitalize, offlineHint, quickAction, codeMinutesLeft, dayShares, durationLabel, shortDayLabel, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
 
 const sp = (x) => x.replace(/\s/g, " ");
 
@@ -76,4 +76,11 @@ test("MRK-167: quick action from a phone shortcut", () => {
   assert.equal(byName.app.id, "tanky");
   const wot = quickAction("wot", [dev(1, true, [{ id: "wot", name: "World of Tanks" }])]);
   assert.equal(wot.title, "Spustit World of Tanks na „PC 1“?");
+});
+
+test("offline hint says whether the PC can be woken (MRK-161)", () => {
+  assert.equal(offlineHint({ online: true, wake_ready: true }), null);
+  assert.match(offlineHint({ online: false, wake_ready: true }), /Wake-on-LAN/);
+  assert.match(offlineHint({ online: false, wake_ready: false }), /kabelem/);
+  assert.match(offlineHint({ online: false }), /novou verzi/);
 });

@@ -310,7 +310,9 @@ function devicesInitial() {
     seq: 3,
     devices: [{
       id: 1, name: "Herní PC", platform: "windows", agent_version: "0.1.0", created_at: at(60 * 24), revoked: false,
+      wake_ready: true, offline: false, // MRK-161: /__mock/devices/offline přepne PC na vypnuté
       status: { cpu_percent: 14.5, ram_percent: 41.3, uptime_minutes: 185, running: ["wot"], replays_enabled: true, replays_uploaded: 3,
+        wol_mac: "A8:A1:59:12:34:56",
         disks: [{ name: "C:", free_gb: 120.5, total_gb: 476 }, { name: "D:", free_gb: 40, total_gb: 931 }] },
       apps: [{ id: "wot", name: "World of Tanks" }, { id: "wgc", name: "Wargaming Game Center" }, { id: "steam", name: "Steam" }, { id: "discord", name: "Discord" }],
       recent: [
@@ -345,7 +347,9 @@ function devicesView() {
       }
     }
   }
-  return devicesState.devices.filter((d) => !d.revoked).map((d) => ({ ...d, online: true, last_seen_at: now, recent: d.recent.slice(0, 5) }));
+  return devicesState.devices.filter((d) => !d.revoked).map(({ offline, ...d }) => ({
+    ...d, online: !offline, last_seen_at: offline ? new Date(Date.now() - 3 * 3600e3).toISOString() : now, recent: d.recent.slice(0, 5),
+  }));
 }
 
 function devicesCommand(d, kind, payload) {
@@ -1099,6 +1103,18 @@ createServer(async (req, res) => {
     });
   }
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
+  if (url.pathname === "/__mock/devices/offline") { devicesState.devices[0].offline = true; return respond(200, { ok: true }); }
+  {
+    // MRK-161: Wake-on-LAN – budíček; simulované PC se hned ohlásí (další GET /devices = online)
+    const m = url.pathname.match(/^\/devices\/(\d+)\/wake$/);
+    if (m && req.method === "POST") {
+      const d = devicesState.devices.find((x) => x.id === Number(m[1]) && !x.revoked);
+      if (!d) return respond(404, { detail: "Zařízení neexistuje nebo bylo odvoláno." });
+      if (!d.offline) return respond(409, { detail: `Počítač „${d.name}“ už je zapnutý.` });
+      d.offline = false;
+      return respond(200, { ok: true, device_id: d.id, name: d.name, sent_at: new Date().toISOString() }, 200);
+    }
+  }
   if (url.pathname === "/devices" && req.method === "GET") return respond(200, { devices: devicesView(), app_time: mockAppTime() }, 120);
   if (url.pathname === "/devices/pairing-code" && req.method === "POST") {
     return respond(200, { code: "K7PX-M2QA", expires_at: new Date(Date.now() + 10 * 60000).toISOString() }, 150);

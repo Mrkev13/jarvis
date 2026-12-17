@@ -5,6 +5,8 @@
   s časovačem / zrušit časovač). Resolver ověří zařízení, aplikaci a online stav a uloží přesný příkaz do plánu;
   potvrzení ho zařadí do fronty (`service.create_command`, user_context ai_confirm). Mezitím offline PC / zmizelá
   aplikace = StaleTarget.
+- `manage_computer` action `wake` (MRK-161) – zapnout vypnuté / uspané PC přes Wake-on-LAN. Resolver ověří, že PC
+  je offline a nahlásilo síťovku; potvrzení pošle budíček (`service.wake_device`, user_context ai_confirm).
 
 Model nikdy neposílá cestu ani argumenty – jen název / id aplikace, kterou PC samo nahlásilo.
 """
@@ -149,6 +151,8 @@ def propose_manage_computer(db: Session, action: str, app: str | None = None, de
     """Resolver toolu `manage_computer` (MRK-157)."""
     if action == "cancel_timer":
         return propose_cancel_computer_timer(db, device=device)
+    if action == "wake":
+        return propose_wake_computer(db, device=device)
     return propose_control_computer(db, action, app=app, delay_minutes=delay_minutes, device=device)
 
 
@@ -168,8 +172,30 @@ def propose_cancel_computer_timer(db: Session, device: str | None = None) -> dic
     }
 
 
+def propose_wake_computer(db: Session, device: str | None = None) -> dict:
+    """MRK-161: „zapni počítač“ – jen offline PC, které nahlásilo síťovku pro Wake-on-LAN."""
+    target = _pick_device(db, device)
+    if service.is_online(target, utc_now()):
+        raise MutationRefused("invalid_changes", f"Počítač „{target.name}“ už je zapnutý.")
+    if service.wake_mac(target) is None:
+        raise MutationRefused("not_found", f"Počítač „{target.name}“ zatím neumí zapnutí na dálku – potřebuje novou "
+                                           "verzi aplikace Jarvis pro PC a připojení kabelem.")
+    return {
+        "version": 1,
+        "kind": "computer_wake",
+        "device_id": target.id,
+        "device_name": target.name,
+        "preview": {"kind": "create", "entity": "computer_command", "title": f"Počítač „{target.name}“",
+                    "count": 1, "items": [{"label": "Zapnout (Wake-on-LAN)", "changes": []}],
+                    "warnings": ["PC se ohlásí obvykle do minuty. Když se neozve, Wake-on-LAN není zapnuté "
+                                 "v BIOSu nebo ve Windows."]},
+    }
+
+
 def execute_computer_command(plan: dict, user_context: str = "ai_confirm") -> dict:
     """Po potvrzení zařadí přesně příkaz z plánu. PC mezitím offline / odvolané / bez aplikace → StaleTarget."""
+    if isinstance(plan, dict) and plan.get("version") == 1 and plan.get("kind") == "computer_wake":
+        return _execute_wake(plan, user_context)
     if not isinstance(plan, dict) or plan.get("version") != 1 or plan.get("kind") != "computer_command":
         raise ValueError("Neplatný plán příkazu pro počítač")
     command = plan.get("command") or {}
@@ -183,6 +209,24 @@ def execute_computer_command(plan: dict, user_context: str = "ai_confirm") -> di
         db.commit()
         return {"command_id": cmd.id, "device": plan.get("device_name"), "label": service.command_label(
             cmd.kind, cmd.payload or {}, None), "note": "Příkaz odeslán – PC ho provede do pár sekund."}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _execute_wake(plan: dict, user_context: str) -> dict:
+    """MRK-161: po potvrzení pošle budíček. PC mezitím zapnuté / odvolané / budíček nejde odeslat → StaleTarget."""
+    db = SessionLocal()
+    try:
+        try:
+            sent = service.wake_device(db, int(plan["device_id"]), user_context=user_context)
+        except service.DeviceError as err:
+            raise StaleTarget(err.message) from None
+        db.commit()
+        return {"device": sent["name"], "label": "zapnout",
+                "note": "Budíček odeslán – PC se obvykle ohlásí do minuty."}
     except Exception:
         db.rollback()
         raise

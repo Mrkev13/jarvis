@@ -55,7 +55,7 @@ _WRITE_VERB_RE = re.compile(
     r"oznac|pamatuj|zapamatuj|poznamen|dopln|prepis|zvys|sniz|odecti|pricti|add\b|save\b|update\b|"
     r"smaz|odstran|vymaz|zrus|oprav|posun|presun|deaktiv|delete\b|pripomen(?:\b|te\b)|odloz|snooze\b|"
     # MRK-157: příkazy pro PC („pusť WoT", „vypni počítač za hodinu", „zamkni PC")
-    r"spust|pust\b|pustit\b|vypni\b|vypnout\b|uspi\b|uspat\b|zamkni\b|zamknout\b|zapni\b)"
+    r"spust|pust\b|pustit\b|vypni\b|vypnout\b|uspi\b|uspat\b|zamkni\b|zamknout\b|zapni\b|zapnout\b|probud|vzbud)"
 )
 # Phase B: úprava / mazání / dokončení EXISTUJÍCÍHO záznamu → modify_records (write_intent="mutate").
 _MUTATION_VERB_RE = re.compile(
@@ -75,7 +75,7 @@ _STATEMENT_RE = re.compile(
 )
 # MRK-157: příkaz pro PC („vypni počítač za hodinu", „pusť WoT") – zápis jen do oblasti Počítač („hodin" není práce,
 # „WoT" není grind). Bez tohoto slovesa (např. „zapiš 2 hodiny práce na počítači") se routing nemění.
-_PC_COMMAND_RE = re.compile(r"\b(spust|pust\b|pustit\b|vypni\b|vypnout\b|uspi\b|uspat\b|zamkni\b|zamknout\b|zapni\b)")
+_PC_COMMAND_RE = re.compile(r"\b(spust|pust\b|pustit\b|vypni\b|vypnout\b|uspi\b|uspat\b|zamkni\b|zamknout\b|zapni\b|zapnout\b|probud|vzbud)")
 _MEMORY_WRITE_RE = re.compile(r"\b(pamatuj|zapamatuj|uloz si|poznamenej si|zapis si)")
 _AMOUNT_RE = re.compile(r"\d[\d\s.,]*\s?(kc|czk|korun)\b")
 _QUESTION_START_RE = re.compile(

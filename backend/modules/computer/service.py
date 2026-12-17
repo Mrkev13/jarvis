@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from activity_service import log_activity
 from domain_events import ActivityProjection, append_domain_event
-from modules.computer import app_time
+from modules.computer import app_time, wol
 from modules.computer.models import COMMAND_KINDS, Device, DeviceCommand, DevicePairingCode
 from time_utils import utc_now
 
@@ -37,6 +37,7 @@ MAX_APPS = 50
 MAX_DISKS = 12
 MAX_DELAY_SECONDS = 4 * 3600
 POWER_ACTIONS = {"shutdown": "vypnout", "sleep": "uspat", "lock": "zamknout"}
+WAKE_COOLDOWN = timedelta(seconds=60)       # MRK-161: jeden budíček za minutu na PC
 PLATFORMS = ("windows",)
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # bez 0/O a 1/I
 CODE_LEN = 8
@@ -83,6 +84,8 @@ def device_dict(device: Device, now: datetime) -> dict:
         "created_at": _iso(device.created_at), "last_seen_at": _iso(device.last_seen_at),
         "revoked": device.revoked_at is not None, "online": is_online(device, now),
         "status": device.status or None, "apps": device.apps or [],
+        # MRK-161: PC nahlásilo MAC kabelové síťovky → jde zapnout přes Wake-on-LAN
+        "wake_ready": wake_mac(device) is not None,
     }
 
 
@@ -254,7 +257,9 @@ def sanitize_status(status: dict | None, app_ids: set[str]) -> dict:
             "disks": disks, "running": running, "uptime_minutes": int(uptime) if uptime is not None else None,
             # MRK-158: automatické nahrávání WoT replayů z PC (jen stav pro stránku Počítač)
             "replays_enabled": status.get("replays_enabled") is True,
-            "replays_uploaded": int(uploaded) if uploaded is not None else 0}
+            "replays_uploaded": int(uploaded) if uploaded is not None else 0,
+            # MRK-161: MAC kabelové síťovky pro Wake-on-LAN (jen platná unicast adresa, jinak None)
+            "wol_mac": wol.normalize_mac(status.get("wol_mac"))}
 
 
 def sanitize_apps(apps) -> list[dict]:
@@ -280,6 +285,44 @@ def heartbeat(db: Session, device: Device, status: dict | None, apps, agent_vers
     device.last_seen_at = now
     if agent_version:
         device.agent_version = _clean_text(agent_version, 40)
+
+
+# ---------- zapnutí přes Wake-on-LAN (MRK-161) ----------
+
+_last_wake: dict[int, datetime] = {}
+
+
+def wake_mac(device: Device) -> str | None:
+    return wol.normalize_mac((device.status or {}).get("wol_mac"))
+
+
+def wake_device(db: Session, device_id: int, *, user_context: str = "manual", now: datetime | None = None,
+                sender=None) -> dict:
+    """Pošle POTVRZENÝ budíček (tlačítko v Hubu / pending akce Jarvise). Není to příkaz ve frontě – vypnuté PC nic
+    nevyzvedává; o výsledku svědčí až první heartbeat. Audit jde do Aktivity ve stejné transakci; když se paket
+    nepodaří odeslat, transakce se vrátí (žádný záznam o budíčku, který neodešel)."""
+    now = now or utc_now()
+    device = get_device(db, device_id)
+    mac = wake_mac(device)
+    if mac is None:
+        raise DeviceError(409, f"Počítač „{device.name}“ zatím nenahlásil síťovou kartu pro Wake-on-LAN – "
+                               "potřebuje novou verzi aplikace Jarvis pro PC a připojení kabelem.")
+    if is_online(device, now):
+        raise DeviceError(409, f"Počítač „{device.name}“ už je zapnutý.")
+    last = _last_wake.get(device.id)
+    if last is not None and timedelta(0) <= now - last < WAKE_COOLDOWN:
+        raise DeviceError(429, "Budíček odešel před chvílí – PC se obvykle ohlásí do minuty.")
+    # každý budíček je samostatná akce – výchozí dedupe klíč (oblast+akce+zařízení+text) by další sloučil
+    log_activity(db, AREA, "wake_sent", f"Počítač „{device.name}“: zapnout (Wake-on-LAN)",
+                 entity_type="device", entity_id=device.id, user_context=_clean_text(user_context, 20) or None,
+                 dedupe_key=f"computer:wake:{device.id}:{secrets.token_hex(8)}")
+    db.flush()
+    try:
+        (sender or wol.send)(mac)
+    except (OSError, ValueError) as err:
+        raise DeviceError(502, f"Budíček se nepodařilo odeslat ({err}).") from None
+    _last_wake[device.id] = now
+    return {"device_id": device.id, "name": device.name, "sent_at": _iso(now)}
 
 
 # ---------- příkazy ----------

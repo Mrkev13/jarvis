@@ -91,6 +91,28 @@ Napájení běží přes časovač v aplikaci (okamžitá akce počká 3 s na na
   Instaluje NSIS v režimu passive a aplikace se po restartu spustí na pozadí (`resume_hidden`). Hub v tom roli nemá:
   aplikace stahuje jen z GitHub Releases a Hub jí nemůže podstrčit adresu ani soubor.
 
+## Zapnutí na dálku – Wake-on-LAN (MRK-161)
+
+Vypnuté nebo uspané PC jde zapnout z Hubu: stránka Počítač → **Zapnout** (s potvrzením), nebo Jarvis
+(„zapni počítač“ → `manage_computer` `wake` → pending akce → potvrzení).
+- **MAC:** aplikace Jarvis pro PC posílá v heartbeatu `status.wol_mac` – MAC kabelové síťovky (rozhraní „Ethernet…“,
+  bez virtuálních a Wi-Fi; `agent-core/src/protocol.rs` `wired_mac`). Hub ji jen ověří (`wol.normalize_mac`) a uloží
+  se stavem. Uživatel ani AI ji nezadávají. `wake_ready` v `GET /devices` = PC jde zapnout.
+- **Budíček:** `POST /devices/{id}/wake` (`service.wake_device`) – jen spárované, neodvolané a offline PC se známou MAC,
+  nejvýš jednou za minutu. Do Aktivity jde `wake_sent` ve stejné transakci; když paket neodejde, transakce se vrátí
+  (502). Není to příkaz ve frontě: vypnuté PC nic nevyzvedává, o výsledku svědčí až první heartbeat.
+- **Síť:** `modules/computer/wol.py` pošle magický paket (102 B) na `WOL_TARGET` (`host:port`, prázdné = broadcast
+  `255.255.255.255:9`). V produkci backend běží v Docker bridge síti, odkud broadcast do LAN sám neprojde. Dvě cesty:
+  1. **Směrovaný broadcast** (bez dalšího kontejneru): `WOL_TARGET=<broadcast LAN, např. 192.168.1.255>:9` a na serveru
+     `net.ipv4.conf.all.bc_forwarding=1` + totéž pro LAN rozhraní (trvale v `/etc/sysctl.d/`). Linux pak paket
+     z kontejneru do LAN pustí jako broadcast.
+  2. **Relay** `backend/scripts/wol_relay.py` v síti hostitele: přijme jen přesně tvarovaný magický paket (volitelně jen
+     MAC z `WOL_RELAY_ALLOWED_MACS`; neplatná položka = relay nenastartuje, `WOL_RELAY_CONFIG_INVALID`) a rozešle ho do LAN, nejvýš jednou za 10 s na MAC. Nemá DB ani tajemství.
+     `WOL_TARGET` pak míří na relay. Nasazení relay jako služby patří do produkční větve (`deploy/`).
+- **Předpoklady na PC:** Wake-on-LAN zapnuté v BIOSu/UEFI a ve Windows (Správce zařízení → síťová karta → Řízení
+  spotřeby: „Povolit tomuto zařízení probudit počítač“ + „Jen magický paket“; Upřesnit: „Wake on Magic Packet“).
+  U vypnutí (ne uspání) bývá potřeba vypnout Rychlé spuštění Windows. PC na kabelu, server ve stejné domácí síti.
+
 ## Stránka Počítač a Jarvis (MRK-157)
 
 - **Stránka `/devices`** (navigace „Počítač“ ve skupině Další, `frontend/modules/computer/`). Ukazuje:
