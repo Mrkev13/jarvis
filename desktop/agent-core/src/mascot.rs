@@ -20,6 +20,8 @@ pub enum Mood {
     Success,
     Warning,
     Error,
+    /// pozastaveno – postavička spí (MRK-178)
+    Sleep,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -110,7 +112,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
     }
     if paused {
         return MascotView {
-            mood: Mood::Idle,
+            mood: Mood::Sleep,
             bubble: None,
             title: "Jarvis – pozastaveno".into(),
         };
@@ -175,8 +177,8 @@ mod tests {
         );
         assert_eq!(
             view(&AgentState::default(), true, true, 0).mood,
-            Mood::Idle,
-            "pauza není chyba"
+            Mood::Sleep,
+            "pauza není chyba – postavička spí"
         );
     }
 

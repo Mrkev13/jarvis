@@ -22,9 +22,11 @@ body { display: flex; flex-direction: column; justify-content: flex-end; align-i
 .eyes g.dots { fill: var(--c); stroke: none; }
 .jarvis[data-mood="idle"] .m-idle, .jarvis[data-mood="thinking"] .m-thinking, .jarvis[data-mood="success"] .m-success,
 .jarvis[data-mood="warning"] .m-warning, .jarvis[data-mood="error"] .m-error { display: inline; }
+.jarvis[data-mood="sleep"] .m-idle { display: inline; } /* MRK-178: bez WebGL spí s klidnýma očima */
+.jarvis[data-mood="sleep"] img { opacity: .75; }
 .jarvis[data-mood="success"] { --c: #34d399; }
 .jarvis[data-mood="warning"] { --c: #fbbf24; }
-.jarvis[data-mood="error"] { --c: #fb7185; }
+.jarvis[data-mood="error"] { --c: #ff5a2e; }
 @media (prefers-reduced-motion: no-preference) {
   .jarvis { animation: float 4s ease-in-out infinite; }
   .jarvis[data-mood="idle"] .m-idle { animation: blink 6s infinite; transform-origin: 90px 84px; }
