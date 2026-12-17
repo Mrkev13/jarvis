@@ -19,6 +19,9 @@ from time_utils import local_day_bounds_utc, local_week_bounds_utc, today_local
 
 GAP = timedelta(minutes=2)
 DAYS = 7
+# MRK-171: aplikace, které NEJSOU hry – launchery a chat (agent je sám najde a často běží celý den na pozadí).
+# Hlídání hraní před zkouškou jejich čas nepočítá; souhrn „Čas v aplikacích“ je ukazuje dál.
+NON_GAME_APP_IDS = frozenset({"discord", "steam", "wgc", "epic", "battlenet", "spotify"})
 
 
 def track(db: Session, device: Device, running: list[str], apps: list[dict], now: datetime) -> None:
@@ -58,8 +61,9 @@ def _block(seconds: dict[str, float]) -> dict:
     return {"minutes": sum(a["minutes"] for a in apps), "apps": apps}
 
 
-def summary(db: Session, now: datetime, days: int = DAYS) -> dict:
-    """Čas v aplikacích za posledních `days` pražských dnů (graf), dnes a tento týden (po–ne), přes aktivní PC."""
+def summary(db: Session, now: datetime, days: int = DAYS, exclude_app_ids: frozenset[str] = frozenset()) -> dict:
+    """Čas v aplikacích za posledních `days` pražských dnů (graf), dnes a tento týden (po–ne), přes aktivní PC.
+    `exclude_app_ids` vynechá aplikace podle id (např. `NON_GAME_APP_IDS` pro čas her)."""
     today = today_local(now)
     day_list = [today - timedelta(days=i) for i in range(days - 1, -1, -1)]
     week_lo, week_hi = local_week_bounds_utc(today)
@@ -70,7 +74,8 @@ def summary(db: Session, now: datetime, days: int = DAYS) -> dict:
             .filter(Device.revoked_at.is_(None), DeviceAppSession.started_at < now,
                     end_col > lo)
             .all())
-    intervals = [(r.app_name, r.started_at, min(r.ended_at or r.last_seen_at, now)) for r in rows]
+    intervals = [(r.app_name, r.started_at, min(r.ended_at or r.last_seen_at, now)) for r in rows
+                 if r.app_id not in exclude_app_ids]
 
     def per_app(a: datetime, b: datetime) -> dict[str, float]:
         out: dict[str, float] = {}

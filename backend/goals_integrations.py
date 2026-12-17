@@ -8,6 +8,7 @@ from context_format import MAX_ITEMS, PRIORITY_RANK, fmt_num, list_or_none, shor
 from finance_ai_policy import is_finance_goal
 from goal_history_service import compute_goal_progress_and_value, ensure_goal_progress_snapshot_for_all_active_automatic_goals
 from models import Goal
+import notifications_service as ns
 from module_contracts import (
     ChangeSource, activity_changes, event_changes,
     ContextRequest, ContextSection, DashboardSection, EntityRef, ModuleIntegrations, ScheduledStep, SearchSource,
@@ -119,4 +120,7 @@ INTEGRATIONS = ModuleIntegrations(
                        covered_tools=("get_goals", "get_goals_summary")),
     ),
     hourly=(ScheduledStep("goal snapshots", ensure_goal_progress_snapshot_for_all_active_automatic_goals),),
+    # MRK-170 Proactive Engine: pravidla nad cíli (i automatický cíl hodin práce a zůstatku financí)
+    watch_rules=(ns.GOAL_DEADLINES_RULE, ns.GOAL_STAGNATION_RULE, ns.WORK_BEHIND_RULE,
+                 ns.FINANCE_GOAL_STAGNATION_RULE),
 )

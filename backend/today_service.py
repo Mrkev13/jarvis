@@ -131,7 +131,7 @@ def build_attention(c: TodayContext, access: ModuleAccess) -> tuple[list[TodayIt
         ref = _notification_ref(n, refs)
         if ref in closed:
             # Roadmap 4H: záznam je už vyřízený (např. právě dokončený z Dnes) – upozornění by do dalšího běhu
-            # generate_notifications jen strašilo. Stejné pravidlo jako _resolve_if_no_longer_relevant, jen čtením.
+            # generate_notifications jen strašilo. Stejné pravidlo jako automatické vyřešení v proactive_engine, jen čtením.
             continue
         if ref:
             prev = severity_by_ref.get(ref)

@@ -641,9 +641,30 @@ class Notification(Base):
     last_triggered_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     resolved = Column(Boolean, default=False, nullable=False)
     action_url = Column(String(255), nullable=True)
+    # MRK-170 Proactive Engine: které pravidlo upozornění drží, odložení a jak/kdy se vyřešilo (historie)
+    rule_id = Column(String(80), nullable=True)
+    snoozed_until = Column(DateTime, nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+    resolution = Column(String(20), nullable=True)  # auto | manual | expired | rule_disabled | module_disabled
+    # MRK-170: kdy upozornění dosáhlo aktuální závažnosti (vznik / eskalace) – od toho se počítá push, ne od created_at
+    raised_at = Column(DateTime, nullable=True)
+
+
+class WatchRuleSetting(Base):
+    """MRK-170: uživatelské nastavení hlídacího pravidla (řádek chybí = výchozí hodnoty) a stav posledního běhu."""
+    __tablename__ = "watch_rule_settings"
+
+    rule_id = Column(String(80), primary_key=True)
+    enabled = Column(Boolean, nullable=True)  # None = výchozí hodnota pravidla
+    push = Column(Boolean, nullable=True)  # None = výchozí hodnota pravidla
+    params = Column(Text, nullable=True)  # JSON s přepsanými parametry (jen známé klíče)
+    last_evaluated_at = Column(DateTime, nullable=True)
+    last_error = Column(String(80), nullable=True)  # kategorie chyby posledního běhu, nikdy obsah
+    updated_at = Column(DateTime, nullable=True)
 
 
 Index("ix_notifications_read", Notification.read)
+Index("ix_notifications_rule_id", Notification.rule_id)
 Index("ix_notifications_resolved", Notification.resolved)
 Index("ix_notifications_created_at", Notification.created_at)
 Index("ix_notifications_dedupe_key", Notification.dedupe_key)
