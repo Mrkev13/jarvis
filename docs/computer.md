@@ -162,6 +162,14 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
   příkazem `mascot_state`.
 - Klik otevře `<adresa Hubu>/ai` (`open_hub`). Adresa je jen z místního nastavení, Hub ji poslat nemůže.
 - Ve hře a na celé obrazovce se postavička skryje (`system::fullscreen_busy`).
+- **3D (MRK-175):** model je složený v kódu (`desktop/ui/mascot3d.js`, three.js, žádné externí soubory ani síť).
+  Světlý lesklý plášť, tmavé hledí, oči, uši, anténa a světlo na hrudi svítí barvou výrazu. Výrazy: klid (oči-proužky,
+  mrká), přemýšlí (tečky „myšlenky“), hotovo (oči ^^ a poskočí), pozor (žlutě a vykřičník), chyba (oči ×
+  a zavrtí hlavou). Vznáší se, rozhlíží se a nad postavičkou sleduje kurzor.
+  - Výkon: 15 snímků/s v klidu, 30 při pohybu kurzoru a po změně výrazu, skryté okno nekreslí. Při „omezit pohyb“
+    ve Windows se vykreslí jen jeden snímek na změnu výrazu.
+  - Když WebGL nejde (nebo se kontext ztratí), zůstane původní SVG postavička. three.js se kopíruje při buildu
+    z `node_modules` (`desktop/scripts/vendor-three.mjs`), protože CSP okna povoluje jen místní skripty.
 - Kromě ranního pozdravu (níže) ukazuje jen stav a události agenta (příkazy, replaye, časovač). Další upozornění
   z Hubu (připomínky, nové M-ko) jsou navazující krok.
 
