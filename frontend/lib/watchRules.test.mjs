@@ -1,0 +1,43 @@
+// MRK-170: Nastavení → Hlídání – stav pravidla, parametry a popisky intervalu.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { editableParams, intervalLabel, parseParam, plural, ruleStatus } from "./watchRules.ts";
+
+const rule = (over = {}) => ({
+  id: "school.deadline_collision", label: "Kolize termínů", description: "", area: "school", module: "school",
+  available: true, severity: "important", enabled: true, default_enabled: true, push: true, push_default: true,
+  interval_minutes: 60, cooldown_hours: 72, params: { horizon_days: 21 }, param_defaults: { horizon_days: 21 },
+  last_evaluated_at: null, last_error: null, open: 0, snoozed: 0, ...over,
+});
+
+test("rule status", () => {
+  assert.equal(ruleStatus(rule()), "Nic nehlásí");
+  assert.equal(ruleStatus(rule({ open: 3, snoozed: 1 })), "2 otevřená · 1 odložené");
+  assert.equal(ruleStatus(rule({ open: 5 })), "5 otevřených");
+  assert.equal(ruleStatus(rule({ open: 1, snoozed: 1 })), "1 odložené");
+  assert.equal(ruleStatus(rule({ enabled: false, open: 2 })), "Vypnuto");
+  assert.equal(ruleStatus(rule({ available: false })), "Modul je vypnutý");
+  assert.equal(ruleStatus(rule({ last_error: "evaluate_failed:RuntimeError" })), "Poslední kontrola selhala");
+});
+
+test("editable params skip unknown keys and booleans", () => {
+  assert.deepEqual(editableParams(rule()), [["horizon_days", 21]]);
+  assert.deepEqual(editableParams(rule({ params: { secret_key: 3, horizon_days: true } })), []);
+});
+
+test("param parsing respects the range", () => {
+  assert.equal(parseParam("horizon_days", "30"), 30);
+  assert.equal(parseParam("horizon_days", " 7 "), 7);
+  assert.equal(parseParam("horizon_days", "0"), null);
+  assert.equal(parseParam("horizon_days", "500"), null);
+  assert.equal(parseParam("horizon_days", ""), null);
+  assert.equal(parseParam("horizon_days", "abc"), null);
+  assert.equal(parseParam("unknown", "5"), null);
+});
+
+test("interval labels and plural", () => {
+  assert.deepEqual([30, 60, 180, 1440, 2880].map(intervalLabel),
+    ["každých 30 min", "každou hodinu", "každé 3 h", "jednou denně", "každé 2 dny"]);
+  assert.deepEqual([1, 2, 4, 5, 0].map((n) => plural(n, "a", "b", "c")), ["a", "b", "b", "c", "c"]);
+});

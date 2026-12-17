@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
 
+from sqlalchemy import and_, or_
 from sqlalchemy import update as _sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -76,6 +77,15 @@ def deliverable_types() -> tuple[str, ...]:
     if env_bool("WOT_WEEKLY_PUSH", True):
         types.append("wot_weekly_report")  # MRK-165: týden ve WoT v neděli večer (spočítané, bez AI)
     return tuple(types)
+
+
+def watch_push_rules(db: Session) -> set[str]:
+    """MRK-170: pravidla Proactive Engine, jejichž důležitá upozornění jdou ven (WATCH_ALERT_PUSH vypne všechna)."""
+    if not env_bool("WATCH_ALERT_PUSH", True):
+        return set()
+    import proactive_engine
+
+    return proactive_engine.pushable_rule_ids(db)
 
 
 def external_delivery_enabled() -> bool:
@@ -311,9 +321,15 @@ def enqueue_deliveries(db: Session, providers: list[DeliveryProvider], now: date
     if not providers:
         return 0
     now = now or utc_now()
+    wanted = Notification.notification_type.in_(deliverable_types())
+    watch_rules = watch_push_rules(db)
+    if watch_rules:
+        # MRK-170: důležitá upozornění pravidel Proactive Engine se zapnutým pushem
+        wanted = or_(wanted, and_(Notification.rule_id.in_(sorted(watch_rules)), Notification.severity == "important"))
     notes = (
         db.query(Notification)
-        .filter(Notification.notification_type.in_(deliverable_types()), Notification.resolved == False,  # noqa: E712
+        .filter(wanted, Notification.resolved == False,  # noqa: E712
+                or_(Notification.snoozed_until.is_(None), Notification.snoozed_until <= now),
                 Notification.created_at >= now - ENQUEUE_LOOKBACK)
         .order_by(Notification.id)
         .all()

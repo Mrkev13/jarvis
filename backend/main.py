@@ -302,6 +302,8 @@ from upload_limits import read_body_limited  # noqa: E402  (MRK-87)
 app.include_router(health_router)
 from ui_preferences import router as ui_preferences_router  # MRK-78: rozložení Řídicího centra na serveru
 app.include_router(ui_preferences_router)
+from watch_router import router as watch_router  # noqa: E402  MRK-170: Proactive Engine (pravidla, odložení)
+app.include_router(watch_router)
 
 # MRK-21: REST modulů z `ModuleIntegrations.routers` (modules/<id>/router.py). Globální dependencies výše (auth,
 # brána vypnutého modulu) platí i pro ně – nový modul do main.py nic nepřidává.

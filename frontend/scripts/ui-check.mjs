@@ -3456,6 +3456,61 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28b) MRK-170 – Nastavení → Hlídání (Proactive Engine): stav pravidel, vypnutí, push, parametr; Odložit ve zvonku
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  await fetch(`${MOCK}/__mock/watch/reset`);
+  const { ctx, page, errors } = await open("/settings", { width, height: 900 });
+  const card = page.getByTestId("watch-rules");
+  await card.waitFor({ timeout: 4000 }).catch(() => undefined);
+  await card.locator('[data-testid^="watch-rule-"]').first().waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`hlídání ${label}: karta se seznamem pravidel`, (await card.locator('[data-testid^="watch-rule-"]').count()) === 4);
+  const absence = card.getByTestId("watch-rule-school.absence_limit");
+  check(`hlídání ${label}: stav otevřené / odložené`, (await absence.textContent()).includes("1 odložené") && (await absence.textContent()).includes("každou hodinu"));
+  const trading = card.getByTestId("watch-rule-trading.paper");
+  check(`hlídání ${label}: pravidlo vypnutého modulu nejde přepnout`,
+    (await trading.textContent()).includes("Modul je vypnutý") && (await card.getByTestId("watch-toggle-trading.paper").isDisabled()));
+  check(`hlídání ${label}: přepínače ≥ 24 px a s popiskem`, await card.locator('[role="switch"]').evaluateAll((els) =>
+    els.every((el) => el.getBoundingClientRect().height >= 24 && el.getAttribute("aria-label"))));
+  check(`hlídání ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await card.screenshot({ path: `${OUT}settings-watch-${label}.png` });
+  if (label === "desktop") {
+    const toggle = card.getByTestId("watch-toggle-school.absence_limit");
+    await toggle.click();
+    check("hlídání: vypnutí pravidla", await eventually(async () => (await toggle.getAttribute("aria-checked")) === "false" && (await absence.textContent()).includes("Vypnuto"), 4000));
+    check("hlídání: vypnuté pravidlo skryje push", (await card.getByTestId("watch-push-school.absence_limit").count()) === 0);
+    const horizon = card.getByTestId("watch-param-school.deadline_collision-horizon_days");
+    await horizon.fill("400");
+    check("hlídání: hodnota mimo rozsah se neuloží", (await card.getByText("1–180").count()) === 1 && (await card.getByRole("button", { name: "Uložit" }).count()) === 0);
+    await horizon.fill("30");
+    await card.getByRole("button", { name: "Uložit" }).click();
+    const calls = async () => (await (await fetch(`${MOCK}/__mock/watch`)).json()).calls;
+    check("hlídání: PATCH s parametrem a zapnutím", await eventually(async () => JSON.stringify(await calls()) === JSON.stringify([
+      { id: "school.absence_limit", body: { enabled: false } }, { id: "school.deadline_collision", body: { params: { horizon_days: 30 } } }]), 4000),
+      JSON.stringify(await calls()));
+    await card.screenshot({ path: `${OUT}settings-watch-changed.png` });
+  }
+  check(`hlídání ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  await fetch(`${MOCK}/__mock/watch/reset`);
+  const { ctx, page, errors } = await open("/", { width: 1366, height: 900 });
+  await page.locator('button[aria-label^="Notifikace"]').click();
+  const panel = page.getByRole("dialog", { name: "Notifikace" });
+  const snooze = panel.locator('[data-testid^="notification-snooze-"]').first();
+  await snooze.waitFor({ timeout: 4000 }).catch(() => undefined);
+  const before = await panel.locator('[data-testid^="notification-snooze-"]').count();
+  const id = Number((await snooze.getAttribute("data-testid")).split("-").pop());
+  await snooze.click();
+  const snoozed = async () => (await (await fetch(`${MOCK}/__mock/watch`)).json()).snoozed;
+  check("odložení: POST snooze na 24 h", await eventually(async () => JSON.stringify(await snoozed()) === JSON.stringify([{ id, hours: 24 }]), 4000),
+    JSON.stringify(await snoozed()));
+  check("odložení: upozornění zmizí ze seznamu", await eventually(async () => (await panel.locator('[data-testid^="notification-snooze-"]').count()) === before - 1, 4000));
+  check("odložení: bez chyb JS", errors.length === 0, errors.join("; "));
+  await fetch(`${MOCK}/__mock/watch/reset`);
+  await ctx.close();
+}
+
 // 28) MRK-81 – návrhy otázek pro Jarvise: prázdný chat podle modulů (nikdy Finance), „Zeptej se Jarvise" na stránkách
 {
   const { ctx, page, errors } = await open("/ai", { width: 1366, height: 900 });

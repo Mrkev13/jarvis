@@ -1,17 +1,17 @@
 """MRK-140: notifikace z paper tradingu (externí stack standa-trading, read-only API).
 
 Konektor jen čte (home-server.md §4): `GET /health`, `/report`, `/summary` s hlavičkou `X-API-Key`.
-Výsledkem jsou kandidáti pro `notifications_service.generate_notifications`:
+Výsledkem jsou kandidáti pro pravidlo `trading.paper` Proactive Engine (`notifications_service.TRADING_RULE`):
 
   * `trading_report`  – denní report (info), 1× za obchodní den, vyprší po 4 dnech (páteční přes víkend)
   * `trading_alert`   – strategie vypnutá pojistkou na drawdown (important), vyprší po 14 dnech
   * `trading_health`  – API nedostupné / špatný klíč / chyba běhu / stará data (warning); samo se vyřeší
-                        v `_resolve_if_no_longer_relevant`, jakmile je zase vše v pořádku
+                        v Proactive Engine (pravidlo `trading.paper`, MRK-170), jakmile je zase vše v pořádku
 
 Oblast je `finance`, takže je `finance_ai_policy.is_finance_notification` odfiltruje z AI (MRK-60).
 Bez `TRADING_API_URL` modul nic nedělá. Výpadek konektoru = „zdroj nedostupný“, nikdy výjimka ven.
 Neplatná odpověď (jiný tvar, nečitelné datum…) je taky výpadek: vrátí `trading_health`, nikdy prázdný seznam –
-prázdný výsledek by `_resolve_if_no_longer_relevant` vyhodnotil jako zotavení a upozornění by zmizelo.
+prázdný výsledek by Proactive Engine vyhodnotil jako zotavení a upozornění by zmizelo.
 """
 from __future__ import annotations
 

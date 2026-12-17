@@ -4,7 +4,7 @@ import { Icon } from "@/components/ui/Icon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AreaBadge, Button, Drawer, EmptyState, ErrorState, LoadingState, StatusBadge } from "@/components/ui";
-import { apiFetch, apiJson, errorMessage } from "@/lib/api";
+import { apiFetch, apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { formatDateTime, parseApiInstant } from "@/lib/format";
 import { useIncreaseSignal } from "@/lib/motion";
 import { cx, severityTone } from "@/lib/ui";
@@ -84,11 +84,11 @@ export default function NotificationsBell() {
     }
   }
 
-  async function act(id: number | "all", path: string) {
+  async function act(id: number | "all", path: string, init: RequestInit = { method: "PATCH" }) {
     setBusyId(id);
     setError(null);
     try {
-      await apiJson(path, { method: "PATCH" });
+      await apiJson(path, init);
       await Promise.all([refreshSummary(), refreshList()]);
     } catch (err) {
       setError(errorMessage(err, "Akce se nepovedla."));
@@ -211,6 +211,16 @@ export default function NotificationsBell() {
                           Přečteno
                         </Button>
                       ) : null}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        title="Skrýt na 24 hodin – pak se upozornění vrátí, pokud ještě platí"
+                        data-testid={`notification-snooze-${n.id}`}
+                        onClick={() => void act(n.id, `/notifications/${n.id}/snooze`, jsonBody("POST", { hours: 24 }))}
+                      >
+                        Odložit
+                      </Button>
                       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(n.id, `/notifications/${n.id}/resolve`)}>
                         Vyřešit
                       </Button>

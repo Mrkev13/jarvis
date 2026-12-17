@@ -20,13 +20,32 @@ const preferences = new Map();
 const preferenceCalls = [];
 const preferenceFail = { mode: null };
 
+// MRK-170: Proactive Engine – stavová pravidla tvaru `GET /watch/rules` (proactive_engine.rules_overview);
+// PATCH mění zapnutí / push / parametry, POST /notifications/{id}/snooze se zapíše do watchState.snoozed.
+const WATCH_RULES = () => [
+  { id: "school.deadlines", label: "Školní termíny", description: "Blížící se a prošlé odevzdání a zkoušky.", area: "school",
+    module: "school", available: true, severity: "warning", enabled: true, default_enabled: true, push: false, push_default: false,
+    interval_minutes: 60, cooldown_hours: 24, params: {}, param_defaults: {}, last_evaluated_at: "2026-10-11T08:00:00", last_error: null, open: 2, snoozed: 0 },
+  { id: "school.absence_limit", label: "Limit absencí", description: "Poslední povolená, vyčerpaná nebo překročená absence.", area: "school",
+    module: "school", available: true, severity: "warning", enabled: true, default_enabled: true, push: true, push_default: true,
+    interval_minutes: 60, cooldown_hours: 72, params: {}, param_defaults: {}, last_evaluated_at: "2026-10-11T08:00:00", last_error: null, open: 1, snoozed: 1 },
+  { id: "school.deadline_collision", label: "Kolize termínů", description: "Víc zkoušek nebo zkouška a odevzdání ve stejný den.", area: "school",
+    module: "school", available: true, severity: "warning", enabled: true, default_enabled: true, push: true, push_default: true,
+    interval_minutes: 60, cooldown_hours: 72, params: { horizon_days: 21 }, param_defaults: { horizon_days: 21 },
+    last_evaluated_at: "2026-10-11T08:00:00", last_error: null, open: 0, snoozed: 0 },
+  { id: "trading.paper", label: "Paper trading", description: "Výpadek dat nebo vypnutá strategie.", area: "trading",
+    module: "trading", available: false, severity: "warning", enabled: true, default_enabled: true, push: false, push_default: false,
+    interval_minutes: 60, cooldown_hours: 24, params: {}, param_defaults: {}, last_evaluated_at: null, last_error: null, open: 0, snoozed: 0 },
+];
+const watchState = { rules: WATCH_RULES(), calls: [], snoozed: [] };
+
 const GET_ROUTES = {
   "/dashboard": () => fixture("dashboard"),
   "/briefing/today": () => fixture("briefing"),
   "/weekly-review": () => fixture("weekly-review"),
   "/weekly-review/history": () => fixture("weekly-history"),
   "/notifications/summary": () => fixture("notifications-summary"),
-  "/notifications": () => fixture("notifications"),
+  "/notifications": () => fixture("notifications").filter((n) => !watchState.snoozed.some((s) => s.id === n.id)),
   "/push/config": () => fixture("push-config"),
   // Roadmap 4B: moduly
   "/finance/summary": () => fixture("finance-summary"),
@@ -616,6 +635,33 @@ createServer(async (req, res) => {
     return respond(200, { modules: modulesConfig() });
   }
   if (url.pathname === "/modules" && req.method === "GET") return respond(200, { modules: modulesConfig() }, 80);
+  // MRK-170: Hlídání (Proactive Engine)
+  if (url.pathname === "/__mock/watch/reset") {
+    Object.assign(watchState, { rules: WATCH_RULES(), calls: [], snoozed: [] });
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/__mock/watch") return respond(200, { calls: watchState.calls, snoozed: watchState.snoozed });
+  if (url.pathname === "/watch/rules" && req.method === "GET") return respond(200, { rules: watchState.rules }, 80);
+  const watchRule = /^\/watch\/rules\/([a-z0-9_.]+)$/.exec(url.pathname);
+  if (watchRule && req.method === "PATCH") {
+    const rule = watchState.rules.find((r) => r.id === watchRule[1]);
+    if (!rule) return respond(404, { detail: { code: "not_found", message: "Pravidlo neexistuje." } });
+    watchState.calls.push({ id: rule.id, body });
+    if (typeof body?.enabled === "boolean") Object.assign(rule, { enabled: body.enabled }, body.enabled ? {} : { open: 0, snoozed: 0 });
+    if (typeof body?.push === "boolean") rule.push = body.push;
+    for (const [key, value] of Object.entries(body?.params ?? {})) {
+      if (!(key in rule.param_defaults) || typeof value !== "number" || value < 1 || value > 180) {
+        return respond(422, { detail: { code: "invalid_param", message: "Neplatná hodnota parametru." } }, ACTION_DELAY_MS);
+      }
+      rule.params[key] = value;
+    }
+    return respond(200, { rules: watchState.rules }, ACTION_DELAY_MS);
+  }
+  const snoozeMatch = /^\/notifications\/(\d+)\/snooze$/.exec(url.pathname);
+  if (snoozeMatch && req.method === "POST") {
+    watchState.snoozed.push({ id: Number(snoozeMatch[1]), hours: body?.hours ?? null });
+    return respond(200, { status: "ok", id: Number(snoozeMatch[1]), snoozed_until: "2026-10-12T08:00:00" }, ACTION_DELAY_MS);
+  }
   if (url.pathname === "/events/stream" && req.method === "GET") return openEventStream(req, res, url);
   if (url.pathname === "/__mock/events") return respond(200, mockEvents);
   if (url.pathname === "/changes" && req.method === "GET") return respond(200, changesResponse(url), 60);
