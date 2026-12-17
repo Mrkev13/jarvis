@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capitalize, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
+import { capitalize, codeMinutesLeft, quickAction, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel, runningNames, uptimeLabel } from "./lib.ts";
 
 const sp = (x) => x.replace(/\s/g, " ");
 
@@ -50,4 +50,21 @@ test("replays label", () => {
   assert.match(replaysLabel({ replays_enabled: false }), /vypnuté/);
   assert.match(replaysLabel({ replays_enabled: true, replays_uploaded: 0 }), /samy nahrají/);
   assert.match(replaysLabel({ replays_enabled: true, replays_uploaded: 3 }), /zatím 3/);
+});
+
+test("MRK-167: quick action from a phone shortcut", () => {
+  const dev = (id, online, apps = []) => ({ id, name: `PC ${id}`, online, apps, recent: [], status: null });
+  assert.equal(quickAction(null, []), null);
+  assert.equal(quickAction("smazat", [dev(1, true)]), null, "jen známé akce");
+  assert.deepEqual(quickAction("zamknout", []), { ok: false, message: "Rychlá akce: žádný spárovaný počítač." });
+  assert.match(quickAction("zamknout", [dev(1, false)]).message, /offline/);
+  const lock = quickAction("zamknout", [dev(1, false), dev(2, true)]);
+  assert.equal(lock.ok, true);
+  assert.equal(lock.device.id, 2, "přednost má online PC");
+  assert.equal(lock.title, "Zamknout počítač „PC 2“?");
+  assert.match(quickAction("wot", [dev(1, true, [{ id: "steam", name: "Steam" }])]).message, /World of Tanks/);
+  const byName = quickAction("wot", [dev(1, true, [{ id: "tanky", name: "World of Tanks EU" }])]);
+  assert.equal(byName.app.id, "tanky");
+  const wot = quickAction("wot", [dev(1, true, [{ id: "wot", name: "World of Tanks" }])]);
+  assert.equal(wot.title, "Spustit World of Tanks na „PC 1“?");
 });

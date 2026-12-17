@@ -4264,6 +4264,47 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   }
 }
 
+// ===== 45. MRK-167: rychlé akce ze zkratek na ploše telefonu + Stav serveru =====
+{
+  await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
+  {
+    const { ctx, page, errors } = await open("/devices?akce=wot", { width: 390, height: 844 });
+    const dialog = page.getByRole("dialog");
+    check("zkratka Pusť WoT: potvrzení, nic se neposlalo samo", await eventually(async () => /Spustit World of Tanks na „Herní PC“\?/.test(await dialog.innerText().catch(() => "")), 6000)
+      && !/Odesláno/.test(await page.locator("[data-computer-notice]").innerText().catch(() => "")));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}shortcut-wot-mobil.png` });
+    await dialog.getByRole("button", { name: "Spustit" }).click();
+    check("zkratka Pusť WoT: odesláno a adresa bez ?akce", await eventually(async () => /Odesláno: spustit World of Tanks/.test(await page.locator("[data-computer-notice]").innerText().catch(() => "")), 4000)
+      && await eventually(async () => !page.url().includes("akce="), 3000));
+    check("zkratka Pusť WoT: bez chyb JS", errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open("/devices?akce=zamknout", { width: 390, height: 844 });
+    const dialog = page.getByRole("dialog");
+    check("zkratka Zamknout PC: potvrzení", await eventually(async () => /Zamknout počítač „Herní PC“\?/.test(await dialog.innerText().catch(() => "")), 6000));
+    await dialog.getByRole("button", { name: "Zrušit" }).click();
+    check("zkratka Zamknout PC: zrušení nic nepošle", await eventually(async () => !page.url().includes("akce="), 3000)
+      && (await page.getByRole("dialog").count()) === 0
+      && !/Odesláno/.test(await page.locator("[data-computer-notice]").innerText().catch(() => "")));
+    check("zkratka Zamknout PC: bez chyb JS", errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
+  for (const [w, label] of [[1366, "desktop"], [390, "mobil"]]) {
+    const { ctx, page, errors } = await open("/server", { width: w, height: w < 500 ? 844 : 900 });
+    const card = page.locator("[data-server-status]");
+    await card.waitFor({ timeout: 6000 }).catch(() => undefined);
+    check(`stav serveru ${label}: řádky`, (await card.locator("[data-server-row]").count()) === 5
+      && /V pořádku/.test(await card.innerText().catch(() => "")) && /Poslední záloha/.test(await card.innerText().catch(() => "")));
+    check(`stav serveru ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
+    check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);

@@ -102,6 +102,18 @@ Napájení běží přes časovač v aplikaci (okamžitá akce počká 3 s na na
   - „připomeň mi za hodinu vypnout PC“ zůstává připomínka;
   - „zapiš 2 hodiny práce na počítači“ zůstává práce.
 
+### Rychlé akce z telefonu (MRK-167)
+
+Zkratky nainstalované aplikace Hubu (dlouhé podržení ikony na Androidu) otevřou `/devices?akce=zamknout` nebo
+`/devices?akce=wot`.
+- Stránka vybere první online PC (u WoT aplikaci `wot`, jinak podle názvu) a ukáže **potvrzovací dialog**.
+- Příkaz se pošle až po potvrzení, stejnou cestou jako tlačítko na stránce (`POST /devices/{id}/commands`).
+- Po potvrzení i zrušení se `?akce=` z adresy smaže. Offline PC nebo chybějící WoT stránka jen oznámí.
+- Logika: `quickAction` v `frontend/modules/computer/lib.ts`.
+
+Třetí zkratka **Stav serveru** (`/server`) čte veřejné `GET /health`: server, databáze, migrace, plánovač
+a poslední záloha.
+
 ## Replaye z PC (MRK-158)
 
 - Agent hlídá složku `replays` klienta WoT každých 20 s. Cestu bere z nastavení, jinak ze složky vedle

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
   Card,
@@ -20,7 +21,7 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { cx } from "@/lib/ui";
 import {
-  DELAY_OPTIONS, POWER_LABELS, capitalize, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
+  DELAY_OPTIONS, POWER_LABELS, capitalize, quickAction, codeMinutesLeft, replaysLabel, commandStatus, diskLabel, hasPendingCommand, lastSeenLabel, pctLabel,
   runningNames, timeLabel, uptimeLabel, type Device, type PairingCode, type PowerAction,
 } from "./lib";
 
@@ -32,6 +33,15 @@ type DevicesResponse = { devices: Device[] };
  * Jarvis v chatu zakládá stejné příkazy až po potvrzení pending akce. docs/computer.md.
  */
 export default function ComputerPage() {
+  // useSearchParams (rychlé akce ze zkratek MRK-167) potřebuje v Next 16 hranici Suspense
+  return (
+    <Suspense fallback={<ContentContainer><LoadingState lines={3} label="Načítám počítače…" /></ContentContainer>}>
+      <ComputerPageInner />
+    </Suspense>
+  );
+}
+
+function ComputerPageInner() {
   // Čekající příkaz → obnovovat častěji (výsledek z PC přijde do pár sekund). Odvozeno z posledních dat, bez efektu.
   const [fast, setFast] = useState(false);
   const res = useApiResource<DevicesResponse>("/devices", { refreshMs: fast ? 3000 : 15000 });
@@ -72,6 +82,8 @@ export default function ComputerPage() {
         </p>
       ) : null}
 
+      <QuickActionDialog devices={res.data ? devices : null} onNotice={setNotice} onSent={() => void res.reload()} />
+
       {pairing ? <PairingCard code={pairing} onClose={() => { setPairing(null); void res.reload(); }} /> : null}
 
       {res.loading && !res.data ? (
@@ -94,6 +106,54 @@ export default function ComputerPage() {
         </div>
       )}
     </ContentContainer>
+  );
+}
+
+/**
+ * MRK-167: zkratka na ploše telefonu otevře `/devices?akce=zamknout|wot`. Ukáže se potvrzení (nic se nepošle samo);
+ * po potvrzení i zrušení se parametr z adresy smaže, takže obnovení stránky akci nezopakuje.
+ */
+function QuickActionDialog({ devices, onNotice, onSent }: {
+  devices: Device[] | null; onNotice: (n: { text: string; ok: boolean }) => void; onSent: () => void;
+}) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const action = devices ? quickAction(params.get("akce"), devices) : null;
+  const problem = action && !action.ok ? action.message : null;
+  useEffect(() => {
+    if (!problem) return;
+    onNotice({ text: problem, ok: false });
+    router.replace(pathname, { scroll: false });
+  }, [problem, onNotice, router, pathname]);
+  if (!action || !action.ok) return null;
+  const { device, app } = action;
+  const clear = () => router.replace(pathname, { scroll: false });
+
+  async function confirm() {
+    const body = app ? { kind: "launch_app", payload: { app_id: app.id } } : { kind: "power", payload: { action: "lock", delay_seconds: 0 } };
+    try {
+      const r = await apiJson<{ command: { label: string } }>(`/devices/${device.id}/commands`, jsonBody("POST", body));
+      onNotice({ text: `Odesláno: ${r.command.label}. PC ho provede do pár sekund.`, ok: true });
+      onSent();
+    } catch (e) {
+      onNotice({ text: errorMessage(e), ok: false });
+    } finally {
+      clear();
+    }
+  }
+
+  return (
+    <ConfirmDialog
+      open
+      title={action.title}
+      message="Rychlá akce ze zkratky na ploše telefonu."
+      confirmLabel={action.confirmLabel}
+      busyLabel="Odesílám…"
+      danger={false}
+      onConfirm={confirm}
+      onCancel={clear}
+    />
   );
 }
 
