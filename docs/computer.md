@@ -199,21 +199,27 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
   příkazem `mascot_state`.
 - Klik otevře `<adresa Hubu>/ai` (`open_hub`). Adresa je jen z místního nastavení, Hub ji poslat nemůže.
 - Ve hře a na celé obrazovce se postavička skryje (`system::fullscreen_busy`).
-- **3D (MRK-175, vzhled MRK-178):** malý kybernetický drak složený v kódu (`desktop/ui/mascot3d.js`, three.js, žádné
-  externí soubory ani síť). Grafitové hranaté pláty, svítí oči, reaktor na hrudi a spáry (krk, ramena, nohy, ocas,
-  hrana křídel) barvou výrazu. Výrazy:
-  - klid: sedí, dýchá, vlní ocasem, mrká;
-  - přemýšlí: reaktor a oči pulzují, nakloní hlavu, tečky;
-  - hotovo: zeleně, oči ^^, poskočí a mávne křídly;
-  - pozor: žlutě, zvedne hlavu, roztáhne křídla, vykřičník;
-  - chyba: oranžovo-červeně, oči ×, zavrtí hlavou;
-  - spí (`sleep`, když je Jarvis pozastavený): hlava dolů na tlapy, zavřené oči, tlumené světlo, „z z“.
-
-  Rozhlíží se a nad postavičkou sleduje kurzor. Ve hře se schová (viz výše).
-  - Výkon: 15 snímků/s v klidu, 30 při pohybu kurzoru a po změně výrazu, skryté okno nekreslí. Při „omezit pohyb“
-    ve Windows se vykreslí jen jeden snímek na změnu výrazu.
-  - Když WebGL nejde (nebo se kontext ztratí), zůstane původní SVG postavička. three.js se kopíruje při buildu
-    z `node_modules` (`desktop/scripts/vendor-three.mjs`), protože CSP okna povoluje jen místní skripty.
+- **3D (MRK-175, model MRK-178):** malý kybernetický drak. Model se staví v kódu
+  (`desktop/scripts/dragon/model.mjs`) a exportuje do GLB (`desktop/scripts/build-dragon.mjs`, součást `npm run vendor`).
+  Okno ho dostane jako base64 modul a načte vendorovaným `GLTFLoader` – CSP nepovoluje fetch ani cizí skripty.
+  - Vzhled: matný grafit #20262E, tmavý titan #46515D, klouby #101419, tyrkysová #00D9FF jen na očích, reaktoru
+    a několika spárách. Reaktor je samostatný díl (objímka, vnější prstenec, vnitřní jádro).
+  - Rig = pojmenované uzly: `Body`, `Chest`, `Reactor`/`_Ring`/`_Core`, `Neck`, `Head`, `Jaw`, `Eye_L/R` (+ výrazy
+    `_Open/_Happy/_Closed`), `Wing_L/R` (+ `_Hand`), `Arm_L/R`, `Hips`, `Tail_01…10`.
+  - Klipy v GLB (`desktop/scripts/dragon/animations.mjs`), každý stav má vlastní postoj:
+    - `Idle`: sedí uvolněně, dýchá, pohupuje hlavou, líně vlní ocasem;
+    - `Thinking`: hlava nakloněná na stranu, ocas ťuká špičkou, reaktor pulzuje rychleji, tečky;
+    - `Success`: narovná se, hruď ven, hlava nahoru, křídla se pootevřou, oči ^^, zeleně;
+    - `Warning`: hlava vysoko, křídla napůl roztažená, ocas napjatý, vykřičník, žlutě;
+    - `Error`: přikrčený, napjatý, hlava sklopená vpřed, ocas se cuká, oranžovo-červeně;
+    - `Sleep` (Jarvis pozastavený): hlava sklopená a stočená stranou, zavřené oči, tlumené světlo, pomalý dech, „z z“.
+  - Změna stavu = prolnutí postojů (0,9 s) a barvy. Mrkání, výraz očí a sledování kurzoru přidává runtime
+    (`desktop/ui/mascot3d.js`). Ve hře se schová (viz výše).
+  - Výkon: v klidu 15 snímků/s, ve spánku 8, při přechodu a pod kurzorem 30; smyčka se mezi snímky neprobouzí
+    (časovač, ne 60× requestAnimationFrame). Skryté okno nekreslí. Při „omezit pohyb“ ve Windows jen jeden klidný
+    snímek na změnu výrazu. ~26 tis. trojúhelníků, ~75 draw callů na snímek.
+  - Když WebGL nebo model nejde (nebo se kontext ztratí), zůstane původní SVG postavička.
+  - Testy: `node --test desktop/scripts/dragon/dragon.test.mjs` (rig, klipy, rozdílné postoje, smyčky, GLB).
 - Kromě ranního pozdravu (níže) ukazuje jen stav a události agenta (příkazy, replaye, časovač). Další upozornění
   z Hubu (připomínky, nové M-ko) jsou navazující krok.
 

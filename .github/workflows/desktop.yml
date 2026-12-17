@@ -46,6 +46,10 @@ jobs:
         run: cargo test -p agent-core --locked
       - name: Release manifest tests (MRK-174)
         run: node --test scripts/release-manifest.test.mjs
+      - name: Dragon model and animations (MRK-178)
+        run: |
+          npm ci --ignore-scripts
+          node --test scripts/dragon/dragon.test.mjs
 
   windows:
     name: Windows build and installer

@@ -10,8 +10,12 @@ const MOOD_COLORS = {
   idle: 0x00d9ff, thinking: 0x00d9ff, success: 0x34d399, warning: 0xfbbf24, error: 0xff5a2e, sleep: 0x00d9ff,
 };
 const GLOW_INTENSITY = 2.2;
-const FPS_ACTIVE = 30; // pohyb, změna výrazu, kurzor nad postavičkou
-const FPS_IDLE = 15; // jen klidový klip a mrkání
+const FPS_ACTIVE = 30; // přechod mezi stavy, kurzor nad postavičkou
+const FPS_IDLE = 15; // klidové smyčky stavů a mrkání
+const FPS_SLEEP = 8; // spánek: jen pomalý dech
+const FADE = 0.9; // s – prolnutí postoje při změně stavu
+// klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
+const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
 const VIEW_YAW = 0.62; // 3/4 pohled: tělo natočené doprava
 const HEAD_TO_VIEWER = -0.32; // hlava se trochu otáčí k divákovi
 
@@ -185,12 +189,14 @@ async function build(renderer) {
   signs.add(dots, bang, zzz);
 
   const mixer = new THREE.AnimationMixer(root);
-  const clips = Object.fromEntries(gltf.animations.map((c) => [c.name, c]));
-  if (!clips.Idle) throw new Error("model bez klipu Idle");
-  const idle = mixer.clipAction(clips.Idle);
-  idle.play();
+  const actions = {};
+  for (const [mood, name] of Object.entries(CLIP_FOR_MOOD)) {
+    const clip = gltf.animations.find((c) => c.name === name);
+    if (!clip) throw new Error(`model bez klipu ${name}`);
+    actions[mood] = mixer.clipAction(clip);
+  }
 
-  return { scene, camera, mixer, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -224,6 +230,7 @@ async function start() {
   const look = new THREE.Euler();
   const lookQ = new THREE.Quaternion();
   let mood = "";
+  let current = null; // běžící klip
   let moodSince = 0;
   let nextBlink = 2;
   let pointer = null; // {x, y} v rozsahu -1..1, když je kurzor nad oknem
@@ -231,11 +238,13 @@ async function start() {
   let lookY = 0;
   let lastFrame = -Infinity;
   let lastT = null;
-  let raf = 0; // běžící smyčka
+  let raf = 0; // běžící smyčka (čeká na snímek)
+  let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
+  let frameFps = FPS_IDLE;
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
 
   const moodOf = () => (MOOD_COLORS[jarvis.dataset.mood] !== undefined ? jarvis.dataset.mood : "idle");
-  const applyMood = (t) => {
+  const applyMood = (t, instant) => {
     const m = moodOf();
     if (m === mood) return;
     mood = m;
@@ -243,6 +252,13 @@ async function start() {
     target.setHex(MOOD_COLORS[m]);
     const expr = m === "success" ? "happy" : m === "sleep" ? "closed" : "open";
     for (const e of s.eyes) for (const k of ["open", "happy", "closed"]) e[k].scale.setScalar(k === expr ? 1 : 0.0001);
+    // postoj: prolnutí ze stávajícího klipu do klipu nového výrazu (při prvním snímku a omezeném pohybu rovnou)
+    const next = s.actions[m];
+    const prev = current;
+    current = next;
+    next.reset().setEffectiveWeight(1).play();
+    if (prev && prev !== next && !instant) next.crossFadeFrom(prev, FADE, false);
+    else for (const a of Object.values(s.actions)) if (a !== next) a.stop();
     s.dots.visible = m === "thinking";
     s.bang.visible = m === "warning";
     s.zzz.visible = m === "sleep";
@@ -251,10 +267,12 @@ async function start() {
   // vykreslí jeden snímek; nic neplánuje (plánuje jen smyčka `loop`)
   const draw = (now, force = false) => {
     const t = now / 1000;
-    applyMood(t);
+    applyMood(t, force || !current);
     const sinceMood = t - moodSince;
-    const busy = pointer || sinceMood < 2.5 || mood === "thinking";
-    if (!force && now - lastFrame < 1000 / (busy ? FPS_ACTIVE : FPS_IDLE)) return;
+    const busy = pointer || sinceMood < FADE + 0.6;
+    const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
+    frameFps = fps;
+    if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
     lastFrame = now;
     const dt = lastT === null ? 0 : Math.min(0.1, t - lastT);
     lastT = t;
@@ -303,20 +321,33 @@ async function start() {
 
     renderer.render(s.scene, s.camera);
   };
+  // smyčka se probouzí jen kvůli snímkům, které opravdu kreslí (15/8 za s v klidu/spánku), ne 60× za sekundu
   const loop = (now) => {
-    raf = requestAnimationFrame(loop);
+    raf = 0;
     draw(now);
+    if (document.hidden) return;
+    const wait = lastFrame + 1000 / frameFps - performance.now() - 8;
+    if (wait > 0) {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(loop);
+      }, wait);
+    } else {
+      raf = requestAnimationFrame(loop);
+    }
   };
 
   const stop = () => {
     cancelAnimationFrame(raf);
     cancelAnimationFrame(stillRaf);
+    clearTimeout(timer);
     raf = 0;
+    timer = 0;
     stillRaf = 0;
     lastT = null;
   };
   const run = () => {
-    if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+    if (!raf && !timer && !document.hidden) raf = requestAnimationFrame(loop);
   };
   // omezit pohyb: jeden klidný snímek na změnu výrazu, žádná smyčka
   const still = () => {
@@ -324,8 +355,10 @@ async function start() {
     if (document.hidden) return;
     stillRaf = requestAnimationFrame((now) => {
       stillRaf = 0;
+      draw(now, true); // výraz + postoj rovnou bez prolnutí
       s.mixer.setTime(0);
-      draw(now, true);
+      lastFrame = -Infinity;
+      draw(now, true); // klidný snímek v cílovém postoji
     });
   };
   const update = () => (reduceMotion.matches ? still() : run());
