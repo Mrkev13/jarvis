@@ -18,6 +18,7 @@ from pydantic import BaseModel
 import database
 import device_replay_bridge
 from auth_service import client_ip
+from upload_limits import read_body_limited
 from modules.computer import service
 from time_utils import utc_now
 
@@ -204,10 +205,7 @@ def agent_command_result(command_id: int, body: ResultBody, token: str = Depends
 async def agent_replay_upload(request: Request, filename: str | None = None, token: str = Depends(require_device)):
     """MRK-158: nový .wotreplay z PC jako surové tělo (`filename` jen metadata). Stejné zpracování jako ruční upload
     (validace, duplicita podle SHA-256 → 409 `duplicate`, parser); vypnutý modul WoT → 409 `module_unavailable`."""
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > device_replay_bridge.max_bytes():
-        raise HTTPException(status_code=413, detail={"error": "invalid_file", "message": "Replay je moc velký."})
-    body = await request.body()
+    body = await read_body_limited(request, device_replay_bridge.max_bytes(), "Replay je moc velký.")  # MRK-87
 
     def go():
         db = database.SessionLocal()

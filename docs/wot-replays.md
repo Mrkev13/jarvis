@@ -52,8 +52,11 @@ Errors use the B shape: `{"detail": {"error": "<code>", "message": "…"}}` (`in
 ### Limits and validation
 
 - Extension must be `.wotreplay` (the `filename` parameter is required).
-- Size: `WOT_REPLAY_MAX_MB` (default **50 MB**, hard cap 200). Checked against `Content-Length` before reading and
-  again on the bytes → `413`. Empty file → `400`.
+- Size: `WOT_REPLAY_MAX_MB` (default **50 MB**, hard cap 200) → `413`.
+  - The declared `Content-Length` is checked before reading.
+  - The body is then read in chunks and reading stops as soon as it crosses the limit, also for chunked uploads
+    without `Content-Length` (`upload_limits.read_body_limited`, MRK-87; the PC agent endpoint uses it too).
+  - Empty file → `400`.
 - Structure: see *Parser*. A file with neither the replay signature nor a readable header block → `400 invalid_file`
   (e.g. a PNG renamed to `.wotreplay`).
 
