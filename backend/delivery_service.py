@@ -341,6 +341,7 @@ def enqueue_deliveries(db: Session, providers: list[DeliveryProvider], now: date
             db.query(Notification)
             .filter(wanted, Notification.resolved == False,  # noqa: E712
                     or_(Notification.snoozed_until.is_(None), Notification.snoozed_until <= now),
+                    or_(Notification.expires_at.is_(None), Notification.expires_at > now),
                     # hrubé síto v SQL, přesně podle push_since níže (eskalace / konec odložení)
                     or_(Notification.created_at >= lookback, Notification.raised_at >= lookback,
                         Notification.snoozed_until >= lookback))
@@ -409,6 +410,10 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
         d.next_attempt_at = n.snoozed_until
         db.commit()
         return "postponed"
+    if n.expires_at is not None and n.expires_at <= now:
+        # platnost upozornění odložení neprodlužuje (review #158) – nezávisle na čerstvosti pro push
+        _finish(db, d, "skipped", now, error="expired")
+        return "skipped"
     if n.created_at and now - push_since(n) > MAX_AGE:
         _finish(db, d, "skipped", now, error="expired")
         return "skipped"
