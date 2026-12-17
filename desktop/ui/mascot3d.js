@@ -4,6 +4,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GLTFLoader } from "./vendor/GLTFLoader.js";
 import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
+import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
 const MOOD_COLORS = {
@@ -14,9 +15,14 @@ const FPS_ACTIVE = 30; // přechod mezi stavy, kurzor nad postavičkou
 const FPS_IDLE = 15; // klidové smyčky stavů a mrkání
 const FPS_SLEEP = 8; // spánek: jen pomalý dech
 const FADE = 0.9; // s – prolnutí postoje při změně stavu
+// MRK-179: v klidu občas krátká akce (rozhlédnutí, protažení, zívnutí…); klipy Idle_* z animations.mjs
+const VARIANT_FADE = 0.5; // s – prolnutí z/do Idle
+const VARIANT_GAP = [20, 60]; // s – náhodná pauza mezi akcemi
+const VARIANT_SETTLE = 8; // s – po změně výrazu nebo odchodu kurzoru chvíli jen klidně sedí
+// při zívnutí přivře oči: okno (podíl délky klipu) a jak moc
+const SQUINT = { Idle_Yawn: [0.12, 0.78, 0.75], Sleep_Enter: [0.04, 0.46, 0.75], Idle_Stretch: [0.25, 0.7, 0.4] };
 // klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
 const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
-const VIEW_YAW = 0.62; // 3/4 pohled: tělo natočené doprava
 const HEAD_TO_VIEWER = -0.32; // hlava se trochu otáčí k divákovi
 
 const jarvis = document.getElementById("jarvis");
@@ -128,40 +134,40 @@ async function build(renderer) {
     if (!clip) throw new Error(`model bez klipu ${name}`);
     actions[mood] = mixer.clipAction(clip);
   }
+  const once = (clip) => {
+    const a = mixer.clipAction(clip);
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    return a;
+  };
+  const variants = gltf.animations.filter((c) => c.name.startsWith("Idle_")).map(once);
+  // usínání, probouzení, reakce na klik (MRK-179); starší GLB bez nich = prosté prolnutí
+  const oneShot = (name) => {
+    const clip = gltf.animations.find((c) => c.name === name);
+    return clip ? once(clip) : null;
+  };
+  const special = { enter: oneShot("Sleep_Enter"), exit: oneShot("Sleep_Exit"), click: oneShot("React_Click") };
 
-  // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu), nad hlavou místo na ukazatele
+  // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu) i v průběhu každé akce
+  // (zavrtění ocasem, otřepání, reakce na klik), nad hlavou místo na ukazatele – viz dragon-fit.js
   const box = new THREE.Box3();
   const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
-  for (const [mood, action] of Object.entries(actions)) {
-    mixer.stopAllAction();
-    action.play();
-    mixer.setTime(0);
-    scene.updateMatrixWorld(true);
-    box.union(new THREE.Box3().setFromObject(pivot));
-    if (mood === "sleep") new THREE.Box3().setFromObject(head).getCenter(sleepHead);
-  }
-  mixer.stopAllAction();
+  const idleHead = new THREE.Vector3(); // ukazatele (tečky, vykřičník) nad hlavou sedícího draka
+  const played = [...Object.values(actions), ...variants, ...Object.values(special).filter(Boolean)];
+  const points = collectFitPoints(THREE, {
+    scene, mixer, model: pivot, actions: played,
+    onPose: (action, t) => {
+      if (t !== 0) return;
+      // obálka (stín, výchozí vzdálenost) jako dosud jen z výchozích póz stavů a variant
+      if (!Object.values(special).includes(action)) box.union(new THREE.Box3().setFromObject(pivot));
+      if (action === actions.sleep) new THREE.Box3().setFromObject(head).getCenter(sleepHead);
+      if (action === actions.idle) new THREE.Box3().setFromObject(head).getCenter(idleHead);
+    },
+  });
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const camera = new THREE.PerspectiveCamera(24, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
-  // vzdálenost tak, aby se do záběru vešly všechny rohy obálky (i ocas a tlapy) s malým okrajem
-  const aim = center.clone().add(new THREE.Vector3(0, size.y * 0.06, 0));
-  const dir = new THREE.Vector3(0, 0.16, 1).normalize();
-  let dist = size.length() * 2;
-  const corner = new THREE.Vector3();
-  for (let i = 0; i < 4; i += 1) {
-    camera.position.copy(aim).addScaledVector(dir, dist);
-    camera.lookAt(aim);
-    camera.updateMatrixWorld(true);
-    let ext = 0;
-    for (let k = 0; k < 8; k += 1) {
-      corner.set(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).project(camera);
-      ext = Math.max(ext, Math.abs(corner.x), Math.abs(corner.y) * 1.08);
-    }
-    dist *= ext / 0.9;
-  }
-  camera.position.copy(aim).addScaledVector(dir, dist);
-  camera.lookAt(aim);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
+  fitCamera(THREE, camera, points, { center, dist: size.length() * 2, dir: new THREE.Vector3(...CAMERA_DIR).normalize() });
 
   // měkký stín pod drakem
   const shadow = new THREE.Mesh(
@@ -175,7 +181,7 @@ async function build(renderer) {
   // ukazatele výrazu nad hlavou: přemýšlí = tři tečky, pozor = vykřičník, spánek = „z“
   const signMat = new THREE.MeshBasicMaterial({ color: MOOD_COLORS.idle, toneMapped: false });
   const signs = new THREE.Group();
-  signs.position.set(center.x - size.x * 0.28, box.max.y + 0.05, center.z);
+  signs.position.set(idleHead.x - 0.3, idleHead.y + 0.3, idleHead.z);
   scene.add(signs);
   const dots = new THREE.Group();
   for (let i = 0; i < 3; i += 1) {
@@ -207,7 +213,7 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, special, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -253,26 +259,76 @@ async function start() {
   let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
   let frameFps = FPS_IDLE;
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
+  let nextVariant = Infinity; // kdy v klidu přijde další krátká akce
+  let lastVariant = null;
+  let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
+  let pendingEyes = null; // usínání: oči se zavřou (a objeví „z“) až v půlce ulehání
+  let sleepK = 0; // 0 = vzhůru, 1 = spí (tlumené světlo, hlava nesleduje kurzor) – plynule
+  const all = () => [...Object.values(s.actions), ...s.variants, ...Object.values(s.special).filter(Boolean)];
+  const scheduleVariant = (t, extra = 0) => {
+    nextVariant = t + extra + VARIANT_GAP[0] + Math.random() * (VARIANT_GAP[1] - VARIANT_GAP[0]);
+  };
+  const setEyes = (expr) => {
+    for (const e of s.eyes) for (const k of ["open", "happy", "closed"]) e[k].scale.setScalar(k === expr ? 1 : 0.0001);
+  };
+  const exprOf = (m) => (m === "success" ? "happy" : m === "sleep" ? "closed" : "open");
+  // jednorázový klip prolnutý z toho, co právě běží; končí přesně v póze `after` v čase 0
+  const playOnce = (action, after, t, fadeIn) => {
+    action.reset().setEffectiveWeight(1).play();
+    if (current && current !== action) action.crossFadeFrom(current, fadeIn, false);
+    current = action;
+    once = { end: t + action.getClip().duration - VARIANT_FADE, after };
+  };
+  const finishOnce = (t, instant) => {
+    const a = current;
+    const next = once.after;
+    once = null;
+    current = next;
+    next.reset().setEffectiveWeight(1).play();
+    if (instant) a.stop();
+    else next.crossFadeFrom(a, next === s.actions.idle || next === s.actions.sleep ? VARIANT_FADE : FADE, false);
+    if (mood === "idle") scheduleVariant(t);
+  };
 
   const moodOf = () => (MOOD_COLORS[jarvis.dataset.mood] !== undefined ? jarvis.dataset.mood : "idle");
   const applyMood = (t, instant) => {
     const m = moodOf();
     if (m === mood) return;
+    const was = mood;
     mood = m;
     moodSince = t;
     target.setHex(MOOD_COLORS[m]);
-    const expr = m === "success" ? "happy" : m === "sleep" ? "closed" : "open";
-    for (const e of s.eyes) for (const k of ["open", "happy", "closed"]) e[k].scale.setScalar(k === expr ? 1 : 0.0001);
-    // postoj: prolnutí ze stávajícího klipu do klipu nového výrazu (při prvním snímku a omezeném pohybu rovnou)
+    pendingEyes = null;
     const next = s.actions[m];
-    const prev = current;
-    current = next;
-    next.reset().setEffectiveWeight(1).play();
-    if (prev && prev !== next && !instant) next.crossFadeFrom(prev, FADE, false);
-    else for (const a of Object.values(s.actions)) if (a !== next) a.stop();
+    once = null;
+    if (instant || !current) {
+      // první snímek a omezený pohyb: rovnou cílový postoj
+      current = next;
+      next.reset().setEffectiveWeight(1).play();
+      for (const a of all()) if (a !== next) a.stop();
+      setEyes(exprOf(m));
+    } else if (m === "sleep" && s.special.enter) {
+      // usínání: zívne a lehne si, oči zavře až v půlce ulehání
+      playOnce(s.special.enter, next, t, VARIANT_FADE);
+      setEyes("open");
+      pendingEyes = { at: t + s.special.enter.getClip().duration * 0.7, expr: "closed" };
+    } else if (was === "sleep" && s.special.exit) {
+      // probouzení: zvedne hlavu, posadí se, protáhne se – pak teprve postoj nového výrazu
+      playOnce(s.special.exit, next, t, VARIANT_FADE);
+      setEyes(exprOf(m));
+    } else {
+      // postoj: prolnutí ze stávajícího klipu do klipu nového výrazu
+      const prev = current;
+      current = next;
+      next.reset().setEffectiveWeight(1).play();
+      if (prev !== next) next.crossFadeFrom(prev, FADE, false);
+      setEyes(exprOf(m));
+    }
+    if (m === "idle") scheduleVariant(t, VARIANT_SETTLE + (once ? once.end - t : 0));
+    else nextVariant = Infinity;
     s.dots.visible = m === "thinking";
     s.bang.visible = m === "warning";
-    s.zzz.visible = m === "sleep";
+    s.zzz.visible = m === "sleep" && !pendingEyes;
   };
 
   // vykreslí jeden snímek; nic neplánuje (plánuje jen smyčka `loop`)
@@ -280,7 +336,23 @@ async function start() {
     const t = now / 1000;
     applyMood(t, force || !current);
     const sinceMood = t - moodSince;
-    const busy = pointer || sinceMood < FADE + 0.6;
+    if (pendingEyes && (force || t >= pendingEyes.at)) {
+      setEyes(pendingEyes.expr);
+      pendingEyes = null;
+      s.zzz.visible = mood === "sleep";
+    }
+    if (once && (force || t >= once.end)) finishOnce(t, force);
+    // krátké akce jen v klidu, bez kurzoru nad postavičkou a ne při omezeném pohybu (force)
+    if (!force && !once && current && mood === "idle") {
+      if (pointer) {
+        nextVariant = Math.max(nextVariant, t + VARIANT_SETTLE);
+      } else if (t >= nextVariant && s.variants.length) {
+        const pool = s.variants.filter((v) => v !== lastVariant);
+        lastVariant = pool[Math.floor(Math.random() * pool.length)];
+        playOnce(lastVariant, s.actions.idle, t, VARIANT_FADE);
+      }
+    }
+    const busy = pointer || sinceMood < FADE + 0.6 || once;
     const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
@@ -293,9 +365,9 @@ async function start() {
 
     // světla podle výrazu: plynulý přechod barvy, ve spánku tlumené, při přemýšlení pulz
     color.lerp(target, force ? 1 : 0.12);
-    const sleep = mood === "sleep";
+    sleepK += ((mood === "sleep" && !pendingEyes && !once ? 1 : 0) - sleepK) * (force ? 1 : 1 - Math.exp(-dt * 1.5));
     const pulse = mood === "thinking" ? 0.5 + 0.5 * Math.sin(t * 5) : 0.5 + 0.5 * Math.sin(t * 2.1);
-    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (sleep ? 0.35 : 1);
+    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.65 * sleepK);
     s.glow.emissive.copy(color);
     s.glow.emissiveIntensity = GLOW_INTENSITY * level;
     s.signMat.color.copy(color);
@@ -305,7 +377,7 @@ async function start() {
     }
 
     // hlava se otáčí k divákovi a sleduje kurzor (vrstva nad klipem)
-    const awake = sleep ? 0 : 1;
+    const awake = 1 - sleepK;
     lookX += ((pointer ? pointer.x * 0.45 : 0) - lookX) * (force ? 1 : 0.12);
     lookY += ((pointer ? pointer.y * 0.22 : 0) - lookY) * (force ? 1 : 0.12);
     look.set(lookY * awake, (HEAD_TO_VIEWER + lookX) * awake, 0);
@@ -317,6 +389,11 @@ async function start() {
       if (t > nextBlink) nextBlink = t + 2.8 + Math.random() * 4;
       const left = nextBlink - t;
       if (left < 0.16) open = Math.max(0.08, Math.abs(left - 0.08) / 0.08);
+    }
+    const sq = current && SQUINT[current.getClip().name];
+    if (sq && !force) {
+      const x = (current.time / current.getClip().duration - sq[0]) / (sq[1] - sq[0]);
+      if (x > 0 && x < 1) open = Math.min(open, 1 - sq[2] * Math.sin(x * Math.PI) ** 0.6);
     }
     for (const e of s.eyes) e.eye.scale.y = open;
 
@@ -381,6 +458,13 @@ async function start() {
   jarvis.addEventListener("pointermove", (e) => {
     const r = jarvis.getBoundingClientRect();
     pointer = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: ((e.clientY - r.top) / r.height) * 2 - 1 };
+  });
+  // klik (mascot.js): krátká zvědavá reakce, pak zpět do postoje výrazu; ve spánku a při omezeném pohybu nic
+  jarvis.addEventListener("jarvis-poke", () => {
+    const busyOnce = once && (current === s.special.enter || current === s.special.exit);
+    if (reduceMotion.matches || !current || !s.special.click || mood === "sleep" || busyOnce || document.hidden) return;
+    playOnce(s.special.click, s.actions[mood], performance.now() / 1000, 0.15);
+    run();
   });
   jarvis.addEventListener("pointerleave", () => {
     pointer = null;

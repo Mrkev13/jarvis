@@ -31,8 +31,8 @@ export function useNavLinks(): { href: string; label: string }[] {
 
 /** MRK-78: Dnes a Týdenní přehled nejsou v menu – jsou to podstránky Řídicího centra, to zůstane zvýrazněné. */
 const CONTROL_CENTER_PAGES = ["/", "/today", "/review"];
-/** MRK-122: Co se změnilo, Aktivita a Paměť jsou za kartou v Nastavení – na nich svítí Nastavení. */
-const SETTINGS_PAGES = ["/settings", "/changes", "/activity", "/memory"];
+/** MRK-122: Co se změnilo, Aktivita a Paměť jsou za kartou v Nastavení – na nich svítí Nastavení (MRK-184: i Jarvis). */
+const SETTINGS_PAGES = ["/settings", "/changes", "/activity", "/memory", "/jarvis/settings"];
 
 const under = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(prefix + "/");
 

@@ -302,6 +302,8 @@ from upload_limits import read_body_limited  # noqa: E402  (MRK-87)
 app.include_router(health_router)
 from ui_preferences import router as ui_preferences_router  # MRK-78: rozložení Řídicího centra na serveru
 app.include_router(ui_preferences_router)
+from jarvis_personality import router as jarvis_personality_router  # MRK-184: osobnost Jarvise
+app.include_router(jarvis_personality_router)
 from watch_router import router as watch_router  # noqa: E402  MRK-170: Proactive Engine (pravidla, odložení)
 app.include_router(watch_router)
 
