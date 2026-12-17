@@ -26,8 +26,11 @@ export type WatchRule = {
 };
 
 /** Popisky známých parametrů; neznámý parametr se v UI neukazuje (nechceme technické klíče). */
-export const PARAM_LABELS: Record<string, { label: string; unit: string; min: number; max: number }> = {
-  horizon_days: { label: "Hlídat dopředu", unit: "dní", min: 1, max: 180 },
+export const PARAM_LABELS: Record<string, { label: string; unit: string; min: number; max: number; integer?: boolean }> = {
+  horizon_days: { label: "Hlídat dopředu", unit: "dní", min: 1, max: 180, integer: true },
+  // MRK-171 hraní před zkouškou
+  days_before: { label: "Dní před zkouškou", unit: "dní", min: 1, max: 30, integer: true },
+  hours_threshold: { label: "Upozornit od", unit: "h hraní/den", min: 0.5, max: 12 },
 };
 
 export function editableParams(rule: WatchRule): [string, number][] {
@@ -36,12 +39,18 @@ export function editableParams(rule: WatchRule): [string, number][] {
     .map(([key, value]) => [key, value as number]);
 }
 
+/** Číslo pro políčko / text s desetinnou čárkou („1,5“). */
+export function formatParam(value: number): string {
+  return String(value).replace(".", ",");
+}
+
 /** Číslo z políčka parametru, nebo null (prázdné / mimo rozsah / ne číslo). */
 export function parseParam(key: string, raw: string): number | null {
   const meta = PARAM_LABELS[key];
   const value = Number(raw.replace(",", ".").trim());
   if (!meta || raw.trim() === "" || !Number.isFinite(value)) return null;
   if (value < meta.min || value > meta.max) return null;
+  if (meta.integer && !Number.isInteger(value)) return null;
   return value;
 }
 

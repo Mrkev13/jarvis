@@ -3463,7 +3463,7 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   const card = page.getByTestId("watch-rules");
   await card.waitFor({ timeout: 4000 }).catch(() => undefined);
   await card.locator('[data-testid^="watch-rule-"]').first().waitFor({ timeout: 4000 }).catch(() => undefined);
-  check(`hlídání ${label}: karta se seznamem pravidel`, (await card.locator('[data-testid^="watch-rule-"]').count()) === 4);
+  check(`hlídání ${label}: karta se seznamem pravidel`, (await card.locator('[data-testid^="watch-rule-"]').count()) === 5);
   const absence = card.getByTestId("watch-rule-school.absence_limit");
   check(`hlídání ${label}: stav otevřené / odložené`, (await absence.textContent()).includes("1 odložené") && (await absence.textContent()).includes("každou hodinu"));
   const trading = card.getByTestId("watch-rule-trading.paper");
@@ -3487,6 +3487,14 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check("hlídání: PATCH s parametrem a zapnutím", await eventually(async () => JSON.stringify(await calls()) === JSON.stringify([
       { id: "school.absence_limit", body: { enabled: false } }, { id: "school.deadline_collision", body: { params: { horizon_days: 30 } } }]), 4000),
       JSON.stringify(await calls()));
+    // MRK-171: hraní před zkouškou – dva parametry, hodiny s desetinnou čárkou
+    const hoursField = card.getByTestId("watch-param-computer.gaming_before_exam-hours_threshold");
+    check("hlídání: hraní před zkouškou má dny i hodiny", (await card.getByTestId("watch-param-computer.gaming_before_exam-days_before").inputValue()) === "5"
+      && (await hoursField.inputValue()) === "2");
+    await hoursField.fill("1,5");
+    await card.getByTestId("watch-rule-computer.gaming_before_exam").getByRole("button", { name: "Uložit" }).click();
+    check("hlídání: limit hraní 1,5 h se uloží jako číslo", await eventually(async () => JSON.stringify((await calls()).at(-1))
+      === JSON.stringify({ id: "computer.gaming_before_exam", body: { params: { hours_threshold: 1.5 } } }), 4000), JSON.stringify(await calls()));
     await card.screenshot({ path: `${OUT}settings-watch-changed.png` });
   }
   check(`hlídání ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));

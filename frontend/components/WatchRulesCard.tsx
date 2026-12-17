@@ -6,7 +6,7 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { cx } from "@/lib/ui";
-import { PARAM_LABELS, editableParams, intervalLabel, parseParam, ruleStatus, type WatchRule } from "@/lib/watchRules";
+import { PARAM_LABELS, editableParams, formatParam, intervalLabel, parseParam, ruleStatus, type WatchRule } from "@/lib/watchRules";
 
 type RulesResponse = { rules: WatchRule[] };
 type Patch = { enabled?: boolean; push?: boolean; params?: Record<string, number> };
@@ -115,7 +115,7 @@ function ParamField({ paramKey, value, disabled, ruleId, onSave }: {
   paramKey: string; value: number; disabled: boolean; ruleId: string; onSave: (value: number) => void;
 }) {
   const meta = PARAM_LABELS[paramKey];
-  const [raw, setRaw] = useState(String(value));
+  const [raw, setRaw] = useState(formatParam(value));
   const parsed = parseParam(paramKey, raw);
   const invalid = parsed === null;
   const changed = !invalid && parsed !== value;
@@ -129,7 +129,7 @@ function ParamField({ paramKey, value, disabled, ruleId, onSave }: {
         <input
           id={inputId}
           data-testid={inputId}
-          inputMode="numeric"
+          inputMode={meta.integer ? "numeric" : "decimal"}
           className={cx(fieldClass, "w-24")}
           value={raw}
           disabled={disabled}
@@ -146,7 +146,7 @@ function ParamField({ paramKey, value, disabled, ruleId, onSave }: {
         </Button>
       ) : invalid ? (
         <span className="pb-2 text-xs text-danger">
-          {meta.min}–{meta.max}
+          {formatParam(meta.min)}–{formatParam(meta.max)}
         </span>
       ) : null}
     </div>

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { editableParams, intervalLabel, parseParam, plural, ruleStatus } from "./watchRules.ts";
+import { editableParams, formatParam, intervalLabel, parseParam, plural, ruleStatus } from "./watchRules.ts";
 
 const rule = (over = {}) => ({
   id: "school.deadline_collision", label: "Kolize termínů", description: "", area: "school", module: "school",
@@ -34,6 +34,18 @@ test("param parsing respects the range", () => {
   assert.equal(parseParam("horizon_days", ""), null);
   assert.equal(parseParam("horizon_days", "abc"), null);
   assert.equal(parseParam("unknown", "5"), null);
+  assert.equal(parseParam("horizon_days", "7,5"), null, "dny jen celé");
+});
+
+test("gaming before exam params (MRK-171)", () => {
+  assert.equal(parseParam("hours_threshold", "1,5"), 1.5);
+  assert.equal(parseParam("hours_threshold", "0,25"), null);
+  assert.equal(parseParam("hours_threshold", "13"), null);
+  assert.equal(parseParam("days_before", "5"), 5);
+  assert.equal(parseParam("days_before", "31"), null);
+  assert.equal(formatParam(1.5), "1,5");
+  assert.deepEqual(editableParams(rule({ params: { days_before: 5, hours_threshold: 2 } })),
+    [["days_before", 5], ["hours_threshold", 2]]);
 });
 
 test("interval labels and plural", () => {

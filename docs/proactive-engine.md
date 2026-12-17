@@ -68,7 +68,7 @@ Vyřešená upozornění zůstávají v tabulce jako **historie** (`resolved_at`
 - `watch_rule_settings`: `rule_id` PK, `enabled`, `push` (NULL = výchozí pravidla), `params` (JSON),
   `last_evaluated_at`, `last_error`, `updated_at`.
 
-## Pravidla (stav MRK-170)
+## Pravidla (stav MRK-171)
 
 | id | Modul | Co hlídá |
 |---|---|---|
@@ -79,9 +79,10 @@ Vyřešená upozornění zůstávají v tabulce jako **historie** (`resolved_at`
 | `work.behind_plan` | goals | pracovní cíl pozadu za plánem |
 | `finance.goal_stagnation` | goals | finanční cíl stagnuje (jen zvonek; do AI nejde – `finance_ai_policy`) |
 | `trading.paper` | trading | zdraví a strategie paper tradingu |
+| `computer.gaming_before_exam` | computer | do `days_before` dní (5) zkouška a hry na PC dnes běžely ≥ `hours_threshold` h (2); zkoušky přes core bridge `exam_watch_bridge` (vypnutá Škola → nic), jedno upozornění na pražský den (push) – MRK-171 |
 
-Další pravidlo (např. MRK-171 hraní před zkouškou) = nová `WatchRule` v modulu + test; engine se nemění.
-Pravidlo, které potřebuje data jiného modulu, je čte přes core bridge, ne importem modulu.
+Další pravidlo = nová `WatchRule` v modulu + test; engine se nemění. Pravidlo, které potřebuje data jiného
+modulu, je čte přes core bridge, ne importem modulu (vzor: `exam_watch_bridge.upcoming_exams` pro Počítač).
 
 ## Testy
 
