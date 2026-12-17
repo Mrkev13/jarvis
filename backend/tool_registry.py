@@ -504,10 +504,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     # modulu (modules/computer/integrations.context_computer), samostatný read tool by jen přidal tokeny.
     _write(
         "manage_computer",
-        "Prepare a PC command (user confirms): launch an app from the PC list, shutdown/sleep/lock "
-        "(delay_minutes ≤240), cancel_timer.",
+        "PC command (user confirms): launch an app from its list, shutdown/sleep/lock (delay_minutes ≤240), "
+        "cancel_timer, wake.",
         {
-            "action": {"type": "string", "enum": ["launch_app", "shutdown", "sleep", "lock", "cancel_timer"]},
+            "action": {"type": "string", "enum": ["launch_app", "shutdown", "sleep", "lock", "cancel_timer", "wake"]},
             "app": _STR,
             "delay_minutes": _NUM,
             "device": _STR,

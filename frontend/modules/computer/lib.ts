@@ -11,6 +11,8 @@ export type DeviceStatus = {
   uptime_minutes: number | null;
   /** MRK-158: automatické nahrávání WoT replayů z PC */
   replays_enabled?: boolean; replays_uploaded?: number;
+  /** MRK-161: MAC kabelové síťovky pro Wake-on-LAN */
+  wol_mac?: string | null;
 };
 export type DeviceCommand = {
   id: number; kind: "launch_app" | "power" | "power_cancel"; payload: Record<string, unknown>;
@@ -21,6 +23,8 @@ export type Device = {
   id: number; name: string; platform: string; agent_version: string | null; created_at: string | null;
   last_seen_at: string | null; revoked: boolean; online: boolean; status: DeviceStatus | null; apps: DeviceApp[];
   recent: DeviceCommand[];
+  /** MRK-161: PC jde zapnout přes Wake-on-LAN (nahlásilo kabelovou síťovku) */
+  wake_ready?: boolean;
 };
 export type PairingCode = { code: string; expires_at: string };
 export type PowerAction = "shutdown" | "sleep" | "lock";
@@ -156,4 +160,12 @@ export function quickAction(param: string | null, devices: Device[]): QuickActio
   const app = device.apps.find((a) => a.id === "wot") ?? device.apps.find((a) => /world of tanks/i.test(a.name));
   if (!app) return { ok: false, message: `Rychlá akce: na „${device.name}“ není World of Tanks v seznamu aplikací.` };
   return { ok: true, kind: param, device, app, title: `Spustit ${app.name} na „${device.name}“?`, confirmLabel: "Spustit" };
+}
+
+/** MRK-161: text pod napájením u offline PC – jestli ho jde zapnout na dálku, a když ne, proč. */
+export function offlineHint(d: Pick<Device, "online" | "wake_ready">): string | null {
+  if (d.online) return null;
+  if (d.wake_ready) return "PC je vypnuté nebo uspané. Zapnout ho probudí přes domácí síť (Wake-on-LAN), ohlásí se obvykle do minuty.";
+  return "PC je offline – příkazy půjde poslat, až se aplikace zase ohlásí. Zapnutí na dálku potřebuje novou verzi "
+    + "aplikace Jarvis pro PC a připojení kabelem.";
 }

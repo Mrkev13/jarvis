@@ -99,7 +99,8 @@ class DeviceServiceTestCase(unittest.TestCase):
         }, APPS + [{"id": "Bad Id!", "name": "x"}, {"id": "wot", "name": "dup"}, {"id": "steam"}], now=NOW)
         self.assertEqual(device.status, {"cpu_percent": None, "ram_percent": 41.3, "uptime_minutes": 95,
                                          "disks": [{"name": "C:", "free_gb": 120.5, "total_gb": 476.0}],
-                                         "running": ["wot"], "replays_enabled": False, "replays_uploaded": 0})
+                                         "running": ["wot"], "replays_enabled": False, "replays_uploaded": 0,
+                                         "wol_mac": None})
         self.assertEqual(device.apps, APPS)
         self.assertEqual(self.db.query(ActivityLog).filter_by(action_type="heartbeat").count(), 0, "telemetrie bez Aktivity")
 
