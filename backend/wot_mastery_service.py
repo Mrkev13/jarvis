@@ -22,11 +22,18 @@ import wot_stats_service
 import wot_wargaming
 from activity_service import log_activity
 from domain_events import append_domain_event
-from models import WotAccount, WotMilestone, WotReplay, WotVehicleMastery
+from models import WotAccount, WotAccountMastery, WotMilestone, WotReplay, WotVehicleMastery
 from time_utils import to_local, today_local, utc_now
 
 AREA = "wot"
 PRIMARY = 0  # account_ref hlavního účtu (env WOT_NICKNAME); další účty = wot_accounts.id
+MASTERY_MODELS = (WotVehicleMastery, WotAccountMastery)
+Mastery = WotVehicleMastery | WotAccountMastery
+
+
+def mastery_model(ref: int) -> type[Mastery]:
+    """Tabulka odznaků účtu: hlavní účet `wot_vehicle_mastery`, další účty `wot_account_mastery` (MRK-173)."""
+    return WotVehicleMastery if ref == PRIMARY else WotAccountMastery
 SYNC_EVERY = timedelta(minutes=50)  # MRK-146: každý hodinový běh (dřív 6 h), rezerva na posun scheduleru
 PAIR_AFTER_DETECTION = timedelta(days=1)   # replay bitvy odehrané po detekci + 1 den = jiné (opakované) M
 ACE = 4
@@ -82,7 +89,7 @@ def _pending_ids(db: Session) -> set[int]:
     return {mid for (mid,) in db.query(WotMilestone.id).filter(WotMilestone.source == "api") if mid not in linked}
 
 
-def row_dict(r: WotVehicleMastery, aces: dict[str, int], pending: set[int]) -> dict:
+def row_dict(r: Mastery, aces: dict[str, int], pending: set[int]) -> dict:
     name = r.name or f"Tank {r.tank_id}"
     return {
         "tank_id": r.tank_id, "name": name, "short_name": r.short_name, "tag": r.tag, "tier": r.tier,
@@ -95,13 +102,14 @@ def row_dict(r: WotVehicleMastery, aces: dict[str, int], pending: set[int]) -> d
     }
 
 
-def all_rows(db: Session, account: int = PRIMARY) -> list[WotVehicleMastery]:
-    rows = db.query(WotVehicleMastery).filter(WotVehicleMastery.account_ref == account).all()
+def all_rows(db: Session, account: int = PRIMARY) -> list[Mastery]:
+    model = mastery_model(account)
+    rows = db.query(model).filter(model.account_ref == account).all()
     # nejvyšší tier a odznak nahoře, pak název – „co mám nejdál“ na první pohled
     return sorted(rows, key=lambda r: (-(r.tier or 0), -r.mark_of_mastery, norm_name(r.name), r.tank_id))
 
 
-def summary(db: Session, rows: list[WotVehicleMastery] | None = None, account: int = PRIMARY) -> dict:
+def summary(db: Session, rows: list[Mastery] | None = None, account: int = PRIMARY) -> dict:
     rows = all_rows(db, account) if rows is None else rows
     by_mark = {label: 0 for label in ("M", "I", "II", "III", "–")}
     for r in rows:
@@ -187,7 +195,8 @@ def sync(db: Session, client: wot_wargaming.Client | None, *, account: WotAccoun
     if client is None:
         return {"result": "not_configured"}
     ref = account.id if account is not None else PRIMARY
-    existing = {r.tank_id: r for r in db.query(WotVehicleMastery).filter(WotVehicleMastery.account_ref == ref).all()}
+    model = mastery_model(ref)
+    existing = {r.tank_id: r for r in db.query(model).filter(model.account_ref == ref).all()}
     newest = max((r.updated_at for r in existing.values()), default=None)
     if not force and newest is not None and newest > now - SYNC_EVERY:
         return {"result": "skipped"}
@@ -237,9 +246,8 @@ def sync(db: Session, client: wot_wargaming.Client | None, *, account: WotAccoun
         row.updated_at = now
         if s["mark_of_mastery"] != old:
             # podmíněný update proti načtené hodnotě – souběžný sync přechod nezopakuje
-            won = db.query(WotVehicleMastery).filter(WotVehicleMastery.id == row.id,
-                                                     WotVehicleMastery.mark_of_mastery == old).update(
-                {WotVehicleMastery.mark_of_mastery: s["mark_of_mastery"]}, synchronize_session=False) == 1
+            won = db.query(model).filter(model.id == row.id, model.mark_of_mastery == old).update(
+                {model.mark_of_mastery: s["mark_of_mastery"]}, synchronize_session=False) == 1
             if not won:
                 db.refresh(row)
                 continue
@@ -260,15 +268,15 @@ def sync(db: Session, client: wot_wargaming.Client | None, *, account: WotAccoun
     return {"result": "ok", "tanks": len(stats), "changed": changed, "new_aces": len(new_aces), "baseline": baseline}
 
 
-def _apply_meta(row: WotVehicleMastery, meta: dict) -> None:
+def _apply_meta(row: Mastery, meta: dict) -> None:
     row.name, row.short_name, row.tag = meta["name"], meta["short_name"], meta["tag"]
     row.tier, row.nation, row.vehicle_type = meta["tier"], meta["nation"], meta["type"]
 
 
-def _insert(db: Session, s: dict, meta: dict | None, now: datetime, ref: int = PRIMARY) -> WotVehicleMastery | None:
+def _insert(db: Session, s: dict, meta: dict | None, now: datetime, ref: int = PRIMARY) -> Mastery | None:
     try:
         with db.begin_nested():
-            row = WotVehicleMastery(account_ref=ref, tank_id=s["tank_id"], mark_of_mastery=s["mark_of_mastery"],
+            row = mastery_model(ref)(account_ref=ref, tank_id=s["tank_id"], mark_of_mastery=s["mark_of_mastery"],
                                     battles=s["battles"], updated_at=now)
             if meta:
                 _apply_meta(row, meta)
@@ -289,7 +297,7 @@ def _milestone_account(db: Session, m: WotMilestone) -> int | None:
     return account_for_player(db, players[0])
 
 
-def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | None) -> WotMilestone | None:
+def _already_recorded(db: Session, row: Mastery, since: datetime | None) -> WotMilestone | None:
     """M tohoto tanku zapsané od minulé synchronizace (z replaye nebo ručně) = tatáž bitva, kterou API teď hlásí.
 
     API přešlo na Ace poprvé, takže dřív než minulá synchronizace (kdy ještě hlásila méně) M neexistovalo – starší
@@ -300,8 +308,8 @@ def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | Non
     if not names:
         return None
     since_day = to_local(since - PAIR_AFTER_DETECTION).date() if since else None
-    taken = {mid for (mid,) in db.query(WotVehicleMastery.ace_milestone_id).filter(
-        WotVehicleMastery.ace_milestone_id.isnot(None))}
+    taken = {mid for model in MASTERY_MODELS for (mid,) in db.query(model.ace_milestone_id).filter(
+        model.ace_milestone_id.isnot(None))}
     rows = (db.query(WotMilestone).filter(WotMilestone.milestone_type == "mastery", WotMilestone.mastery == "ace")
             .order_by(WotMilestone.id.desc()).all())
     for m in rows:
@@ -315,7 +323,7 @@ def _already_recorded(db: Session, row: WotVehicleMastery, since: datetime | Non
     return None
 
 
-def _record_ace(db: Session, row: WotVehicleMastery, now: datetime, user_context: str,
+def _record_ace(db: Session, row: Mastery, now: datetime, user_context: str,
                 seen_before: datetime | None = None, account: WotAccount | None = None) -> None:
     """Nové M tanku → milník „čeká na replay“ (+ cíl M-ka celkem) a doménová událost pro „Mise splněna“.
     Když už stejné M zapsal replay / ručně (pořadí replay → API), API řádek se jen připojí (Codex review #116)."""
@@ -359,8 +367,8 @@ def tank_name_for_tag(db: Session, tank_tag: str | None) -> str | None:
     nation, tag = _split_tag(tank_tag)
     if not tag:
         return None
-    rows = db.query(WotVehicleMastery).filter(func.lower(WotVehicleMastery.tag) == tag,
-                                              WotVehicleMastery.name.isnot(None)).all()
+    rows = [r for model in MASTERY_MODELS
+            for r in db.query(model).filter(func.lower(model.tag) == tag, model.name.isnot(None)).all()]
     names = {r.name for r in rows if not nation or not r.nation or r.nation.lower() == nation}
     return names.pop() if len(names) == 1 else None
 
@@ -434,14 +442,17 @@ def pending_match(db: Session, r: WotReplay, player_name: str | None = None) -> 
     pending = _pending_ids(db)
     if not pending:
         return None
-    q = db.query(WotVehicleMastery).filter(WotVehicleMastery.ace_milestone_id.in_(pending))
     if player_name:
         ref = account_for_player(db, player_name)
         if ref is None:
             return None
-        q = q.filter(WotVehicleMastery.account_ref == ref)
+        model = mastery_model(ref)
+        candidates = db.query(model).filter(model.ace_milestone_id.in_(pending), model.account_ref == ref).all()
+    else:
+        candidates = [row for model in MASTERY_MODELS
+                      for row in db.query(model).filter(model.ace_milestone_id.in_(pending)).all()]
     tag, name = _replay_tag(r), norm_name(r.tank_name)
-    for row in q.all():
+    for row in candidates:
         same = (tag and (row.tag or "").lower() == tag) or (name and name in {norm_name(row.name), norm_name(row.short_name)})
         if not same:
             continue

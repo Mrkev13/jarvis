@@ -21,7 +21,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from models import WotAccount, WotAccountSnapshot, WotTankSnapshot, WotVehicleMastery
+from models import WotAccount, WotAccountMastery, WotAccountSnapshot, WotTankSnapshot, WotVehicleMastery
 from time_utils import APP_TZ, today_local, utc_now
 
 PERIODS = {"today": 1, "3d": 3, "week": 7, "month": 30, "half": 182, "all": None}
@@ -152,7 +152,8 @@ def stats(db: Session, period: str = "week", now: datetime | None = None, accoun
     now = now or utc_now()
     today = today_local(now)
     tanks, first_sync = _load(db, account)
-    names = {m.tank_id: m for m in db.query(WotVehicleMastery).filter(WotVehicleMastery.account_ref == account).all()}
+    model = WotVehicleMastery if account == 0 else WotAccountMastery  # = wot_mastery_service.mastery_model (cyklus)
+    names = {m.tank_id: m for m in db.query(model).filter(model.account_ref == account).all()}
     days = PERIODS[period]
     since = None if days is None else _local_midnight_utc(today - timedelta(days=days - 1))
 
