@@ -22,7 +22,7 @@ use agent_core::greeting::GreetingTracker;
 use agent_core::mascot::{self, MascotView};
 use agent_core::protocol::PairRequest;
 use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
-use agent_core::update::{self, CheckOutcome, UpdateSchedule};
+use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -358,19 +358,35 @@ async fn try_update(shared: &Shared, app: &AppHandle) -> CheckOutcome {
         return CheckOutcome::Deferred;
     }
     lock(&shared.state).updating = Some(update.version.clone());
-    // po instalaci se aplikace spustí znovu – na pozadí, ne s otevřeným oknem
-    let _ = shared.update_config(|c| c.resume_hidden = true);
-    match update.download_and_install(|_, _| {}, || {}).await {
-        Ok(()) => app.restart(),
-        Err(e) => {
+    let failed = |e: String| {
+        lock(&shared.state).updating = None;
+        let _ = shared.update_config(|c| c.resume_hidden = false);
+        status(format!(
+            "Aktualizace na {} se nepovedla: {e}",
+            update.version
+        ));
+        CheckOutcome::Failed
+    };
+    let bytes = match update.download(|_, _| {}, || {}).await {
+        Ok(bytes) => bytes,
+        Err(e) => return failed(e.to_string()),
+    };
+    // stahování trvá – stav se mohl změnit, takže znovu ověřit těsně před instalací (a držet zámek časovače)
+    let gate: InstallGate<tauri_plugin_updater::Error> =
+        update::install_when_idle(&shared.timer, system::fullscreen_busy, || {
+            // po instalaci se aplikace spustí znovu – na pozadí, ne s otevřeným oknem
+            let _ = shared.update_config(|c| c.resume_hidden = true);
+            update.install(&bytes)?;
+            app.restart()
+        });
+    match gate {
+        InstallGate::Busy(_) => {
             lock(&shared.state).updating = None;
-            let _ = shared.update_config(|c| c.resume_hidden = false);
-            status(format!(
-                "Aktualizace na {} se nepovedla: {e}",
-                update.version
-            ));
-            CheckOutcome::Failed
+            status(format!("Verze {} čeká, až dohraješ", update.version));
+            CheckOutcome::Deferred
         }
+        InstallGate::Ran(Ok(())) => CheckOutcome::UpToDate,
+        InstallGate::Ran(Err(e)) => failed(e.to_string()),
     }
 }
 

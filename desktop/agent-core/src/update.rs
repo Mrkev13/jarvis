@@ -5,7 +5,10 @@
 //! 6 hodin, po chybě za hodinu. Instaluje se jen, když nikdo nehraje (celá obrazovka) a neběží časovač napájení –
 //! instalace aplikaci na pár sekund zavře a znovu spustí.
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use crate::agent::PowerTimer;
 
 pub const FIRST_CHECK_AFTER: Duration = Duration::from_secs(2 * 60);
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -69,6 +72,33 @@ impl UpdateSchedule {
     }
 }
 
+/// Výsledek pokusu o instalaci už stažené verze.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstallGate<E> {
+    /// PC je mezitím zaneprázdněné (během stahování se spustila hra nebo časovač) – neinstalovat
+    Busy(Busy),
+    /// instalace proběhla (úspěch = aplikace se restartuje, sem se už nevrátí) nebo selhala
+    Ran(Result<(), E>),
+}
+
+/// Poslední kontrola těsně před instalací – stahování trvá a mezitím se stav může změnit. Zámek skutečného
+/// časovače napájení drží po celou dobu `install`, takže mezi kontrolou a restartem nový časovač nevznikne:
+/// příkaz napájení počká na zámku (po restartu ho Hub vidí jako nevyzvednutý a propadne, nikdy se neztratí potichu
+/// naplánovaný). `install` nesmí sám zamykat časovač.
+pub fn install_when_idle<E>(
+    timer: &Mutex<PowerTimer>,
+    fullscreen: impl FnOnce() -> bool,
+    install: impl FnOnce() -> Result<(), E>,
+) -> InstallGate<E> {
+    let guard = timer.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(b) = busy(fullscreen(), guard.pending().is_some()) {
+        return InstallGate::Busy(b);
+    }
+    let res = install();
+    drop(guard);
+    InstallGate::Ran(res)
+}
+
 /// Text bubliny postavičky během instalace.
 pub fn installing_label(version: &str) -> String {
     format!("Aktualizuji se na verzi {version}…")
@@ -77,6 +107,58 @@ pub fn installing_label(version: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::PowerAction;
+
+    #[test]
+    fn install_refused_when_timer_appeared_during_download() {
+        let timer = Mutex::new(PowerTimer::default());
+        // „stahování“: mezitím uživatel zadá vypnutí za 30 min
+        timer.lock().unwrap().set(
+            PowerAction::Shutdown,
+            Instant::now() + Duration::from_secs(1800),
+        );
+        let mut installed = false;
+        let gate = install_when_idle(
+            &timer,
+            || false,
+            || -> Result<(), ()> {
+                installed = true;
+                Ok(())
+            },
+        );
+        assert_eq!(gate, InstallGate::Busy(Busy::PowerTimer));
+        assert!(!installed);
+        assert!(timer.lock().unwrap().pending().is_some(), "časovač zůstal");
+    }
+
+    #[test]
+    fn install_refused_when_game_started_during_download() {
+        let timer = Mutex::new(PowerTimer::default());
+        let gate = install_when_idle(
+            &timer,
+            || true,
+            || -> Result<(), ()> { panic!("nesmí instalovat") },
+        );
+        assert_eq!(gate, InstallGate::Busy(Busy::Fullscreen));
+    }
+
+    #[test]
+    fn timer_cannot_be_set_while_installing() {
+        let timer = Mutex::new(PowerTimer::default());
+        let gate = install_when_idle(
+            &timer,
+            || false,
+            || -> Result<(), &str> {
+                assert!(
+                    timer.try_lock().is_err(),
+                    "časovač je během instalace zamčený"
+                );
+                Err("síť")
+            },
+        );
+        assert_eq!(gate, InstallGate::Ran(Err("síť")));
+        assert!(timer.try_lock().is_ok(), "po neúspěchu se zámek uvolní");
+    }
 
     #[test]
     fn first_check_waits_a_bit_after_start() {
