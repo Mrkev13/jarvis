@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CLIP_FOR_MOOD, IDLE_VARIANTS, buildClips } from "./animations.mjs";
+import { CLIP_FOR_MOOD, IDLE_VARIANTS, ONE_SHOTS, buildClips } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { COLORS, RIG_NODES, buildDragon } from "./model.mjs";
 
@@ -53,7 +53,8 @@ test("každý výraz má vlastní klip a klipy hýbou jen existujícími uzly", 
 
 test("klipy jsou bezešvá smyčka (konec = začátek)", () => {
   const { root } = buildDragon();
-  for (const clip of buildClips(root)) {
+  const transitions = [ONE_SHOTS.sleepEnter, ONE_SHOTS.sleepExit]; // přechody končí v jiné póze, než začínají
+  for (const clip of buildClips(root).filter((c) => !transitions.includes(c.name))) {
     for (const track of clip.tracks) {
       const n = track.getValueSize();
       const first = track.values.slice(0, n);
@@ -95,7 +96,10 @@ test("varianty idle navazují na Idle bez skoku a viditelně se od něj liší (
   const idle = clips.find((c) => c.name === "Idle");
   const sample = (clip, t) => {
     const mixer = new THREE.AnimationMixer(root);
-    mixer.clipAction(clip).play();
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1); // jinak se čas = délka klipu přetočí na začátek
+    action.clampWhenFinished = true;
+    action.play();
     mixer.setTime(t);
     root.updateMatrixWorld(true);
     const out = {};
@@ -132,6 +136,43 @@ test("varianty idle navazují na Idle bez skoku a viditelně se od něj liší (
     }
     assert.ok(peak > 0.05, `${name} je skoro nehybná (${peak.toFixed(3)})`);
   }
+});
+
+test("usínání a probouzení navazují na Idle a Sleep, reakce na klik na Idle (MRK-179)", () => {
+  const { root } = buildDragon();
+  const clips = buildClips(root);
+  const byName = (n) => clips.find((c) => c.name === n);
+  const pose = (clip, t) => {
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1); // jinak se čas = délka klipu přetočí na začátek
+    action.clampWhenFinished = true;
+    action.play();
+    mixer.setTime(t);
+    root.updateMatrixWorld(true);
+    const out = clip.tracks.map((tr) => {
+      const [name, prop] = tr.name.split(".");
+      return [tr.name, root.getObjectByName(name)[prop].toArray()];
+    });
+    mixer.stopAllAction();
+    mixer.uncacheRoot(root);
+    return Object.fromEntries(out);
+  };
+  const same = (a, b, label) => {
+    for (const [k, v] of Object.entries(a)) v.forEach((x, i) => assert.ok(Math.abs(x - b[k][i]) < 2e-3, `${label}: ${k}`));
+  };
+  const idle0 = pose(byName("Idle"), 0);
+  const sleep0 = pose(byName("Sleep"), 0);
+  const enter = byName(ONE_SHOTS.sleepEnter);
+  const exit = byName(ONE_SHOTS.sleepExit);
+  const click = byName(ONE_SHOTS.click);
+  for (const c of [enter, exit, click]) assert.ok(c?.validate(), `chybí klip ${c?.name}`);
+  same(pose(enter, 0), idle0, "usínání začíná v Idle");
+  same(pose(enter, enter.duration), sleep0, "usínání končí ve Sleep");
+  same(pose(exit, 0), sleep0, "probouzení začíná ve Sleep");
+  same(pose(exit, exit.duration), idle0, "probouzení končí v Idle");
+  same(pose(click, 0), idle0, "klik začíná v Idle");
+  same(pose(click, click.duration), idle0, "klik končí v Idle");
 });
 
 test("GLB se načte zpět s uzly i klipy", async () => {

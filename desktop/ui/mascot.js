@@ -22,6 +22,11 @@ async function refresh() {
 }
 
 // klik vs. tažení: pohyb o víc než 4 px = přesun okna, jinak otevřít Hub
+// 3D drak na klik krátce zareaguje (událost jarvis-poke čte mascot3d.js, MRK-179)
+const poke = () => {
+  jarvis.dispatchEvent(new CustomEvent("jarvis-poke"));
+  invoke("open_hub").catch(() => {});
+};
 let down = null;
 jarvis.addEventListener("pointerdown", (e) => {
   if (e.button === 0) down = { x: e.screenX, y: e.screenY, dragging: false };
@@ -36,12 +41,12 @@ jarvis.addEventListener("pointermove", (e) => {
 jarvis.addEventListener("pointerup", () => {
   const wasClick = down && !down.dragging;
   down = null;
-  if (wasClick) invoke("open_hub").catch(() => {});
+  if (wasClick) poke();
 });
 jarvis.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
-    invoke("open_hub").catch(() => {});
+    poke();
   }
 });
 

@@ -213,13 +213,18 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
     - `Success`: narovná se, hruď ven, hlava nahoru, křídla se pootevřou, oči ^^, zeleně;
     - `Warning`: hlava vysoko, křídla napůl roztažená, ocas napjatý, vykřičník, žlutě;
     - `Error`: přikrčený, napjatý, hlava sklopená vpřed, ocas se cuká, oranžovo-červeně;
-    - `Sleep` (Jarvis pozastavený): leží jako sfinga, hlava na předních tlapách, křídla složená na zádech, zavřené
-      oči, tlumené světlo, pomalý dech, „z z“ stoupají od hlavy.
+    - `Sleep` (Jarvis pozastavený): leží jako sfinga, hlava na předních tlapách, křídla složená na zádech, ocas
+      stočený kolem těla, zavřené oči, tlumené světlo, pomalý dech, „z z“ stoupají od hlavy.
+  - Usínání a probouzení (MRK-179, klipy `Sleep_Enter` / `Sleep_Exit`): místo prolnutí zívne a lehne si (oči zavře
+    až v půlce ulehání); při probuzení zvedne hlavu, rozhlédne se, posadí se, protáhne s roztaženými křídly a otřepe.
+  - Klik (MRK-179, `React_Click`): poskočí, zvědavě nakloní hlavu k divákovi a cukne křídly, pak se otevře Hub
+    (`mascot.js` posílá událost `jarvis-poke`). Ve spánku a při „omezit pohyb“ bez reakce.
   - Varianty idle (MRK-179): v klidu jednou za 20–60 s krátká akce – rozhlédnutí, protažení, zívnutí, zavrtění
     ocasem, kontrola křídla, otřepání (klipy `Idle_*`, nikdy dvakrát stejná po sobě). Každá začíná i končí v póze
     Idle, takže navazuje bez skoku. Nehraje se pod kurzorem, 8 s po změně výrazu ani při „omezit pohyb“; během akce
     se kreslí 30 snímků/s, jinak platí klidových 15.
-  - Výchozí velikost 160 × 160 px (okno 170 × 250 i s bublinou); kamera zabírá obálku všech postojů.
+  - Výchozí velikost 160 × 160 px (okno 170 × 250 i s bublinou). Kamera se při startu zaostří na skutečné body
+    modelu ve všech postojích (každý 4. vrchol), takže drak vyplní plátno a nahoře zbude místo na ukazatele.
   - Změna stavu = prolnutí postojů (0,9 s) a barvy. Mrkání, výraz očí a sledování kurzoru přidává runtime
     (`desktop/ui/mascot3d.js`). Ve hře se schová (viz výše).
   - Výkon: v klidu 15 snímků/s, ve spánku 8, při přechodu a pod kurzorem 30; smyčka se mezi snímky neprobouzí
