@@ -232,6 +232,7 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
 Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bublinu s přehledem dne, např.
 „Dobré ráno. Dnes: 08:00 Matematika, 14:00 Trénink a 2 další. 1 věc čeká na pozornost.“
 - Text skládá Hub deterministicky z Dneška (`device_greeting_bridge.compose` nad `today_service.build_today`), bez AI.
+  Úvod a případný komentář vybírá podle osobnosti z katalogu hlášek (MRK-186, `docs/jarvis.md`); fakta zůstávají.
   Volné bloky kalendáře se nepočítají, nejvýš 3 položky a 150 znaků (víc se do bubliny nevejde).
 - Endpoint `GET /device/agent/greeting` vyžaduje token zařízení (stejně jako ostatní agentní endpointy). Text
   obsahuje jen názvy dnešních položek. Finance v Dnešku nejsou, takže ani v pozdravu.
