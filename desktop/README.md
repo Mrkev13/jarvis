@@ -11,11 +11,22 @@ Backend a bezpečnost: [docs/computer.md](../docs/computer.md).
 
 ## Instalace
 
-1. Stáhni instalátor z GitHub Actions: workflow **Desktop agent** → poslední běh → artefakt
-   `jarvis-pro-pc-windows` (.zip s instalátorem `Jarvis pro PC_…_x64-setup.exe`).
+1. Stáhni nejnovější instalátor:
+   [Jarvis-pro-PC-setup.exe](https://github.com/Mrkev13/jarvis/releases/download/desktop-latest/Jarvis-pro-PC-setup.exe)
+   (release `desktop-latest`). Testovací build z PR je v GitHub Actions: workflow **Desktop agent** → běh →
+   artefakt `jarvis-pro-pc-windows`.
 2. Spusť ho. Instaluje se jen pro tvůj účet a nepotřebuje práva správce.
    Instalátor zatím není podepsaný, takže Windows SmartScreen ukáže varování: **Další informace → Přesto spustit**.
 3. Aplikace potřebuje WebView2. Windows 10 a 11 ho obvykle mají, jinak ho instalátor doinstaluje.
+
+## Aktualizace (MRK-174)
+
+Aplikace se aktualizuje sama. Chvíli po startu a pak každých 6 hodin se podívá do release `desktop-latest`
+(`latest.json`). Novou verzi nainstaluje, jen když neběží hra ani nic přes celou obrazovku a neběží časovač
+napájení. Postavička mezitím ukáže „Aktualizuji se na verzi …“, aplikace se na pár sekund zavře a znovu spustí na
+pozadí. Instalátor musí mít platný podpis (veřejný klíč je v `tauri.conf.json`), jinak se nenainstaluje.
+
+V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat hned.
 
 ## Spárování
 

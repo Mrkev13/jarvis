@@ -146,6 +146,9 @@ async function refresh() {
   show($("power"), !!v.state.pending_power);
   $("power-label").textContent = powerLabel(v.state.pending_power);
   $("autostart").checked = v.autostart;
+  $("auto-update").checked = v.auto_update;
+  $("update-status").textContent = v.update_status || "";
+  show($("update-status"), !!v.update_status);
   renderReplays(v);
   renderMascot(v);
   renderApps(v.apps);
@@ -197,6 +200,8 @@ $("mascot-form").addEventListener("submit", (e) => {
     .then(() => { webUrlTouched = false; });
 });
 $("autostart").addEventListener("change", (e) => act(() => invoke("set_autostart", { enabled: e.target.checked })));
+$("auto-update").addEventListener("change", (e) => act(() => invoke("set_auto_update", { enabled: e.target.checked })));
+$("check-update").addEventListener("click", () => act(() => invoke("check_update_now")));
 $("app-form").addEventListener("submit", (e) => {
   e.preventDefault();
   act(() => invoke("add_app", {

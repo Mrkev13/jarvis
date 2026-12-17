@@ -1,13 +1,14 @@
 //! Jarvis pro PC (MRK-156) – ikona v oznamovací oblasti, okno nastavení a agent na pozadí.
 //!
 //! Vlákna: `agent` (heartbeat + long-poll příkazů z Hubu, backoff po chybě) a `power` (každou sekundu časovač
-//! napájení, popisek ikony a postavička na ploše – MRK-17). Token zařízení je jen ve Správci pověření Windows,
-//! nastavení v %APPDATA%.
+//! napájení, popisek ikony a postavička na ploše – MRK-17) a `update` (automatické aktualizace – MRK-174).
+//! Token zařízení je jen ve Správci pověření Windows, nastavení v %APPDATA%.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod system;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -21,11 +22,13 @@ use agent_core::greeting::GreetingTracker;
 use agent_core::mascot::{self, MascotView};
 use agent_core::protocol::PairRequest;
 use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
+use agent_core::update::{self, CheckOutcome, UpdateSchedule};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_updater::UpdaterExt;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const KEYRING_SERVICE: &str = "StandaHub Jarvis";
@@ -46,6 +49,9 @@ struct Shared {
     /// Generace relace (review #139): párování, odpárování a pauza ji zvýší. Agent provádí každý příkaz pod tímhle
     /// zámkem a jen pro generaci, se kterou poll začal – odpověď staré relace tak nic nespustí ani nenastaví.
     session: Mutex<u64>,
+    /// MRK-174: výsledek poslední kontroly aktualizací pro okno a „zkontrolovat hned“ z okna
+    update_status: Mutex<Option<String>>,
+    update_now: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -313,6 +319,61 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
     }
 }
 
+/// MRK-174: automatické aktualizace. Plugin stáhne `latest.json` z GitHub Releases (kanál `desktop-latest`),
+/// ověří podpis instalátoru zabudovaným veřejným klíčem a nainstaluje ho (NSIS, bez dotazů). Rozhodnutí kdy:
+/// `agent_core::update` – nikdy během hry ani časovače napájení.
+fn update_loop(shared: Arc<Shared>, app: AppHandle) {
+    let mut schedule = UpdateSchedule::new(Instant::now());
+    loop {
+        thread::sleep(Duration::from_secs(5));
+        let forced = shared.update_now.swap(false, Ordering::SeqCst);
+        if !forced && (!lock(&shared.config).auto_update || !schedule.due(Instant::now())) {
+            continue;
+        }
+        let outcome = tauri::async_runtime::block_on(try_update(&shared, &app));
+        schedule.done(Instant::now(), outcome);
+    }
+}
+
+async fn try_update(shared: &Shared, app: &AppHandle) -> CheckOutcome {
+    let status = |text: String| *lock(&shared.update_status) = Some(text);
+    let found = match app.updater() {
+        Ok(updater) => updater.check().await,
+        Err(e) => Err(e),
+    };
+    let update = match found {
+        Ok(Some(update)) => update,
+        Ok(None) => {
+            status("Máš nejnovější verzi.".into());
+            return CheckOutcome::UpToDate;
+        }
+        Err(e) => {
+            status(format!("Kontrola se nepovedla: {e}"));
+            return CheckOutcome::Failed;
+        }
+    };
+    let power = lock(&shared.state).pending_power.is_some();
+    if update::busy(system::fullscreen_busy(), power).is_some() {
+        status(format!("Verze {} čeká, až dohraješ", update.version));
+        return CheckOutcome::Deferred;
+    }
+    lock(&shared.state).updating = Some(update.version.clone());
+    // po instalaci se aplikace spustí znovu – na pozadí, ne s otevřeným oknem
+    let _ = shared.update_config(|c| c.resume_hidden = true);
+    match update.download_and_install(|_, _| {}, || {}).await {
+        Ok(()) => app.restart(),
+        Err(e) => {
+            lock(&shared.state).updating = None;
+            let _ = shared.update_config(|c| c.resume_hidden = false);
+            status(format!(
+                "Aktualizace na {} se nepovedla: {e}",
+                update.version
+            ));
+            CheckOutcome::Failed
+        }
+    }
+}
+
 // ---------- příkazy okna ----------
 
 #[derive(Serialize)]
@@ -337,6 +398,9 @@ struct View {
     /// adresa Hubu pro prohlížeč z nastavení (prázdné = automaticky) a skutečně použitá
     hub_web_url_setting: String,
     hub_web_url: Option<String>,
+    /// MRK-174
+    auto_update: bool,
+    update_status: Option<String>,
 }
 
 #[tauri::command]
@@ -354,6 +418,8 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_enabled: cfg.mascot_enabled,
         hub_web_url_setting: cfg.hub_web_url.clone().unwrap_or_default(),
         hub_web_url: cfg.web_url(),
+        auto_update: cfg.auto_update,
+        update_status: lock(&shared.update_status).clone(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -485,6 +551,21 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
         launcher.disable()
     };
     res.map_err(|e| e.to_string())
+}
+
+/// MRK-174: zapnout / vypnout automatické aktualizace
+#[tauri::command]
+fn set_auto_update(shared: State<'_, Arc<Shared>>, enabled: bool) -> Result<(), String> {
+    shared
+        .update_config(|c| c.auto_update = enabled)
+        .map(|_| ())
+}
+
+/// MRK-174: „Zkontrolovat aktualizace“ – vlákno aktualizací se zeptá do pár sekund (i když jsou vypnuté)
+#[tauri::command]
+fn check_update_now(shared: State<'_, Arc<Shared>>) {
+    *lock(&shared.update_status) = Some("Kontroluji…".into());
+    shared.update_now.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -648,12 +729,15 @@ fn main() {
         replays_path: config_dir().join("jarvis-agent-replays.json"),
         replays_error: Mutex::new(None),
         session: Mutex::new(0),
+        update_status: Mutex::new(None),
+        update_now: AtomicBool::new(false),
     });
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app)
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
@@ -672,14 +756,21 @@ fn main() {
             set_replays,
             mascot_state,
             open_hub,
-            set_mascot
+            set_mascot,
+            set_auto_update,
+            check_update_now
         ])
         .setup(move |app| {
             build_tray(app.handle())?;
             if let Some(w) = app.get_webview_window(MASCOT) {
                 place_mascot(&w, lock(&shared.config).mascot_pos);
             }
-            let hidden = std::env::args().any(|a| a == "--hidden");
+            // restart po automatické aktualizaci (MRK-174) zůstane na pozadí jako start s Windows
+            let after_update = lock(&shared.config).resume_hidden;
+            if after_update {
+                let _ = shared.update_config(|c| c.resume_hidden = false);
+            }
+            let hidden = after_update || std::env::args().any(|a| a == "--hidden");
             if !hidden || load_token().is_none() {
                 show_window(app.handle());
             }
@@ -691,6 +782,10 @@ fn main() {
             thread::Builder::new()
                 .name("power".into())
                 .spawn(move || power_loop(s2, handle))?;
+            let (s3, handle) = (shared.clone(), app.handle().clone());
+            thread::Builder::new()
+                .name("update".into())
+                .spawn(move || update_loop(s3, handle))?;
             Ok(())
         })
         .on_window_event(|window, event| {
