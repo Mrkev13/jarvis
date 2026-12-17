@@ -1198,7 +1198,7 @@ async function qaType(page, text) {
   // nejednoznačné: „Albert 820" → otázka, Uložit zakázané, Enter nic, „Ano" povolí
   await qaType(page, "Albert 820");
   const save = dialog.getByTestId("quick-add-save");
-  check("quick add: „Albert 820“ se ptá „Je to 820 Kč?“", (await dialog.getByText("Je to 820 Kč?").count()) >= 1 && (await preview.getByText("Zkontroluj").count()) === 1);
+  check("quick add: „Albert 820“ se ptá „Je to 820 Kč?“", await eventually(async () => (await dialog.getByText("Je to 820 Kč?").count()) >= 1 && (await preview.getByText("Zkontroluj").count()) === 1, 5000));
   check("quick add: nejednoznačné nejde uložit", await save.isDisabled());
   await input.press("Enter");
   await page.waitForTimeout(400);
@@ -1233,7 +1233,7 @@ async function qaType(page, text) {
   await qaType(page, "přednáška od 9");
   check("quick add: „přednáška od 9“ = čas 09:00", (await preview.getAttribute("data-kind")) === "reminder" && (await dialog.getByLabel(/^Kdy/).inputValue()) === "2026-10-12T09:00");
   await qaType(page, "práce 4 h");
-  check("quick add: „práce 4 h“ zůstává délkou práce", (await preview.getAttribute("data-kind")) === "work" && (await dialog.getByLabel(/^Hodiny/).inputValue()) === "4");
+  check("quick add: „práce 4 h“ zůstává délkou práce", await eventually(async () => (await preview.getAttribute("data-kind")) === "work" && (await dialog.getByLabel(/^Hodiny/).count()) === 1 && (await dialog.getByLabel(/^Hodiny/).inputValue()) === "4", 5000));
 
   // škola: předmět + datum; neznámý předmět = otázka, výběr ze seznamu povolí uložení
   await qaType(page, "test z fyziky 18. 10.");
