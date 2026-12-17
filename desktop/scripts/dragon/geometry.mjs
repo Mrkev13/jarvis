@@ -64,6 +64,65 @@ export function taperTube(points, radius, { radial = 12, segments = 16, width = 
   return g;
 }
 
+/**
+ * Zakřivený pancéřový plát: výseč trubice kolem křivky (úhel a0..a1 kolem osy) s tloušťkou `thick`.
+ * Úhel 0 míří podél `side`, π/2 podél tangent × side. Vnější plocha je hladká, hrany ostré (samostatné normály),
+ * takže plát čte jako samostatný díl pancíře, který sedí na těle a překrývá sousedy.
+ */
+export function armorBand(points, radius, { a0 = -1, a1 = 1, thick = 0.02, width = 1, depth = 1, side = v3(1, 0, 0), arcSeg = 10, segments = 8 } = {}) {
+  const curve = new THREE.CatmullRomCurve3(points, false, "centripetal");
+  const outer = [];
+  const inner = [];
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments;
+    const c = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t).normalize();
+    let s = side.clone().addScaledVector(tan, -tan.dot(side));
+    if (s.lengthSq() < 1e-6) s = v3(0, 0, 1);
+    s.normalize();
+    const o = new THREE.Vector3().crossVectors(tan, s).normalize();
+    const r = Math.max(radius(t), 1e-3);
+    const ro = [];
+    const ri = [];
+    for (let k = 0; k <= arcSeg; k += 1) {
+      const a = a0 + ((a1 - a0) * k) / arcSeg;
+      const dir = (rr) => c.clone().addScaledVector(s, Math.cos(a) * rr * width).addScaledVector(o, Math.sin(a) * rr * depth);
+      ro.push(dir(r));
+      ri.push(dir(Math.max(r - thick, 1e-3)));
+    }
+    outer.push(ro);
+    inner.push(ri);
+  }
+  const grid = (rows, flip) => {
+    const pos = [];
+    const idx = [];
+    const w = rows[0].length;
+    rows.forEach((row) => row.forEach((p) => pos.push(p.x, p.y, p.z)));
+    for (let i = 0; i < rows.length - 1; i += 1) {
+      for (let k = 0; k < w - 1; k += 1) {
+        const a = i * w + k;
+        const b = a + 1;
+        const c = a + w;
+        const d = c + 1;
+        if (flip) idx.push(a, b, c, b, d, c);
+        else idx.push(a, c, b, b, c, d);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  };
+  const strip = (a, b, flip) => grid([a, b], flip); // hrana mezi vnější a vnitřní plochou
+  const parts = [grid(outer, false), grid(inner, true)];
+  parts.push(strip(outer.map((r) => r[0]), inner.map((r) => r[0]), false));
+  parts.push(strip(outer.map((r) => r[r.length - 1]), inner.map((r) => r[r.length - 1]), true));
+  parts.push(strip(outer[0], inner[0], true));
+  parts.push(strip(outer[outer.length - 1], inner[inner.length - 1], false));
+  return merge(parts);
+}
+
 /** Zkosený (bevel) pancéřový plát – kvádr se zaoblenými hranami. */
 export function plate(w, h, d, bevel = 0.02, segments = 1) {
   return new RoundedBoxGeometry(w, h, d, segments, Math.min(bevel, w / 2.2, h / 2.2, d / 2.2));

@@ -3,16 +3,16 @@
 // (+ výrazy _Open/_Happy/_Closed), Wing_L/R(_Hand), Arm_L/R, Hips, Tail_01…Tail_10. Animace hýbou jen těmito uzly.
 import * as THREE from "three";
 import {
-  v3, taperTube, plate, plateBetween, shapedPlate, smoothOutline, lathe, shell, orient, mirrorX, merge,
+  v3, taperTube, armorBand, plate, plateBetween, shapedPlate, smoothOutline, lathe, shell, orient, mirrorX, merge,
 } from "./geometry.mjs";
 
 export const COLORS = { graphite: 0x20262e, titanium: 0x46515d, joint: 0x101419, glow: 0x00d9ff };
 
 export function materials() {
   return {
-    graphite: new THREE.MeshStandardMaterial({ name: "Armor_Graphite", color: COLORS.graphite, metalness: 0.35, roughness: 0.72 }),
-    titanium: new THREE.MeshStandardMaterial({ name: "Armor_Titanium", color: COLORS.titanium, metalness: 0.8, roughness: 0.42, side: THREE.DoubleSide }),
-    joint: new THREE.MeshStandardMaterial({ name: "Joint_Black", color: COLORS.joint, metalness: 0.45, roughness: 0.72 }),
+    graphite: new THREE.MeshStandardMaterial({ name: "Armor_Graphite", color: COLORS.graphite, metalness: 0.3, roughness: 0.62 }),
+    titanium: new THREE.MeshStandardMaterial({ name: "Armor_Titanium", color: COLORS.titanium, metalness: 0.6, roughness: 0.36, side: THREE.DoubleSide }),
+    joint: new THREE.MeshStandardMaterial({ name: "Joint_Black", color: COLORS.joint, metalness: 0.4, roughness: 0.8 }),
     glow: new THREE.MeshStandardMaterial({
       name: "Glow", color: 0x06131a, emissive: COLORS.glow, emissiveIntensity: 2, metalness: 0, roughness: 0.4,
     }),
@@ -105,7 +105,7 @@ export function buildDragon() {
   let b = bucket();
 
   // trup: jeden hladký tvar po páteři
-  b.graphite.push(taperTube(SPINE, torsoRadius, { radial: 18, segments: 20, width: 1.0, depth: DEPTH }));
+  b.graphite.push(taperTube(SPINE, torsoRadius, { radial: 16, segments: 18, width: 1.0, depth: DEPTH }));
   // hrudní štít
   const shieldAt = torsoSurface(1.12, 1).add(v3(0, 0, 0.005));
   const shield = shapedPlate(smoothOutline([[-0.25, 0.2], [-0.21, -0.12], [0, -0.32], [0.21, -0.12], [0.25, 0.2], [0.13, 0.29], [-0.13, 0.29]], 28), 0.04, 0.014);
@@ -120,14 +120,15 @@ export function buildDragon() {
     g.translate(p.x, p.y, p.z - 0.01);
     b.titanium.push(g);
   });
-  // hřbetní pláty
-  [1.36, 1.2, 1.03, 0.86].forEach((y, i) => {
-    const p = torsoSurface(y, -1);
-    const g = plate(0.2 - i * 0.015, 0.11, 0.07, 0.03);
-    g.rotateX(0.35 + i * 0.1);
-    g.translate(p.x, p.y, p.z + 0.01);
-    b.titanium.push(g);
-  });
+  // hřbet: souvislý hřeben překrývajících se zakřivených plátů po páteři (šupinový sled shora dolů)
+  const spinePts = (t0, t1) => [0, 0.5, 1].map((k) => spineCurve.getPointAt(t0 + (t1 - t0) * k));
+  // jeden souvislý hřbetní hřeben (titan) s tmavými spárami – čistá „hero“ silueta zezadu
+  b.titanium.push(armorBand(spinePts(0.95, 0.12), (t) => torsoRadius(0.95 - 0.83 * t) + 0.014,
+    { a0: -Math.PI / 2 - 0.2, a1: -Math.PI / 2 + 0.2, thick: 0.024, depth: DEPTH, arcSeg: 6, segments: 18 }));
+  for (const t of [0.8, 0.66, 0.52, 0.38, 0.24]) {
+    b.joint.push(armorBand(spinePts(t + 0.012, t - 0.012), () => torsoRadius(t) + 0.02,
+      { a0: -Math.PI / 2 - 0.21, a1: -Math.PI / 2 + 0.21, thick: 0.012, depth: DEPTH, arcSeg: 6, segments: 1 }));
+  }
   // spáry pod štítem (střídmě)
   for (const s of [1, -1]) {
     b.glow.push(plateBetween(v3(s * 0.17, 0.99, shieldAt.z + 0.035), v3(s * 0.035, 0.88, shieldAt.z + 0.055), 0.022, 0.012, 0.006));
@@ -155,26 +156,37 @@ export function buildDragon() {
   const core = node("Reactor_Core", reactor, [0, 0, 0.01]);
   attachLocal(core, mats.glow, [sphere(0.05, [1, 1, 0.55], v3(0, 0, 0), 14)], "glow");
 
-  // --- přední nohy ---
+  // --- přední nohy: loket lehce dozadu, zápěstí dopředu (živější postoj než rovné sloupky) ---
   for (const side of [1, -1]) {
     const L = side > 0 ? "R" : "L";
+    const arc = (a0, a1) => (side > 0 ? { a0, a1 } : { a0: -a1, a1: -a0 }); // úhly vztažené k vnější straně a předku
+    const sideDir = v3(side, 0, 0);
     const sh = v3(side * 0.3, 1.27, 0.2);
     const arm = node(`Arm_${L}`, body, sh.clone().sub(v3(0, 0.55, -0.3)).toArray());
     b = bucket();
-    const el = v3(side * 0.35, 0.74, 0.32);
-    const wr = v3(side * 0.33, 0.16, 0.41);
-    b.graphite.push(taperTube([sh, v3(side * 0.345, 1.0, 0.3), el], (t) => 0.115 - 0.03 * t, { radial: 11, segments: 8 }));
-    b.graphite.push(taperTube([el, v3(side * 0.345, 0.44, 0.36), wr], (t) => 0.082 - 0.02 * t, { radial: 11, segments: 8 }));
-    b.joint.push(sphere(0.075, [1, 1, 1], el, 10));
-    b.joint.push(sphere(0.058, [1, 1, 1], wr, 10));
-    b.titanium.push(mirrorIf(shell(0.16, [1.05, 1.0, 1.15], Math.PI / 2 + 0.35, Math.PI - 0.7, 0.15, Math.PI * 0.6, 16).translate(0.33, 1.28, 0.22), side));
-    b.titanium.push(plateBetween(v3(side * 0.365, 0.64, 0.385), v3(side * 0.352, 0.3, 0.428), 0.13, 0.085, 0.03));
-    b.glow.push(plateBetween(v3(side * 0.367, 0.6, 0.434), v3(side * 0.355, 0.34, 0.47), 0.018, 0.012, 0.005));
+    const el = v3(side * 0.36, 0.8, 0.13);
+    const wr = v3(side * 0.34, 0.17, 0.4);
+    const upper = [sh, v3(side * 0.345, 1.05, 0.15), el];
+    const fore = [el, v3(side * 0.35, 0.5, 0.27), wr];
+    b.graphite.push(taperTube(upper, (t) => 0.12 - 0.035 * t, { radial: 11, segments: 8, depth: 1.15 }));
+    b.graphite.push(taperTube(fore, (t) => 0.078 - 0.02 * t, { radial: 11, segments: 8 }));
+    b.joint.push(sphere(0.07, [1, 1, 1], el, 10));
+    b.joint.push(sphere(0.055, [1, 1, 1], wr, 10));
+    // ramenní kryt (přes rameno a horní část paže) a chránič předloktí
+    // dvouvrstvý ramenní kryt (překrývající se skořepiny) – výraznější rameno bez „krabice“
+    b.titanium.push(mirrorIf(shell(0.15, [1.0, 0.95, 1.12], -0.15, Math.PI * 0.95, 0.12, Math.PI * 0.42, 14).rotateZ(-0.35).translate(0.31, 1.27, 0.2), side));
+    b.graphite.push(mirrorIf(shell(0.138, [1.0, 0.95, 1.1], -0.1, Math.PI * 0.9, Math.PI * 0.38, Math.PI * 0.2, 14).rotateZ(-0.3).translate(0.325, 1.23, 0.2), side));
+    b.titanium.push(armorBand([v3(side * 0.358, 0.64, 0.2), v3(side * 0.352, 0.5, 0.27), v3(side * 0.347, 0.36, 0.33)],
+      (t) => 0.093 - 0.012 * t, { ...arc(-0.5, 2.1), thick: 0.016, side: sideDir, arcSeg: 8, segments: 6 }));
+    b.glow.push(plateBetween(v3(side * 0.43, 0.58, 0.245), v3(side * 0.42, 0.44, 0.305), 0.014, 0.012, 0.005));
     const paw = plate(0.16, 0.08, 0.22, 0.03);
-    paw.translate(side * 0.33, 0.055, 0.5);
+    paw.translate(side * 0.34, 0.055, 0.49);
     b.graphite.push(paw);
+    const toe = plate(0.13, 0.03, 0.1, 0.012);
+    toe.translate(side * 0.34, 0.105, 0.47);
+    b.titanium.push(toe);
     for (const dx of [-0.06, 0, 0.06]) {
-      b.joint.push(cone(v3(side * 0.33 + dx, 0.05, 0.6), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
+      b.joint.push(cone(v3(side * 0.34 + dx, 0.05, 0.59), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
     }
     b.flush(arm, mats);
   }
@@ -183,20 +195,21 @@ export function buildDragon() {
   const neckBase = v3(0, 1.48, 0.13);
   const neck = node("Neck", body, neckBase.clone().sub(v3(0, 0.55, -0.3)).toArray());
   b = bucket();
-  const NECK = [v3(0, 1.42, 0.1), v3(0, 1.6, 0.18), v3(0, 1.76, 0.3)];
-  b.graphite.push(taperTube(NECK, (t) => 0.22 - 0.05 * t, { radial: 18, segments: 12, depth: 0.95 }));
-  const neckCurve = new THREE.CatmullRomCurve3(NECK);
-  for (const t of [0.42, 0.78]) {
-    b.joint.push(torusAlong(0.205 - 0.05 * t, 0.018, neckCurve.getPointAt(t), neckCurve.getTangentAt(t)));
-  }
-  for (const t of [0.25, 0.62]) {
-    const c = neckCurve.getPointAt(t);
-    const g = plate(0.13, 0.09, 0.06, 0.025);
-    g.rotateX(0.5);
-    g.translate(0, c.y + 0.02, c.z - 0.19 + 0.04 * t);
-    b.titanium.push(g);
-  }
-  b.glow.push(plateBetween(v3(0, 1.55, 0.355), v3(0, 1.7, 0.44), 0.022, 0.012, 0.005));
+  // krk vychází z trupu širší a do hlavy se zužuje; místo prstenců překrývající se hřbetní pláty a hrdelní lamely
+  const NECK = [v3(0, 1.34, 0.06), v3(0, 1.58, 0.17), v3(0, 1.8, 0.33)];
+  const neckR = (t) => 0.25 - 0.09 * t;
+  b.graphite.push(taperTube(NECK, neckR, { radial: 14, segments: 10, depth: 0.95 }));
+  const neckCurve = new THREE.CatmullRomCurve3(NECK, false, "centripetal");
+  const neckPts = (t0, t1) => [0, 0.5, 1].map((k) => neckCurve.getPointAt(t0 + (t1 - t0) * k));
+  [[0.98, 0.66], [0.72, 0.4], [0.46, 0.14]].forEach(([t0, t1], i) => {
+    b.titanium.push(armorBand(neckPts(t0, t1), (t) => neckR(t0 + (t1 - t0) * t) + 0.014 + 0.018 * t,
+      { a0: Math.PI / 2 - 0.8 - i * 0.06, a1: Math.PI / 2 + 0.8 + i * 0.06, thick: 0.02, depth: 0.95, arcSeg: 10, segments: 5 }));
+  });
+  [0.2, 0.42, 0.64, 0.84].forEach((t, i) => {
+    b.graphite.push(armorBand(neckPts(t + 0.13, t - 0.06), (k) => neckR(t) + 0.008 + 0.012 * k,
+      { a0: -Math.PI / 2 - 0.7, a1: -Math.PI / 2 + 0.7, thick: 0.016, depth: 0.95, arcSeg: 6, segments: 3 }));
+    if (i === 1 || i === 2) b.glow.push(plateBetween(neckCurve.getPointAt(t).add(v3(0, -0.02, neckR(t) * 0.95 + 0.02)), neckCurve.getPointAt(t + 0.1).add(v3(0, -0.02, neckR(t) * 0.95 + 0.02)), 0.02, 0.01, 0.004));
+  });
   b.flush(neck, mats);
 
   const headAt = v3(0, 1.86, 0.36);
@@ -204,22 +217,44 @@ export function buildDragon() {
   head.scale.setScalar(1.15); // větší hlava = čitelný výraz i ve 120 px
   buildHead(head, mats);
 
-  // --- křídla: složená podél těla ---
+  // --- křídla: složená podél těla, uchycená v titanových lopatkách na zádech ---
+  b = bucket();
+  for (const side of [1, -1]) {
+    const at = v3(side * WING_ROOT[0], WING_ROOT[1], WING_ROOT[2]);
+    const sc = plate(0.2, 0.26, 0.05, 0.02, 2);
+    sc.rotateX(0.38);
+    sc.rotateZ(side * 0.5);
+    sc.rotateY(side * -0.35);
+    sc.translate(side * 0.2, 1.33, -0.13);
+    b.titanium.push(sc);
+    b.joint.push(orient(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 14), v3(side, 0.25, -0.2), at.clone().add(v3(-side * 0.05, -0.01, 0.0))));
+  }
+  b.flush(body, mats);
   for (const side of [1, -1]) buildWing(body, side, mats);
 
   // ================= Hips (stehna a zadní tlapy – stojí na zemi) =================
   const hips = node("Hips", root);
   b = bucket();
   for (const side of [1, -1]) {
-    const th = v3(side * 0.335, 0.39, -0.19);
-    b.graphite.push(sphere(1, [0.17, 0.235, 0.31], th, 15)); // stehno
-    b.titanium.push(mirrorIf(shell(1, [0.18, 0.248, 0.325], Math.PI / 2 + 0.2, Math.PI - 0.4, 0.2, Math.PI * 0.62, 15).translate(0.35, 0.405, -0.19), side));
-    b.graphite.push(taperTube([v3(side * 0.4, 0.26, 0.0), v3(side * 0.42, 0.12, 0.08)], () => 0.085, { radial: 12, segments: 4 }));
-    const foot = plate(0.2, 0.09, 0.32, 0.035);
-    foot.translate(side * 0.43, 0.05, 0.16);
+    const sideDir = v3(side, 0, 0);
+    // tři logické segmenty: stehno (kloub v pánvi) → bérec → chodidlo; stehno je zploštělé a kryté tvarovaným plátem
+    const hip = v3(side * 0.22, 0.56, -0.24);
+    const knee = v3(side * 0.37, 0.36, 0.06);
+    const heel = v3(side * 0.41, 0.1, -0.15);
+    const thigh = [hip, v3(side * 0.33, 0.5, -0.1), knee];
+    const thighR = (t) => (t < 0.2 ? 0.13 + 0.35 * t : 0.2 - 0.1 * (t - 0.2) / 0.8);
+    b.graphite.push(taperTube(thigh, thighR, { radial: 14, segments: 10, width: 0.72, depth: 1.05, side: sideDir }));
+    b.titanium.push(armorBand([hip.clone().add(v3(side * 0.04, 0.0, 0.03)), v3(side * 0.34, 0.52, -0.1), knee.clone().add(v3(0, 0.02, -0.02))],
+      (t) => thighR(0.12 + 0.88 * t) + 0.01, { a0: -0.95, a1: 0.95, thick: 0.02, width: 0.74, depth: 1.07, side: sideDir, arcSeg: 10, segments: 8 }));
+    b.joint.push(sphere(0.07, [1, 1, 1], knee, 10));
+    b.graphite.push(taperTube([knee, v3(side * 0.4, 0.22, -0.06), heel], (t) => 0.085 - 0.02 * t, { radial: 10, segments: 6, side: sideDir }));
+    b.titanium.push(armorBand([knee.clone().add(v3(0, -0.03, 0.02)), v3(side * 0.405, 0.2, -0.05)], () => 0.095,
+      { a0: -0.4, a1: 1.6, thick: 0.016, side: sideDir, arcSeg: 6, segments: 3 }));
+    const foot = plate(0.17, 0.08, 0.34, 0.03);
+    foot.translate(side * 0.42, 0.045, 0.06);
     b.graphite.push(foot);
-    for (const dx of [-0.065, 0, 0.065]) {
-      b.joint.push(cone(v3(side * 0.43 + dx, 0.045, 0.31), v3(dx * 0.4, -0.25, 1), 0.1, 0.022, 8));
+    for (const dx of [-0.055, 0, 0.055]) {
+      b.joint.push(cone(v3(side * 0.42 + dx, 0.04, 0.22), v3(dx * 0.4, -0.25, 1), 0.1, 0.022, 8));
     }
   }
   b.flush(hips, mats);
@@ -300,7 +335,7 @@ function buildHead(head, mats) {
 // odklon spodní hrany od těla (roll); ruka se sklápí v rovině křídla (hand).
 export const WING_ROOT = [0.3, 1.43, -0.08];
 export const WING_POSES = {
-  folded: { yaw: Math.PI / 2 - 0.15, lift: -0.42, roll: 0.2, hand: -0.6 },
+  folded: { yaw: Math.PI / 2 - 0.1, lift: -0.42, roll: 0.1, hand: -0.75 },
   half: { yaw: 0.95, lift: 0.42, roll: 0.3, hand: -0.15 },
   spread: { yaw: 0.45, lift: 0.5, roll: 0.25, hand: 0.1 },
 };
@@ -336,9 +371,17 @@ function buildWing(body, side, mats) {
   const tube = (pts, r0, r1, radial = 10) => taperTube(pts, (t) => r0 + (r1 - r0) * t, { radial, segments: 8, side: v3(0, 0, 1) });
 
   const b = bucket();
-  b.titanium.push(m(tube([S, v3(0.18, 0.18, 0.01), E], 0.05, 0.04)));
-  b.titanium.push(m(tube([E, v3(0.53, 0.4, 0.01), W], 0.04, 0.032)));
-  b.joint.push(m(sphere(0.045, [1, 1, 1], E, 12)));
+  // nosná konstrukce: kloub v zádech, zploštělá „čepel“ paže (široká v rovině křídla), titanová náběžná hrana
+  const blade = (pts, r0, r1) => taperTube(pts, (t) => r0 + (r1 - r0) * t, { radial: 10, segments: 8, side: v3(0, 0, 1), width: 0.55, depth: 1.35 });
+  b.joint.push(m(new THREE.CylinderGeometry(0.075, 0.075, 0.09, 16).rotateX(Math.PI / 2)));
+  b.titanium.push(m(new THREE.CylinderGeometry(0.052, 0.052, 0.1, 16).rotateX(Math.PI / 2)));
+  b.graphite.push(m(blade([S, v3(0.18, 0.17, 0.0), E], 0.062, 0.045)));
+  b.titanium.push(m(armorBand([S.clone().add(v3(0.04, 0.03, 0)), v3(0.18, 0.18, 0), E], (t) => 0.066 - 0.016 * t,
+    { a0: Math.PI / 2 - 0.9, a1: Math.PI / 2 + 0.9, thick: 0.014, side: v3(0, 0, 1), width: 0.6, depth: 1.38, arcSeg: 6, segments: 6 })));
+  b.graphite.push(m(blade([E, v3(0.53, 0.4, 0.0), W], 0.045, 0.034)));
+  b.titanium.push(m(armorBand([E, v3(0.53, 0.4, 0), W], (t) => 0.048 - 0.012 * t,
+    { a0: Math.PI / 2 - 0.9, a1: Math.PI / 2 + 0.9, thick: 0.012, side: v3(0, 0, 1), width: 0.6, depth: 1.38, arcSeg: 6, segments: 6 })));
+  b.joint.push(m(sphere(0.05, [1, 1, 0.8], E, 12)));
   b.graphite.push(m(panel([S, E, M, B])));
   b.graphite.push(m(panel([E, W, W.clone().add(F[2]), M])));
   b.glow.push(m(tube([E.clone().add(v3(0.01, -0.045, 0.03)), W.clone().add(v3(-0.02, -0.04, 0.03))], 0.008, 0.008, 6)));
@@ -381,9 +424,9 @@ function buildTail(root, mats) {
     b.graphite.push(seg);
     b.joint.push(new THREE.TorusGeometry(rn * 0.96, r * 0.05, 6, 18).translate(0, 0, -l * 0.97));
     // hřbetní plát
-    const fin = plate(r * 0.62, r * 0.3, l * 0.7, r * 0.1);
-    fin.translate(0, r * 0.93, -l * 0.5);
-    b.titanium.push(fin);
+    // hřbetní plát navazuje na hřeben trupu: zakřivený, přesahuje do dalšího článku
+    b.titanium.push(armorBand([v3(0, 0, l * 0.02), v3(0, 0, -l * 0.5), v3(0, 0, -l * 1.0)], (t) => r * (1.04 + 0.06 * t) + 0.004,
+      { a0: -Math.PI / 2 - 0.55, a1: -Math.PI / 2 + 0.55, thick: 0.016, arcSeg: 6, segments: 4 }));
     if (i === 3 || i === 6) {
       for (const s of [1, -1]) b.glow.push(plate(0.012, 0.018, l * 0.5, 0.004).translate(s * r * 1.0, r * 0.15, -l * 0.5));
     }
