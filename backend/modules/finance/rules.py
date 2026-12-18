@@ -108,8 +108,12 @@ def matches(rule: FinanceRule, c: Candidate) -> bool:
 
 
 def active_rules(db: Session) -> list[FinanceRule]:
+    # cílová kategorie musí být nearchivovaná: archivovaná se nenabízí pro nové přiřazení (ani pravidlem);
+    # pravidlo zůstane, jak je (rule_id u starých transakcí, po obnově kategorie by zase platilo)
     rules = (db.query(FinanceRule)
-             .filter(FinanceRule.active.is_(True), FinanceRule.archived_at.is_(None)).all())
+             .join(FinanceCategory, FinanceCategory.id == FinanceRule.category_id)
+             .filter(FinanceRule.active.is_(True), FinanceRule.archived_at.is_(None),
+                     FinanceCategory.archived_at.is_(None)).all())
     return sorted(rules, key=sort_key)
 
 
