@@ -2,13 +2,22 @@
 
 The statement is the raw request body (no multipart, no filename), streamed with a hard cap into a temporary file
 outside MEDIA_DIR. Responses and errors carry counts, row numbers and allowlisted codes only – never row values.
+
+MRK-64 (import UI): `GET /finance/imports/limits` (size cap and formats shown before upload) and a minimal
+`/finance/accounts` (list + quick create, so the import has an account to land in; full management is MRK-65).
 """
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import database
+from modules.finance import service
 from modules.finance.importing import core, storage
+from modules.finance.importing.adapters import REGISTRY
 from modules.finance.importing.rows import ImportFailure
+
+# lidský název formátu pro náhled importu (id adaptéru → text); neznámé id ukáže UI jako „neznámý formát“
+FORMAT_LABELS = {"mbank_gpc": "mBank – GPC (ABO)"}
 
 STATEMENT_MEDIA_TYPES = frozenset({"text/csv", "text/plain", "application/csv", "application/vnd.ms-excel",
                                    "application/octet-stream"})
@@ -33,6 +42,14 @@ def _run(fn):
 @router.get("")
 def imports_list():
     return _run(core.list_imports)
+
+
+@router.get("/limits")
+def imports_limits():
+    """Co UI ukáže před nahráním: strop velikosti a podporované formáty (registrované adaptéry)."""
+    return {"max_bytes": storage.max_upload_bytes(),
+            "formats": [{"id": a.id, "version": a.version, "label": FORMAT_LABELS.get(a.id, a.id)}
+                        for a in REGISTRY.all()]}
 
 
 @router.post("/preview")
@@ -69,3 +86,37 @@ def imports_commit(token: str, skip_invalid: bool = False):
 @router.post("/{token}/cancel")
 def imports_cancel(token: str):
     return _run(lambda db: core.cancel_import(db, token))
+
+
+# ---------- účty (MRK-64: minimum pro import; správa účtů = MRK-65) ----------
+
+accounts_router = APIRouter(prefix="/finance/accounts", tags=["finance"])
+
+
+class AccountCreate(BaseModel):
+    name: str
+    institution: str | None = None
+    kind: str = "current"
+
+
+@accounts_router.get("")
+def accounts_list(include_archived: bool = False):
+    db = database.SessionLocal()
+    try:
+        return service.list_accounts(db, include_archived=include_archived)
+    finally:
+        db.close()
+
+
+@accounts_router.post("")
+def accounts_create(body: AccountCreate):
+    db = database.SessionLocal()
+    try:
+        account = service.create_account(db, name=body.name, institution=body.institution, kind=body.kind)
+        db.commit()  # účet + Aktivita v jedné transakci
+        return service.account_dict(account)
+    except service.FinanceError as err:
+        db.rollback()
+        raise HTTPException(status_code=err.status, detail=err.message) from None
+    finally:
+        db.close()

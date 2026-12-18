@@ -3425,7 +3425,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
 // 26) MRK-125 – jednotné hlavičky stránek: HUD štítek + jeden h1 v PageHeader; mobilní Řídicí centrum bez řádku tlačítek
 {
   const PAGES = ["/", "/today", "/planner", "/school", "/school/materials", "/reminders", "/calendar", "/habits", "/goals", "/work",
-    "/finance", "/fitness", "/wot", "/wot/replays", "/wow", "/mff", "/review", "/settings", "/jarvis/settings", "/changes", "/activity", "/memory"];
+    "/finance", "/finance/import", "/fitness", "/wot", "/wot/replays", "/wow", "/mff", "/review", "/settings", "/jarvis/settings", "/changes", "/activity", "/memory"];
   const { ctx, page } = await open("/", { width: 1366, height: 900 });
   const bad = [];
   for (const path of PAGES) {
@@ -4531,6 +4531,106 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
     await ctx.close();
   }
+}
+
+// MRK-64 – Finance: import výpisu (upload → náhled → potvrzení → výsledek, neplatné řádky se souhlasem, zrušení,
+// už importováno, neznámý formát). Syntetické soubory z paměti; v DOM nikdy nic z obsahu souboru (CANARY).
+{
+  const CANARY = "CANARY64X";
+  const file = (text) => ({ name: "vypis.gpc", mimeType: "", buffer: Buffer.from(text) });
+  const state = async () => (await fetch(`${MOCK}/__mock/finance/state`)).json();
+  const noCanary = async (page) => !(await page.content()).includes(CANARY);
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  {
+    const { ctx, page, errors } = await open("/finance/import", { width: 1366, height: 900 });
+    const form = page.getByRole("form", { name: "Nový účet" });
+    check("import: bez účtu nabídne založení", await eventually(() => form.isVisible(), 6000));
+    check("import: formát a limit předem", /mBank – GPC \(ABO\).*nejvýš 20 MB/.test(await page.locator("main").innerText()));
+    await form.getByLabel("Název účtu").fill("Běžný účet");
+    await form.getByLabel("Banka (nepovinné)").fill("mBank");
+    await form.getByRole("button", { name: "Založit účet" }).click();
+    const input = page.getByLabel("Soubor s výpisem");
+    check("import: založený účet je vybraný a soubor jde nahrát", await eventually(async () => (await input.count()) === 1 && await input.isEnabled(), 4000)
+      && (await state()).accounts === 2);
+    check("import: výběr souboru přijímá výpisy", (await input.getAttribute("accept"))?.includes(".gpc"));
+
+    await input.setInputFiles(file(`UNKNOWN ${CANARY}`));
+    check("import: neznámý formát → bezpečná hláška", await eventually(() => page.getByRole("alert").filter({ hasText: "nepodařilo rozpoznat" }).isVisible(), 4000)
+      && await noCanary(page));
+
+    await input.setInputFiles(file(`GPC INVALID ${CANARY}`));
+    const confirm = page.getByRole("button", { name: /Importovat platné a přeskočit 2 neplatné/ });
+    check("import: náhled s počty, formátem a obdobím", await eventually(() => confirm.isVisible(), 4000)
+      && /mBank – GPC \(ABO\), verze 1/.test(await page.locator("main").innerText())
+      && /1\. 10\. 2026 – 31\. 10\. 2026/.test(await page.locator("main").innerText()));
+    const issues = page.getByRole("list", { name: "Problémy ve výpisu" });
+    check("import: problémy = řádek + kategorie + sloupec", (await issues.innerText()).includes("Řádek 5: neplatná částka (částka)") && await noCanary(page));
+    check("import: neplatné řádky bez souhlasu nejdou potvrdit", await confirm.isDisabled());
+    await page.screenshot({ path: `${OUT}finance-import-preview.png`, fullPage: true });
+    await page.getByLabel(/Neplatné řádky \(2\) přeskočit/).check();
+    await confirm.click();
+    check("import: výsledek s odkazem na transakce importu", await eventually(() => page.getByText("Import hotový: nové 4, už zapsané 1, přeskočené neplatné 2.").isVisible(), 4000)
+      && (await page.getByRole("link", { name: "Transakce z importu" }).getAttribute("href"))?.startsWith("/finance?import_id=")
+      && await page.getByText("Zdrojový soubor byl smazán; zůstal jen jeho otisk.").isVisible());
+    await page.screenshot({ path: `${OUT}finance-import-result.png`, fullPage: true });
+    const history = page.getByRole("list", { name: "Importy" });
+    check("import: historie bez názvu souboru", await eventually(async () => /Importováno/.test(await history.innerText().catch(() => "")), 4000)
+      && !(await history.innerText()).includes("vypis.gpc"));
+
+    await page.getByRole("button", { name: "Importovat další výpis" }).click();
+    await input.setInputFiles(file(`GPC INVALID ${CANARY}`));
+    check("import: stejný výpis podruhé = už importováno", await eventually(() => page.getByText(/Tenhle výpis už je importovaný/).isVisible(), 4000));
+    await page.getByRole("button", { name: "Nahrát jiný výpis" }).click();
+
+    // review MRK-64: server commit dokončí, ale odpověď se ztratí → UI netvrdí „nic se nezapsalo“
+    await input.setInputFiles(file(`GPC LOST ${CANARY}`));
+    const lostConfirm = page.getByRole("button", { name: /^Importovat/ });
+    await lostConfirm.waitFor({ timeout: 4000 }).catch(() => undefined);
+    await page.route("**/finance/imports/*/commit*", async (route) => {
+      await route.fetch().catch(() => undefined);
+      await route.abort("failed");
+    });
+    await lostConfirm.click();
+    const unverified = page.getByRole("alert").filter({ hasText: "výsledek importu není ověřený" });
+    check("import: ztracená odpověď commitu = neověřený výsledek, ne „nic se nezapsalo“",
+      await eventually(() => unverified.isVisible(), 4000)
+        && !(await unverified.innerText()).includes("Nic se nezapsalo")
+        && (await state()).imports.filter((s) => s === "committed").length === 2);
+    await page.unroute("**/finance/imports/*/commit*");
+    check("import: po neověřeném výsledku se historie načte znovu a ukáže zapsaný import",
+      await eventually(async () => (await history.innerText().catch(() => "")).match(/Importováno/g)?.length === 2, 4000));
+    await page.screenshot({ path: `${OUT}finance-import-unverified.png`, fullPage: true });
+    // náhled zůstal; zrušení už zapsaného náhledu backend odmítne jako neaktivní → zpět na výběr souboru
+    await page.getByRole("button", { name: "Zrušit import" }).click();
+    await input.waitFor({ timeout: 4000 }).catch(() => undefined);
+
+    await input.setInputFiles(file(`GPC OK ${CANARY}`));
+    const cancel = page.getByRole("button", { name: "Zrušit import" });
+    await cancel.waitFor({ timeout: 4000 }).catch(() => undefined);
+    await cancel.click();
+    check("import: zrušení vrátí výběr souboru a náhled zruší", await eventually(async () => (await input.count()) === 1
+      && (await state()).imports.includes("cancelled"), 4000));
+    check("import: nic ze souboru v DOM ani localStorage", await noCanary(page)
+      && !(await page.evaluate(() => JSON.stringify(window.localStorage))).includes(CANARY));
+    check("import 1366: bez chyb JS", errors.length === 0, errors.join("; "));
+
+    await page.goto(`${BASE}/finance?import_id=101`, { waitUntil: "networkidle" });
+    check("finance: ?import_id filtruje transakce importu", await eventually(() => page.getByText("Transakce z importu #101").isVisible(), 4000));
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open("/finance/import", { width: 390, height: 844 });
+    const input = page.getByLabel("Soubor s výpisem");
+    await input.waitFor({ timeout: 6000 }).catch(() => undefined);
+    await input.setInputFiles(file(`GPC MOBILE INVALID ${CANARY}`));
+    await page.getByRole("list", { name: "Počty řádků" }).waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("import 390: náhled bez přetečení", (await page.getByRole("list", { name: "Počty řádků" }).isVisible())
+      && (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}finance-import-mobile.png`, fullPage: true });
+    check("import 390: bez chyb JS", errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK}/__mock/finance/reset`);
 }
 
 await browser.close();
