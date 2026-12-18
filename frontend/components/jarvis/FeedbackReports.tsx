@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, Card, CardHeader, EmptyState, ErrorState, LoadingState, StatusBadge, Tabs } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
@@ -32,6 +32,11 @@ export function FeedbackReports() {
   // stav filtruje server (před limitem výpisu); počty v záložkách jsou globální
   const resource = useApiResource<FeedbackList>(listPath(filter));
   const list = resource.data;
+  // uložení může doběhnout až po přepnutí záložky – pracuj vždy s aktuálním výpisem a záložkou, ne se stavem z kliknutí
+  const latest = useRef({ resource, filter });
+  useEffect(() => {
+    latest.current = { resource, filter };
+  });
 
   if (resource.status === "loading" && !list) return <LoadingState lines={3} label="Načítám nahlášené odpovědi…" />;
   if (resource.status === "error" && !list) {
@@ -41,7 +46,11 @@ export function FeedbackReports() {
 
   // při přepnutí záložky může chvíli zůstat výpis předchozího stavu – ukazuj jen odpovídající položky
   const shown = list.reports.filter((r) => r.status === filter);
-  const replace = (report: FeedbackReport) => resource.setData(applyUpdate(list, filter, report));
+  const replace = (report: FeedbackReport) => {
+    const { resource: current, filter: shown } = latest.current;
+    if (current.data) current.setData(applyUpdate(current.data, shown, report));
+    void current.reload(); // počty a výpis znovu ze serveru (mohl se mezitím načíst jiný stav)
+  };
 
   return (
     <div className="space-y-3">

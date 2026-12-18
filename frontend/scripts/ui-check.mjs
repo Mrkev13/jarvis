@@ -3558,10 +3558,26 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   const toTest = item.getByRole("button", { name: "Převést na test" });
   check(`feedback ${label}: bez nástroje nejde převést na test`, await toTest.isDisabled());
   await item.getByRole("button", { name: "get_recent_activity" }).click();
+  // Závod z review/CI: PATCH na serveru proběhne, ale odpověď podržíme, dokud se nenačte záložka „Převedeno na test“.
+  // Pozdě doručené uložení pak nesmí přepsat nově načtený výpis (dřív položka zmizela a ukázal se prázdný stav).
+  let releasePatch;
+  const held = new Promise((resolve) => (releasePatch = resolve));
+  const patchRoute = /:8000\/ai\/feedback\/\d+$/;
+  await page.route(patchRoute, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
   await toTest.click();
   await page.getByRole("tab", { name: /Převedeno na test/ }).click();
   const tested = page.getByRole("list", { name: "Nahlášené odpovědi" }).locator("li").filter({ hasText: `(${label})` }).first();
-  check(`feedback ${label}: převedeno na test`, await eventually(() => tested.isVisible(), 4000));
+  const shownBeforeSave = await eventually(() => tested.isVisible(), 4000);
+  releasePatch();
+  await page.waitForTimeout(1000);
+  await page.unroute(patchRoute);
+  check(`feedback ${label}: převedeno na test (i když uložení doběhne po přepnutí záložky)`,
+    shownBeforeSave && (await tested.isVisible()));
   if (label === "desktop") {
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 4000 }).catch(() => null),
