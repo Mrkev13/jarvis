@@ -18,6 +18,7 @@ use agent_core::agent::{
 };
 use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
+use agent_core::events::EventTracker;
 use agent_core::greeting::GreetingTracker;
 use agent_core::mascot::{self, MascotView};
 use agent_core::personality::{self, PersonalityTracker};
@@ -121,12 +122,14 @@ fn agent_loop(shared: Arc<Shared>) {
     let mut next_replay_scan = Instant::now();
     let mut greeting = GreetingTracker::default();
     let mut personality = PersonalityTracker::default();
+    let mut events = EventTracker::new(&lock(&shared.config).seen_events);
     loop {
         let session = *lock(&shared.session);
         if session != current_session {
             agent.reset(); // dávka i výsledky staré relace (jiný token / pauza) se zahodí
             greeting.reset();
             personality.reset();
+            events.reset();
             current_session = session;
             failures = 0;
         }
@@ -147,6 +150,7 @@ fn agent_loop(shared: Arc<Shared>) {
         if cfg.mascot_enabled {
             greet(&shared, &cfg, &hub, &mut greeting);
             refresh_personality(&shared, &cfg, &hub, &mut personality);
+            show_events(&shared, &hub, &mut events);
         }
         match agent.tick(
             &hub,
@@ -181,6 +185,24 @@ fn greet(shared: &Shared, cfg: &AgentConfig, hub: &HttpHub, tracker: &mut Greeti
     };
     lock(&shared.state).greeting = Some((due.text, now));
     let _ = shared.update_config(|c| c.last_greeting_date = Some(due.date));
+}
+
+/// MRK-181: události z Hubu (termíny, návyky, M-ko, čas ve hrách, provoz) – jednou za minutu se zeptá, ukazuje
+/// po jedné, jen když je bublina volná a PC není ve hře / na celé obrazovce (drak je tam schovaný). Ukázaná id se
+/// uloží do nastavení, takže se nic neopakuje ani po restartu.
+fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = tracker.poll(hub, now);
+    let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
+    let Some(notice) = tracker.next(free, now) else {
+        return;
+    };
+    lock(&shared.state).notice = Some(notice);
+    let seen = tracker.seen();
+    let _ = shared.update_config(|c| c.seen_events = seen);
 }
 
 /// MRK-185: profil osobnosti z Hubu (jednou za minutu). Změna se uloží do nastavení (cache) a zvýší počítadlo –

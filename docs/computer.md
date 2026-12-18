@@ -55,6 +55,7 @@ Agent (token zařízení, kromě párování):
 | `POST /device/agent/commands/{id}/result` | `{ok, message}` → `succeeded` / `failed` |
 | `GET /device/agent/greeting` | ranní pozdrav (MRK-163): `{date, text}`; `text` = null před 5:00 |
 | `GET /device/agent/personality` | profil osobnosti Jarvise (MRK-184): `{version, traits, preset, is_default, updated_at}` – jen styl projevu draka; agent se ptá jednou za minutu (po chybě za 3 min) a drží ho v cache (MRK-185, `docs/jarvis.md`) |
+| `GET /device/agent/events` | události pro draka (MRK-181): `{date, events: [{id, kind, mood, text, priority}]}` – bez stavu na serveru, agent se ptá jednou za minutu (po chybě za 3 min) a každé `id` ukáže jen jednou |
 
 Heartbeat ukládá jen známá pole s mezemi (`service.sanitize_status`): `cpu_percent`, `ram_percent`,
 `uptime_minutes`, `disks` [`name`, `free_gb`, `total_gb`] (max 12) a `running` (jen id z nahlášených aplikací).
@@ -233,14 +234,14 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
     snímek na změnu výrazu. ~26 tis. trojúhelníků, ~75 draw callů na snímek.
   - Když WebGL nebo model nejde (nebo se kontext ztratí), zůstane původní SVG postavička.
   - Testy: `node --test desktop/scripts/dragon/dragon.test.mjs` (rig, klipy, rozdílné postoje, smyčky, GLB).
-- Kromě ranního pozdravu (níže) ukazuje jen stav a události agenta (příkazy, replaye, časovač). Další upozornění
-  z Hubu (připomínky, nové M-ko) jsou navazující krok.
+- Kromě stavu a událostí agenta (příkazy, replaye, časovač) ukazuje ranní pozdrav a události z Hubu (níže).
 
 ### Ranní pozdrav (MRK-163)
 
 Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bublinu s přehledem dne, např.
 „Dobré ráno. Dnes: 08:00 Matematika, 14:00 Trénink a 2 další. 1 věc čeká na pozornost.“
 - Text skládá Hub deterministicky z Dneška (`device_greeting_bridge.compose` nad `today_service.build_today`), bez AI.
+  Úvod a případný komentář vybírá podle osobnosti z katalogu hlášek (MRK-186, `docs/jarvis.md`); fakta zůstávají.
   Volné bloky kalendáře se nepočítají, nejvýš 3 položky a 150 znaků (víc se do bubliny nevejde).
 - Endpoint `GET /device/agent/greeting` vyžaduje token zařízení (stejně jako ostatní agentní endpointy). Text
   obsahuje jen názvy dnešních položek. Finance v Dnešku nejsou, takže ani v pozdravu.
@@ -249,6 +250,35 @@ Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bubli
 - Jen když je postavička zapnutá. Ve hře se schová i s bublinou. Přednost má čerstvý příkaz a časovač napájení.
 
 Testy: `backend/tests/test_device_greeting.py`, Rust `greeting::tests` a `mascot::tests`.
+
+### Události z Hubu (MRK-181)
+
+Drak nenápadně hlásí, co se děje v Hubu. Co a kdy, počítá Hub deterministicky (`backend/device_mascot_bridge.py`),
+bez AI a bez stavu na serveru; agent (`agent-core/src/events.rs`) si pamatuje, co už ukázal.
+
+| Událost | Kdy | Drak |
+| --- | --- | --- |
+| Termín (připomínka, událost kalendáře, plán, zkouška, úkol s časem) | 15 min předem, pak znovu 5 min předem | „V 10:12: …“ klidně; od 5 min „Už v 10:12: …“ ve střehu (warning) – čím blíž, tím neklidnější |
+| Návyky | od 19:00, když některý ještě není splněný | „Ještě dnes: …“ |
+| Návyky splněné | všechny dnešní hotové | radost (success) |
+| Nové M-ko | milník WoT za posledních 6 h (jen se zapnutým modulem WoT) | radost: „Nové M-ko: Tiger I!“ (víc M-ek = jedna bublina) |
+| Čas ve hrách | od 2 h za den, jednou za každou celou hodinu (bez launcherů a chatu) | „Dnes už 2 h 15 min ve hrách.“ |
+| Provoz | nevyřešené provozní oznámení (zastavené nasazení, selhaná záloha mimo server) | ve střehu (warning), pevný titulek nejnovějšího oznámení (+ počet dalších) |
+| Časovač vypnutí / uspání | posledních 30 s | zívne a lehne si, bublina dál odpočítává (agent sám) |
+
+- Ukazuje se po jedné (nejvyšší priorita první: provoz, termín za ≤ 5 min, termín, M-ko, návyky, hry) na 20 s, jen
+  když je bublina volná (žádný čerstvý příkaz, časovač, aktualizace ani pozdrav) a PC není ve hře ani na celé
+  obrazovce – událost počká. Co Hub mezitím přestal posílat (termín prošel), se už neukáže. Odpověď Hubu
+  starší než 2 min (výpadek Hubu) se neukazuje vůbec.
+- Hub neomezuje počet událostí (nezná, co agent už ukázal – limit by mohl trvale schovat další). Provozní oznámení
+  i čerstvá M-ka jsou vždy jedna událost; nové id dostane, jen když přibude novější záznam.
+- Každé `id` jen jednou: ukázaná id si agent uloží do nastavení (`seen_events`, nejvýš 100), takže se nic
+  neopakuje ani po restartu. Id nesou datum, termín má zvlášť id pro 15 a 5 min.
+- Hub posílá jen časy, názvy a počty. Finance sem nejdou (MRK-60): Dnešek je nepřidává a jiný zdroj se nečte.
+  Brány vypnutých modulů platí (Dnešek; M-ko jen se zapnutým WoT).
+- Zatím ne: hodnocení hry z replaye (radost / útěcha) a nastavitelná hranice času ve hrách – navazující krok.
+
+Testy: `backend/tests/test_device_mascot_events.py`, Rust `events::tests` a `mascot::tests`.
 
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`) a
 `0039_device_app_sessions` (MRK-164), testy `backend/tests/test_computer_devices.py`,
