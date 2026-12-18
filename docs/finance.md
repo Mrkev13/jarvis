@@ -106,7 +106,7 @@ use the synthetic format in `tests/finance_fakes.py` (not a real bank format).
   size cap (`GET /finance/imports/limits` → `max_bytes`, registered adapters with a Czech label). The format is
   detected from the content, never from the file extension.
 - Accounts: `GET /finance/accounts[?include_archived=true]` and quick create `POST /finance/accounts`
-  (`{name, institution?, kind?}`, Activity in the same transaction). Full account management is MRK-65. The built-in
+  (`{name, institution?, kind?}`, Activity in the same transaction). Full account management: `/finance/settings` (MRK-65). The built-in
   „Ruční / hotovost“ account is not offered for imports.
 - The preview shows only the account, the format (bank + format + version), the date range, six counts and the issues
   (row number + category + column). With invalid rows the confirm button stays disabled until the user ticks
@@ -178,7 +178,35 @@ counts and booleans only; acceptance runs against a scratch DB that is deleted a
 a copy (the original file is never moved). The committed fixture `backend/tests/fixtures/finance/mbank-synthetic-statement.gpc`
 is generated from `tests/mbank_gpc_fixture.py` with invented values only.
 
+## Transactions, categories and rules (MRK-65, migration `0044_finance_rules`)
+
+- **Rules** (`modules/finance/rules.py`, `/finance/rules`): `rule_type` is one of `merchant_exact`,
+  `merchant_contains`, `description_contains`, `counterparty_account`, `vs`. Optional constraints: direction,
+  account, absolute amount range (minor units). The merchant is the normalized counterparty name, or the row text
+  when the bank gives no name (mBank GPC). A counterparty-account rule stores only the account hash
+  (`account_identifier`), so the API never returns its pattern. Validation errors never echo the pattern.
+- **Precedence** (deterministic): lower `priority` first, then specificity (account + exact < account + contains <
+  exact < contains), then lower `id`. The first matching active rule wins; the importer stores its `rule_id` on the
+  transaction (`finance_transactions.rule_id`, FK RESTRICT – rules are archived, never deleted).
+- **Override invariants**: `PUT /finance/ledger/{id}/category` with `{category_id}` sets `category_source="manual"`;
+  re-import, corrections and later rule changes never touch a manual (or legacy) category. `{category_id: null}`
+  clears the override and falls back to the system (rule) category or „Nezařazeno“. A new or changed rule applies
+  only to rows imported afterwards (no silent recategorization of history).
+- **Categories** (`/finance/categories`): create, rename, re-parent, archive; built-ins and „Nezařazeno“ cannot be
+  archived. Archived categories and rules stay readable on old transactions. **Accounts**: `PATCH` and `archive`
+  in `/finance/accounts/{id}`; lists show the masked number only.
+- **Ledger API** (`/finance/ledger`): filters account, date range, category (with children), direction, review
+  (`possible_duplicate`, `uncategorized`), `import_id`, text search over the stored search text, `show_voided`;
+  keyset paging (`cursor`, `limit` ≤ 200, order booked date desc, id desc). The detail explains where the category
+  comes from (manual / legacy / rule #N / none) and what the fallback would be. The older `/finance/transactions`
+  shape used by `/finance` is unchanged.
+- **UI**: `/finance/transactions` (filters, inline category change, detail drawer with „Zrušit ruční volbu“, „Načíst
+  další“) and `/finance/settings?tab=accounts|categories|rules` (rules listed in the order they apply). UI check:
+  `ui-check.mjs`, section MRK-65, mock ledger in `mock-api.mjs`.
+- Events: `finance.rule.created/updated/archived`, `finance.transaction.category_overridden` (ids only), each with
+  Activity in the same transaction.
+
 ## Next
 
-Transactions/categories/rules (MRK-65), overview/Search/What Changed (MRK-66), real-data acceptance (MRK-68).
+Overview/Search/What Changed (MRK-66), real-data acceptance (MRK-68).
 Real bank files are never committed, logged or put into fixtures.

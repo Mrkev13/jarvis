@@ -163,8 +163,14 @@ export default function FinancePage() {
         subtitle="Zůstatek, příjmy, výdaje a transakce."
         actions={
           <>
+            <ButtonLink href="/finance/transactions" variant="secondary">
+              Transakce
+            </ButtonLink>
             <ButtonLink href="/finance/import" variant="secondary">
               Importovat výpis
+            </ButtonLink>
+            <ButtonLink href="/finance/settings" variant="ghost">
+              Nastavení
             </ButtonLink>
             <Button
               variant="secondary"

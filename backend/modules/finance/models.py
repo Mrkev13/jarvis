@@ -12,6 +12,8 @@ ACCOUNT_KINDS = ("current", "savings", "card", "cash", "other")
 CATEGORY_KINDS = ("expense", "income", "transfer", "system")
 IMPORT_STATUSES = ("previewed", "committed", "failed", "cancelled")
 RULE_MATCH_TYPES = ("contains", "starts_with", "equals")
+# MRK-65: druh pravidla = na co se dívá + jak porovnává. `match_type` zůstává odvozený (equals/contains).
+RULE_TYPES = ("merchant_exact", "merchant_contains", "description_contains", "counterparty_account", "vs")
 DIRECTIONS = ("in", "out")
 SOURCES = ("manual", "work_sync", "import")
 CATEGORY_SOURCES = ("legacy", "manual", "rule", "none")
@@ -102,10 +104,13 @@ class FinanceRule(Base):
     __table_args__ = (
         CheckConstraint(_in("match_type", RULE_MATCH_TYPES), name="ck_finance_rules_match_type"),
         CheckConstraint(f"direction IS NULL OR {_in('direction', DIRECTIONS)}", name="ck_finance_rules_direction"),
+        CheckConstraint(_in("rule_type", RULE_TYPES), name="ck_finance_rules_rule_type"),
         Index("ix_finance_rules_active_priority", "active", "priority"),
     )
     id = Column(Integer, primary_key=True)
     priority = Column(Integer, nullable=False, default=100)
+    rule_type = Column(String(30), nullable=False, default="description_contains")  # MRK-65
+    description = Column(String(120))  # MRK-65: lidský popis pravidla (UI, detail transakce); ne do událostí
     match_type = Column(String(20), nullable=False)
     pattern = Column(String(200), nullable=False)  # normalizovaný (text_utils.fold_text)
     direction = Column(String(3))
@@ -116,6 +121,7 @@ class FinanceRule(Base):
     active = Column(Boolean, nullable=False, default=True)
     archived_at = Column(DateTime)
     created_at = Column(DateTime, nullable=False, default=utc_now)
+    updated_at = Column(DateTime)  # MRK-65
 
 
 class FinanceTransactionRevision(Base):

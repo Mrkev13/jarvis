@@ -700,6 +700,181 @@ function financePreview(i) {
     expires_at: i.status === "previewed" ? "2026-10-20T10:30:00" : null };
 }
 
+// MRK-65: transakce, kategorie a pravidla (syntetická data, stav v paměti; reset spolu s importem)
+const BUILTIN_CATS = [
+  ["housing", "Bydlení", "expense", null], ["food", "Potraviny", "expense", null], ["restaurants", "Restaurace a jídlo", "expense", null],
+  ["transport", "Doprava", "expense", null], ["shopping", "Nákupy", "expense", null], ["entertainment", "Zábava", "expense", null],
+  ["income", "Příjmy", "income", null], ["salary", "Výplata", "income", "income"], ["income_other", "Ostatní příjmy", "income", "income"],
+  ["other", "Ostatní", "expense", null], ["transfers", "Převody", "transfer", null], ["uncategorized", "Nezařazeno", "system", null],
+];
+const ledger = { seq: 500, categories: [], rules: [], txs: [] };
+const fold = (t) => String(t ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function resetLedger() {
+  ledger.seq = 500;
+  ledger.categories = [];
+  for (const [key, name, kind, parent] of BUILTIN_CATS) {
+    const parentId = parent ? ledger.categories.find((c) => c.key === parent).id : null;
+    ledger.categories.push({ id: ledger.categories.length + 1, key, name, kind, parent_id: parentId, builtin: true, archived: false });
+  }
+  ledger.rules = [{ id: 1, rule_type: "merchant_contains", rule_label: "Obchodník obsahuje", pattern: "albert", description: "Albert = potraviny",
+    priority: 100, direction: "out", amount_min_minor: null, amount_max_minor: null, account_id: null, category_id: 2, active: true,
+    archived: false, specificity: 3 }];
+  const catId = (key) => ledger.categories.find((c) => c.key === key).id;
+  const parties = ["ALBERT 0412", "Kino Svět", "DPP jízdenka", "Lidl Praha", "Kavárna Na rohu"];
+  ledger.txs = [];
+  for (let i = 0; i < 62; i++) {
+    const day = `2026-10-${String(31 - Math.floor(i / 2)).padStart(2, "0")}`;
+    const income = i % 13 === 0;
+    const party = income ? "Zaměstnavatel s.r.o." : parties[i % parties.length];
+    const isAlbert = party.startsWith("ALBERT");
+    ledger.txs.push({ id: 1000 + i, booked_on: day, amount_minor: income ? 3500000 : -(1990 + i * 137), currency: "CZK",
+      direction: income ? "in" : "out", description: income ? "Mzda" : `Platba kartou ${i}`, counterparty_name: party,
+      counterparty_account_masked: income ? "…4821/0800" : null, vs: income ? "1026" : null, account_id: 1, import_id: 7,
+      source: "import", category_id: income ? catId("salary") : isAlbert ? catId("food") : catId("uncategorized"),
+      overridden: income, possible_duplicate: i === 5, voided: false, rule_id: isAlbert ? 1 : null });
+  }
+}
+resetLedger();
+function ledgerRow(t) {
+  const row = { ...t };
+  delete row.rule_id;
+  return { ...row, category_name: ledger.categories.find((c) => c.id === t.category_id)?.name ?? "Nezařazeno" };
+}
+function ledgerDetail(t) {
+  const rule = t.rule_id ? ledger.rules.find((r) => r.id === t.rule_id) : null;
+  const system = rule ? { category_id: rule.category_id, category_name: ledger.categories.find((c) => c.id === rule.category_id)?.name } : null;
+  return { ...ledgerRow(t), account_name: "Ruční / hotovost", value_on: null, ks: null, ss: null,
+    import: t.import_id ? { id: t.import_id, created_at: "2026-11-01T08:00:00" } : null, void_reason: null,
+    category_origin: { kind: t.overridden ? "manual" : rule ? "rule" : "none",
+      rule: rule ? { id: rule.id, description: rule.description, rule_label: rule.rule_label, archived: rule.archived } : null, system } };
+}
+function ruleOut(b, current) {
+  const labels = { merchant_exact: "Obchodník přesně", merchant_contains: "Obchodník obsahuje", description_contains: "Popis obsahuje",
+    counterparty_account: "Účet protistrany", vs: "Variabilní symbol" };
+  const merged = { ...(current ?? { priority: 100, active: true, archived: false, direction: null, account_id: null,
+    amount_min_minor: null, amount_max_minor: null, description: null }), ...b };
+  if (!labels[merged.rule_type]) return { error: "Neznámý druh pravidla." };
+  if (!current || "pattern" in b) {
+    const pattern = fold(b.pattern).trim().replace(/\s+/g, " ");
+    if (!pattern) return { error: "Zadej text, podle kterého se má pravidlo řídit." };
+    merged.pattern = merged.rule_type === "counterparty_account" ? null : pattern;
+  }
+  if (!ledger.categories.some((c) => c.id === merged.category_id && c.key !== "uncategorized")) return { error: "Vyber kategorii." };
+  const exact = ["merchant_exact", "counterparty_account", "vs"].includes(merged.rule_type);
+  return { rule: { ...merged, rule_label: labels[merged.rule_type], specificity: (merged.account_id ? 0 : 2) + (exact ? 0 : 1) } };
+}
+const ruleSort = (a, b) => a.priority - b.priority || a.specificity - b.specificity || a.id - b.id;
+
+function handleLedger(url, req, body, respond) {
+  const path = url.pathname;
+  if (path === "/finance/categories") {
+    const all = url.searchParams.get("include_archived") === "true";
+    if (req.method === "GET") return respond(200, ledger.categories.filter((c) => all || !c.archived), 120);
+    const name = String(body?.name ?? "").trim();
+    if (!name) return respond(422, { detail: "Název je povinný." }, ACTION_DELAY_MS);
+    const parent = body?.parent_id ? ledger.categories.find((c) => c.id === body.parent_id) : null;
+    if (parent && parent.parent_id) return respond(422, { detail: "Kategorie mají nejvýš dvě úrovně." }, ACTION_DELAY_MS);
+    const cat = { id: ++ledger.seq, key: null, name, kind: body?.kind ?? "expense", parent_id: parent?.id ?? null, builtin: false, archived: false };
+    ledger.categories.push(cat);
+    return respond(200, cat, ACTION_DELAY_MS);
+  }
+  const catItem = /^\/finance\/categories\/(\d+)(\/archive)?$/.exec(path);
+  if (catItem) {
+    const cat = ledger.categories.find((c) => c.id === Number(catItem[1]));
+    if (!cat) return respond(404, { detail: "Kategorie neexistuje." }, ACTION_DELAY_MS);
+    if (catItem[2]) {
+      if (cat.builtin) return respond(409, { detail: "Vestavěnou kategorii nejde archivovat." }, ACTION_DELAY_MS);
+      cat.archived = true;
+    } else {
+      const name = String(body?.name ?? "").trim();
+      if (!name) return respond(422, { detail: "Název je povinný." }, ACTION_DELAY_MS);
+      cat.name = name;
+    }
+    return respond(200, cat, ACTION_DELAY_MS);
+  }
+  const accItem = /^\/finance\/accounts\/(\d+)(\/archive)?$/.exec(path);
+  if (accItem) {
+    const acc = financeImport.accounts.find((a) => a.id === Number(accItem[1]));
+    if (!acc) return respond(404, { detail: "Účet neexistuje." }, ACTION_DELAY_MS);
+    if (accItem[2]) {
+      if (acc.builtin) return respond(409, { detail: "Vestavěný účet nejde archivovat." }, ACTION_DELAY_MS);
+      acc.archived = true;
+    } else {
+      if (body?.name) acc.name = String(body.name).trim();
+      if (body?.institution !== undefined) acc.institution = body.institution || null;
+    }
+    return respond(200, acc, ACTION_DELAY_MS);
+  }
+  if (path === "/finance/rules") {
+    if (req.method === "GET") {
+      const all = url.searchParams.get("include_archived") === "true";
+      return respond(200, ledger.rules.filter((r) => all || !r.archived).sort((a, b) => Number(a.archived) - Number(b.archived) || ruleSort(a, b)), 120);
+    }
+    const out = ruleOut(body ?? {}, null);
+    if (out.error) return respond(422, { detail: out.error }, ACTION_DELAY_MS);
+    const rule = { ...out.rule, id: ++ledger.seq };
+    ledger.rules.push(rule);
+    return respond(200, rule, ACTION_DELAY_MS);
+  }
+  const ruleItem = /^\/finance\/rules\/(\d+)(\/archive)?$/.exec(path);
+  if (ruleItem) {
+    const idx = ledger.rules.findIndex((r) => r.id === Number(ruleItem[1]));
+    if (idx < 0) return respond(404, { detail: "Pravidlo neexistuje." }, ACTION_DELAY_MS);
+    if (ruleItem[2]) {
+      ledger.rules[idx] = { ...ledger.rules[idx], archived: true, active: false };
+      return respond(200, ledger.rules[idx], ACTION_DELAY_MS);
+    }
+    const out = ruleOut(body ?? {}, ledger.rules[idx]);
+    if (out.error) return respond(422, { detail: out.error }, ACTION_DELAY_MS);
+    ledger.rules[idx] = out.rule;
+    return respond(200, out.rule, ACTION_DELAY_MS);
+  }
+  if (path === "/finance/ledger" && req.method === "GET") {
+    const p = url.searchParams;
+    const catFilter = p.get("category_id") ? Number(p.get("category_id")) : null;
+    const catIds = catFilter ? [catFilter, ...ledger.categories.filter((c) => c.parent_id === catFilter).map((c) => c.id)] : null;
+    const uncategorized = ledger.categories.find((c) => c.key === "uncategorized").id;
+    const q = fold(p.get("q")).trim();
+    let rows = ledger.txs.filter((t) =>
+      (p.get("show_voided") === "true" || !t.voided) &&
+      (!p.get("account_id") || t.account_id === Number(p.get("account_id"))) &&
+      (!p.get("direction") || t.direction === p.get("direction")) &&
+      (!catIds || catIds.includes(t.category_id)) &&
+      (p.get("review") !== "uncategorized" || t.category_id === uncategorized) &&
+      (p.get("review") !== "possible_duplicate" || t.possible_duplicate) &&
+      (!p.get("import_id") || t.import_id === Number(p.get("import_id"))) &&
+      (!p.get("date_from") || t.booked_on >= p.get("date_from")) &&
+      (!p.get("date_to") || t.booked_on <= p.get("date_to")) &&
+      (!q || fold(`${t.description} ${t.counterparty_name}`).includes(q)));
+    const start = Number(p.get("cursor") || 0);
+    const limit = Number(p.get("limit") || 50);
+    const total = rows.length;
+    const page = rows.slice(start, start + limit);
+    rows = page.map(ledgerRow);
+    return respond(200, { transactions: rows, next_cursor: start + limit < total ? String(start + limit) : null }, 180);
+  }
+  const txItem = /^\/finance\/ledger\/(\d+)(\/category)?$/.exec(path);
+  if (txItem) {
+    const tx = ledger.txs.find((t) => t.id === Number(txItem[1]));
+    if (!tx) return respond(404, { detail: "Transakce neexistuje." }, ACTION_DELAY_MS);
+    if (txItem[2] && req.method === "PUT") {
+      const id = body?.category_id ?? null;
+      if (id === null) {
+        const rule = tx.rule_id ? ledger.rules.find((r) => r.id === tx.rule_id) : null;
+        tx.category_id = rule ? rule.category_id : ledger.categories.find((c) => c.key === "uncategorized").id;
+        tx.overridden = false;
+      } else {
+        if (!ledger.categories.some((c) => c.id === id)) return respond(422, { detail: "Kategorie neexistuje." }, ACTION_DELAY_MS);
+        tx.category_id = id;
+        tx.overridden = true;
+      }
+      return respond(200, ledgerDetail(tx), ACTION_DELAY_MS);
+    }
+    return respond(200, ledgerDetail(tx), 150);
+  }
+  return false;
+}
+
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -745,6 +920,7 @@ createServer(async (req, res) => {
   // Mock nikdy nevrací nic z obsahu souboru (stejně jako backend).
   if (url.pathname === "/__mock/finance/reset") {
     resetFinanceImport();
+    resetLedger();
     return respond(200, { ok: true }, 0);
   }
   if (url.pathname === "/__mock/finance/state") return respond(200, { accounts: financeImport.accounts.length, imports: financeImport.imports.map((i) => i.status) }, 0);
@@ -758,6 +934,9 @@ createServer(async (req, res) => {
       financeImport.accounts.push(acc);
       return respond(200, acc, ACTION_DELAY_MS);
     }
+  }
+  if (/^\/finance\/(ledger|rules|categories)(\/|$)|^\/finance\/accounts\/\d+/.test(url.pathname)) {
+    if (handleLedger(url, req, body, respond) !== false) return;
   }
   if (url.pathname === "/finance/imports/limits" && req.method === "GET") {
     return respond(200, { max_bytes: 20 * 1024 * 1024, formats: [{ id: "mbank_gpc", version: "1", label: "mBank – GPC (ABO)" }] }, 80);
