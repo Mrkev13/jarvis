@@ -67,3 +67,23 @@ Drak na PC se podle profilu chová jinak – jen řečí těla, bez textu. Logik
 - **Život kolem PC (MRK-180):** denní doba a únava váhy akcí ještě násobí (ráno protahování, večer a v noci
   zívání, unavený míň dovádí) a prodlužují pauzy. Osobnost určuje povahu, život kolem PC náladu chvíle – popis v
   `docs/computer.md` → *Drak žije s PC*.
+
+## Katalog hlášek (MRK-186)
+
+Bubliny draka v jeho vlastním stylu, **bez AI**. Katalog je v `backend/jarvis_phrases.py`: situace → několik variant,
+každá s úrovní sarkasmu (0 věcná, 1 lehká ironie, 2 výrazná). Testy: `backend/tests/test_jarvis_phrases.py`.
+
+- **Sarkasmus** určuje nejvyšší povolenou úroveň: 0–24 jen věcně, 25–59 i lehká ironie, 60+ i výrazná.
+  Ostřejší profil po ostřejších variantách sahá častěji.
+- **Upovídanost** = pravděpodobnost (v %), že se k věcnému sdělení přidá nevyžádaný komentář. 0 nikdy, 100 vždy.
+- **Bez opakování:** hláška se nezopakuje ve třech předchozích dnech. Výběr je deterministický podle situace, data
+  a úrovně sarkasmu (jeden řetěz od 1. 1. 2026, cache jen v paměti), takže se nic neukládá a opakovaný dotaz ve
+  stejný den vrátí stejný text. Po změně úrovně sarkasmu se v den změny může hláška zopakovat.
+- **Fakta skládá kód:** časy, názvy a počty z Dneška jsou vždy celé. Komentář se přidá jen když se vejde do bubliny
+  (150 znaků); když by se nevešel ani delší úvod, použije se krátký „Dobré ráno!“.
+- **Kritická sdělení** (`alert.critical` – selhané nasazení, chyba systému; zatím připravené pro MRK-180/181) mají
+  jen věcné varianty, sarkasmus se nepoužije a upovídanost je nepotlačí.
+- **Finance** se v hláškách nikdy neobjeví (MRK-60); test hlídá, že katalog nemá finanční slova.
+
+Zatím se katalog používá pro ranní pozdrav (`device_greeting_bridge.compose`): úvod podle části dne a komentář
+podle dne (nabitý den, klidný den, věci čekající na pozornost). Agent na PC se nemění – text dostává hotový z Hubu.
