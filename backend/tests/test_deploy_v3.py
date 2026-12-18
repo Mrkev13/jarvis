@@ -210,13 +210,65 @@ def test_update_deploys_new_commit_with_provenance_and_journal(w):
     assert again.returncode == 0 and 'NO_UPDATE_NEEDED' in again.stdout, out(again)
 
 
+def builds(w):
+    log = w.fake / 'calls.log'
+    return sum(1 for line in log.read_text().splitlines() if line.startswith('build')) if log.exists() else 0
+
+
 def test_check_mode_changes_no_container(w):
     b = w.commit('B')
     w.ci_success(b)
+    w.update('--prepare')
     before = w.running()
     r = w.update('--check')
     assert r.returncode == 0 and 'UPDATE_READY_CHECK_ONLY' in r.stdout, out(r)
+    assert 'NO_PRODUCTION_CHANGES' in r.stdout, out(r)
     assert w.running() == before and w.transactions() == []
+
+
+def test_check_mode_builds_nothing(w):
+    """MRK-176: --check is read-only - no release directory and no image build, only a report."""
+    b = w.commit('B')
+    w.ci_success(b)
+    r = w.update('--check')
+    assert r.returncode == 0, out(r)
+    assert 'TARGET_IMAGES_NOT_BUILT' in r.stdout and 'UPDATE_AVAILABLE_CHECK_ONLY' in r.stdout, out(r)
+    assert builds(w) == 0 and f'standa-hub-backend:{b}' not in w.state_json()['tags']
+    assert not (w.releases / b).exists() and not (w.state / 'provenance' / f'{b}.json').exists()
+
+    prepared = w.update('--prepare')
+    assert prepared.returncode == 0 and 'UPDATE_PREPARED' in prepared.stdout, out(prepared)
+    assert builds(w) == 2 and w.transactions() == []
+    again = w.update('--check')
+    assert again.returncode == 0 and 'UPDATE_READY_CHECK_ONLY' in again.stdout, out(again)
+    assert builds(w) == 2, 'the check reuses the images with provenance'
+
+
+def test_inherited_temp_variable_is_never_removed(w):
+    """Regression (MRK-176): with TEMP=/tmp in the environment and an existing release directory the EXIT trap ran
+    `rm -rf -- "$TEMP"` on the inherited value."""
+    sentinel = w.tmp / 'inherited-temp'
+    sentinel.mkdir()
+    (sentinel / 'keep').write_text('x')
+    b = w.commit('B')
+    w.ci_success(b)
+    assert w.update('--prepare', TEMP=str(sentinel)).returncode == 0
+    assert (w.releases / b).is_dir(), 'second run finds the release directory'
+    r = w.update(TEMP=str(sentinel))
+    assert r.returncode == 0 and 'AUTO_UPDATE_DEPLOYED' in r.stdout, out(r)
+    assert (sentinel / 'keep').exists()
+
+
+def test_check_mode_refuses_retagged_images(w):
+    b = w.commit('B')
+    w.ci_success(b)
+    assert w.update('--prepare').returncode == 0
+    forged = image_id('forged-check')
+    w.mutate(lambda s: (s['meta'].update({forged: {'revision': b, 'head': '0028_school_progress'}}),
+                        s['tags'].update({f'standa-hub-backend:{b}': forged})))
+    r = w.update('--check')
+    assert r.returncode != 0 and 'TARGET_IMAGE_NOT_FROM_VERIFIED_BUILD' in out(r), out(r)
+    assert builds(w) == 2
 
 
 def test_placeholder_api_url_is_refused(w):
@@ -239,7 +291,7 @@ def test_unhealthy_backend_rolls_back_to_previous_image_ids(w):
     old = w.running()
     b = w.commit('B')
     w.ci_success(b)
-    w.update('--check')  # builds the images; mark the new backend unhealthy
+    w.update('--prepare')  # builds the images; mark the new backend unhealthy
     w.mutate(lambda s: s['unhealthy'].append(s['tags'][f'standa-hub-backend:{b}']))
     r = w.update()
     assert r.returncode != 0 and 'ROLLBACK_VERIFIED' in out(r), out(r)
@@ -254,7 +306,7 @@ def test_after_rollback_the_next_commit_deploys_without_compose_drift(w):
     """The audited rollback (snapshot + pull_policy override) changed the config-hash -> *_COMPOSE_DRIFT forever."""
     b = w.commit('B')
     w.ci_success(b)
-    w.update('--check')
+    w.update('--prepare')
     w.mutate(lambda s: s['unhealthy'].append(s['tags'][f'standa-hub-backend:{b}']))
     assert w.update().returncode != 0 and w.journal(b)['state'] == 'rolled_back'
     (w.work / 'backend' / 'Dockerfile').write_text('FROM scratch\n# backend, fixed\n')
@@ -421,7 +473,7 @@ def test_stale_staging_directory_is_reported_by_check_and_removed_by_apply(w):
 def test_retagged_target_image_with_right_label_is_refused(w):
     b = w.commit('B')
     w.ci_success(b)
-    assert w.update('--check').returncode == 0
+    assert w.update('--prepare').returncode == 0
     forged = image_id('forged')
 
     def retag(s):
@@ -437,7 +489,7 @@ def test_retagged_target_image_with_right_label_is_refused(w):
 def test_missing_provenance_is_refused(w):
     b = w.commit('B')
     w.ci_success(b)
-    w.update('--check')
+    w.update('--prepare')
     (w.state / 'provenance' / f'{b}.json').unlink()
     r = w.tx('--apply', b)
     assert r.returncode != 0 and 'TARGET_IMAGE_PROVENANCE_MISSING' in out(r)
@@ -579,7 +631,7 @@ def test_verify_release_git_invoked_with_configured_checkout_user(w):
     # Force the entire release extraction via the normal updater first.
     b = w.commit('B')
     w.ci_success(b)
-    assert w.update('--check').returncode == 0
+    assert w.update('--prepare').returncode == 0
     result = run('python3', '-I', str(verifier), b, cwd=w.tmp, env=env, check=False)
     assert result.returncode == 0, out(result)
     assert marker.exists() and '-u separate-git-user --' in marker.read_text()
