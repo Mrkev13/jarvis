@@ -19,8 +19,8 @@ Changes made on the server after the import are recorded in `PRODUCTION_CHANGES.
 | CI gate not bound to the branch | `check-ci.sh` (root-owned copy in `mrk108/`) accepts only the newest `ci.yml` push run for exactly this SHA on the production branch, completed with success |
 | Tailnet hostname in scripts | `DEPLOY_NEXT_PUBLIC_API_URL` from a local systemd drop-in (`20-local.conf.example`); the placeholder is refused |
 
-Open: `--check` still builds images (P2); snapshots in `/var/lib/standa-hub/deployments` hold secrets (root, 0700) and
-have no retention yet; Alembic head changes still block automatic deployment (migration `0029` needs a controlled
+Open: `--check` still builds images (P2); snapshots in `/var/lib/standa-hub/deployments` hold secrets (root, 0700;
+retention since MRK-177, see below); Alembic head changes still block automatic deployment (migration `0029` needs a controlled
 procedure); no restart without a version change; WoT game-assets as an external read-only volume.
 
 ## Tests
@@ -220,3 +220,27 @@ rm -rf $T; sudo systemctl daemon-reload
 ```
 
 Tests: `backend/tests/test_updater_status_v3.py` (fake `journalctl`).
+
+## Snapshot retention (MRK-177)
+
+Transaction directories keep the compose snapshots (`backend.json`, `frontend.json` – including the backend
+environment), restart env files and template copies. `lib/prune-snapshots-v3.sh` (helper `mrk108/prune-snapshots.py`)
+removes these **files** from old finished transactions; directories and `journal.json` stay as history, so
+`TRANSACTION_ALREADY_EXISTS` and the other rules based on existing directories do not change.
+
+- Kept: every transaction whose journal is not terminal (or unreadable) – a rollback / `--recover` may need it – and
+  the newest `DEPLOY_SNAPSHOT_KEEP` (default 5) terminal ones. Staging directories, symlinks and unknown files are
+  never touched. Output lists only directory and file names.
+- Runs under the maintenance lock: automatically after every successful updater run (drop-in `40-prune.conf`,
+  `ExecStartPost=-…`, a failure never marks the run failed), or by hand:
+
+```bash
+L=/usr/local/lib/standa-hub
+sudo $L/with-deployment-lock.sh $L/prune-snapshots-v3.sh --check   # what would be removed
+sudo $L/with-deployment-lock.sh $L/prune-snapshots-v3.sh --apply
+```
+
+Install like the other files: `lib/prune-snapshots-v3.sh` → `/usr/local/lib/standa-hub/` (root 0755),
+`mrk108/prune-snapshots.py` → `/usr/local/lib/standa-hub/mrk108/` (root 0644), `40-prune.conf` →
+`/etc/systemd/system/standa-hub-auto-update.service.d/` + `systemctl daemon-reload`. Tests:
+`backend/tests/test_deploy_prune_v3.py`.
