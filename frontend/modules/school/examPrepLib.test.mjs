@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { blocksLabel, draftFrom, draftPayload, emptyDraft, hoursLabel, prepTone, proposalSummary, validateDraft } from "./examPrepLib.ts";
+import { blocksLabel, draftFrom, draftPayload, emptyDraft, hoursLabel, prepTone, proposalClearsRest, proposalSummary, validateDraft } from "./examPrepLib.ts";
 
 test("labels", () => {
   assert.equal(hoursLabel(1.5), "1,5 h");
@@ -35,11 +35,16 @@ test("proposal summary", () => {
     { day: "2026-11-09", day_label: "9. 11. 2026", hours: 1, topic: null },
     { day: "2026-11-12", day_label: "12. 11. 2026", hours: 1, topic: null },
   ];
-  const s = proposalSummary({ key: "k", blocks, hours: 2, shortfall_hours: 0, free_days: 4, replaces: 0 });
+  const s = proposalSummary({ key: "k", blocks, hours: 2, shortfall_hours: 0, free_days: 4, replaces: 0, remaining_hours: 2 });
   assert.equal(s.text, "2 bloky · 2 h · 9. 11. 2026 – 12. 11. 2026.");
   assert.equal(s.warning, null);
-  const t = proposalSummary({ key: "k", blocks, hours: 2, shortfall_hours: 1.5, free_days: 1, replaces: 3 });
+  const t = proposalSummary({ key: "k", blocks, hours: 2, shortfall_hours: 1.5, free_days: 1, replaces: 3, remaining_hours: 3.5 });
   assert.match(t.text, /Nahradí 3 bloky/);
   assert.match(t.warning, /Nevejde se 1,5 h/);
-  assert.match(proposalSummary({ key: "k", blocks: [], hours: 0, shortfall_hours: 3, free_days: 0, replaces: 0 }).warning, /nezbývá/);
+  assert.match(proposalSummary({ key: "k", blocks: [], hours: 0, shortfall_hours: 3, free_days: 0, replaces: 0, remaining_hours: 3 }).warning, /nezbývá/);
+  const clear = { key: "k", blocks: [], hours: 0, shortfall_hours: 0, free_days: 4, replaces: 8, remaining_hours: 0 };
+  assert.equal(proposalClearsRest(clear), true);
+  assert.deepEqual(proposalSummary(clear), { text: "Hodiny přípravy jsou splněné. Odebere 8 bloků dosavadního plánu.", warning: null });
+  assert.equal(proposalClearsRest({ ...clear, replaces: 0 }), false);
+  assert.equal(proposalClearsRest({ ...clear, remaining_hours: 1 }), false);
 });

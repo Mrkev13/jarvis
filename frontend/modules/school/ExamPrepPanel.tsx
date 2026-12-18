@@ -6,10 +6,12 @@ import { Button, ConfirmDialog, ErrorState, FormField, LoadingState, StatusBadge
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { cx } from "@/lib/ui";
 import {
+  blocksLabel,
   draftFrom,
   draftPayload,
   hoursLabel,
   prepTone,
+  proposalClearsRest,
   proposalSummary,
   validateDraft,
   type PrepDraft,
@@ -155,6 +157,18 @@ export function ExamPrepPanel({ examId, onStatus }: { examId: number; onStatus?:
         <div className="space-y-2">
           <p className="text-sm text-ink-2"><span className="font-medium text-ink">Návrh:</span> {summary.text}</p>
           {summary.warning ? <p className="text-sm text-warning">{summary.warning}</p> : null}
+          {proposalClearsRest(proposal) ? (
+            <Button
+              size="sm"
+              variant="primary"
+              busy={busy === "apply"}
+              busyLabel="Odebírám…"
+              onClick={() => void write("apply", `/school/exam-prep/${examId}/apply`, jsonBody("POST", { proposal_key: proposal.key }),
+                `Zbytek plánu odebrán – ${blocksLabel(proposal.replaces)}, připomínky zrušeny.`).then((ok) => ok && setReplanning(false))}
+            >
+              Odebrat zbylé bloky
+            </Button>
+          ) : null}
           {proposal.blocks.length ? (
             <>
               <ul aria-label="Navržené bloky" className="flex flex-wrap gap-1.5 text-xs">

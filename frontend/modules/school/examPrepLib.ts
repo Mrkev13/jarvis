@@ -40,6 +40,8 @@ export type PrepProposal = {
   shortfall_hours: number;
   free_days: number;
   replaces: number;
+  /** Hodiny, které zbývá naplánovat (požadavek minus splněné bloky); 0 = odučeno. */
+  remaining_hours: number;
 };
 
 export type PrepMaterial = { id: number; title: string; type: string; href: string };
@@ -136,12 +138,20 @@ export function draftPayload(d: PrepDraft) {
   };
 }
 
+/** Prázdný návrh, jehož potvrzení jen odebere nesplněný zbytek plánu (požadavek je už odučený). */
+export function proposalClearsRest(p: PrepProposal): boolean {
+  return !p.blocks.length && p.remaining_hours <= 0 && p.replaces > 0;
+}
+
 /** Shrnutí návrhu nad seznamem bloků; `warning` = co se nevejde / proč nejde nic naplánovat. */
 export function proposalSummary(p: PrepProposal): { text: string; warning: string | null } {
+  if (proposalClearsRest(p)) {
+    return { text: `Hodiny přípravy jsou splněné. Odebere ${blocksLabel(p.replaces)} dosavadního plánu.`, warning: null };
+  }
   if (!p.blocks.length) {
     return {
       text: "Není co naplánovat.",
-      warning: p.free_days === 0 ? "Do zkoušky už nezbývá volný den na učení." : "Hodiny přípravy jsou splněné.",
+      warning: p.remaining_hours > 0 ? "Do zkoušky už nezbývá volný čas na učení." : "Hodiny přípravy jsou splněné.",
     };
   }
   const first = p.blocks[0].day_label;

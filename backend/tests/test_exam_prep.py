@@ -75,6 +75,21 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(plan_blocks(first_day=d(12), exam_date=d(12), hours=3, max_per_day=2, block_hours=1).shortfall_hours, 3)
         self.assertEqual(plan_blocks(first_day=d(9), exam_date=d(12), hours=0, max_per_day=2, block_hours=1).blocks, ())
 
+    def test_used_hours_count_against_daily_max(self):
+        """Codex #179: splněné bloky dne zabírají jeho denní maximum (i částečný zbytek)."""
+        plan = plan_blocks(first_day=d(9), exam_date=d(12), hours=4, max_per_day=2, block_hours=1,
+                           used_hours={d(9): 2})
+        self.assertNotIn(d(9), [b.day for b in plan.blocks])
+        self.assertEqual(sorted(b.day for b in plan.blocks), [d(10), d(10), d(11), d(11)])
+        plan = plan_blocks(first_day=d(9), exam_date=d(11), hours=3, max_per_day=2, block_hours=1,
+                           used_hours={d(9): 1.5})
+        self.assertEqual([b.day for b in plan.blocks], [d(10), d(10)], "0,5 h zbytku na celý blok nestačí")
+        self.assertEqual(plan.shortfall_hours, 1)
+        for used in ({}, {d(9): 0.0}):  # bez splněných bloků beze změny
+            self.assertEqual(plan_blocks(first_day=d(1), exam_date=d(11), hours=12, max_per_day=3, block_hours=1,
+                                         used_hours=used),
+                             plan_blocks(first_day=d(1), exam_date=d(11), hours=12, max_per_day=3, block_hours=1))
+
     def test_topics_in_order(self):
         plan = plan_blocks(first_day=d(9), exam_date=d(13), hours=4, max_per_day=1, block_hours=1, topics=["A", "B"])
         self.assertEqual([b.topic for b in plan.blocks], ["A", "A", "B", "B"])
@@ -247,6 +262,44 @@ class ExamPrepApiTest(unittest.TestCase):
         self.assertEqual(statuses.count("cancelled"), 3)
         self.assertEqual(statuses.count("done"), 1)
         self.assertEqual(statuses.count("scheduled"), 5)
+
+    def complete_today(self, blocks):
+        for b in blocks:
+            if b["day"] == "2026-11-09":
+                self.assertEqual(self.client.post(f"/school/exam-prep/blocks/{b['id']}/complete").status_code, 200)
+
+    def test_replan_respects_daily_max_with_done_blocks_today(self):
+        """Codex #179: dnes 2 h splněno při max 2 h → přeplánování na dnešek nic nepřidá."""
+        self.setup_prep(hours_needed=10)
+        blocks = self.apply()["blocks"]
+        self.assertEqual(sum(1 for b in blocks if b["day"] == "2026-11-09"), 2)
+        self.complete_today(blocks)
+        data = self.setup_prep(hours_needed=12)
+        self.assertNotIn("2026-11-09", [b["day"] for b in data["proposal"]["blocks"]])
+        data = self.apply()
+        per_day = {}
+        for b in data["blocks"]:
+            per_day[b["day"]] = per_day.get(b["day"], 0) + b["hours"]
+        self.assertLessEqual(max(per_day.values()), 2, per_day)
+
+    def test_replan_to_zero_removes_unfinished_rest(self):
+        """Codex #179: požadavek snížený na odučené hodiny → potvrzení odebere nesplněný zbytek, splněné zůstanou."""
+        self.setup_prep(hours_needed=10)
+        blocks = self.apply()["blocks"]
+        self.complete_today(blocks)
+        data = self.setup_prep(hours_needed=2)
+        prop = data["proposal"]
+        self.assertEqual((prop["blocks"], prop["hours"], prop["remaining_hours"], prop["replaces"]), ([], 0, 0, 8))
+        data = self.apply()
+        self.assertEqual(data["status"]["label"], "2/2 bloků, hotovo")
+        statuses = self.q(lambda db: sorted(r.status for r in db.query(Reminder).all()))
+        self.assertEqual((statuses.count("done"), statuses.count("cancelled"), statuses.count("scheduled")), (2, 8, 0))
+        log = self.q(lambda db: db.query(ActivityLog).filter(ActivityLog.entity_type == "ExamPrep")
+                     .order_by(ActivityLog.id.desc()).first().summary)
+        self.assertIn("odebráno 8 bloků", log)
+        r = self.client.post(f"/school/exam-prep/{self.exam}/apply",
+                             json={"proposal_key": self.client.get(f"/school/exam-prep/{self.exam}").json()["proposal"]["key"]})
+        self.assertEqual(r.json()["detail"]["code"], "empty", "podruhé už není co odebrat")
 
     def test_delete_prep_and_exam_cancel_reminders(self):
         self.setup_prep()

@@ -12,8 +12,11 @@ Deterministic, no AI writes. Jarvis may only explain the plan; every change is a
 
 - **Proposal** (computed on every `GET`, never stored): remaining hours (`hours_needed` minus done blocks) split into
   blocks of `block_hours` (the last may be smaller) on days from today (tomorrow once `reminder_time` has passed) to the
-  day before the exam. Days with another open exam are skipped; at most `floor(max/block)` blocks a day; blocks are
-  spread evenly. What does not fit is `shortfall_hours` (shown as a warning). Topics are assigned in order.
+  day before the exam. Days with another open exam are skipped; at most `floor(max/block)` blocks a day, and hours of
+  done blocks on a day count against its max (`floor((max − done)/block)` new blocks there); blocks are spread evenly.
+  What does not fit is `shortfall_hours` (shown as a warning). Topics are assigned in order. `remaining_hours` = what
+  is left to plan; when it is 0 and undone blocks remain, confirming the empty proposal just removes them
+  („Odebrat zbylé bloky"), done blocks stay.
 - **Confirm** (`POST /school/exam-prep/{exam_id}/apply` with `proposal_key`): the key is a hash of the settings
   version and the proposal – a different key = 409 `stale` (settings, done blocks, other exams or the day changed).
   Undone blocks are replaced (their active reminders cancelled); done blocks stay. Each new block = one reminder

@@ -7,7 +7,8 @@ uloží až po potvrzení (`apply` se stale checkem přes `proposal_key`): každ
 „pozadu o 2 bloky“; zaostávání hlídá pravidlo `school.exam_prep_behind` (Proactive Engine).
 
 Přeplánování (nové nastavení → nový návrh → potvrzení) nahradí všechny nesplněné bloky (a zruší jejich aktivní
-připomínky); splněné zůstávají a jejich hodiny se odečtou. Časy: dny v Europe/Prague, v DB naive UTC.
+připomínky); splněné zůstávají, jejich hodiny se odečtou a zabírají denní maximum svého dne. Když je požadavek
+už odučený, potvrzení jen odebere nesplněný zbytek plánu. Časy: dny v Europe/Prague, v DB naive UTC.
 """
 from __future__ import annotations
 
@@ -80,9 +81,11 @@ def _topic(topics: list[str], i: int, n: int) -> str | None:
 
 
 def plan_blocks(*, first_day: date, exam_date: date, hours: float, max_per_day: float, block_hours: float,
-                busy_days=frozenset(), topics=()) -> Plan:
+                busy_days=frozenset(), topics=(), used_hours=None) -> Plan:
     """Rozloží `hours` hodin do bloků po `block_hours` v dnech `first_day` … den před zkouškou, mimo `busy_days`.
-    Nejvýš `max_per_day` hodin denně; bloky jsou rozprostřené rovnoměrně (ne natlačené na konec)."""
+    Nejvýš `max_per_day` hodin denně včetně `used_hours` ({den: hodiny} už splněných bloků, které zůstávají);
+    bloky jsou rozprostřené rovnoměrně (ne natlačené na konec)."""
+    used_hours = used_hours or {}
     days = []
     d = first_day
     while d < exam_date:
@@ -95,15 +98,25 @@ def plan_blocks(*, first_day: date, exam_date: date, hours: float, max_per_day: 
     n = min(MAX_BLOCKS, math.ceil(hours / block_hours - EPS))
     sizes = [block_hours] * n
     sizes[-1] = _round(hours - block_hours * (n - 1)) if n * block_hours > hours + EPS else block_hours
-    per_day = max(1, math.floor(max_per_day / block_hours + EPS))
-    fit = min(n, len(days) * per_day)
+    full = max(1, math.floor(max_per_day / block_hours + EPS))
+    # kolik bloků se do dne ještě vejde: zbylá kapacita po splněných blocích (bez částečného bloku navíc)
+    caps = [full if used_hours.get(day, 0) <= EPS
+            else max(0, math.floor((max_per_day - used_hours[day]) / block_hours + EPS)) for day in days]
+    fit = min(n, sum(caps))
     sizes = sizes[:fit]
     shortfall = _round(hours - sum(sizes))
     if not fit:
         return Plan((), shortfall, len(days))
-    q, r = divmod(fit, len(days))
-    extra = {((2 * k + 1) * len(days)) // (2 * r) for k in range(r)}  # zbylé bloky rovnoměrně přes dny
-    counts = [q + (1 if i in extra else 0) for i in range(len(days))]
+    # nejnižší „hladina“ L, do které se bloky vejdou; pod ní má každý den min(kapacita, L-1) bloků,
+    # zbytek rovnoměrně přes dny, které unesou L-tý blok (při stejných kapacitách = q/den + r rozprostřených)
+    level = 1
+    while sum(min(c, level) for c in caps) < fit:
+        level += 1
+    counts = [min(c, level - 1) for c in caps]
+    eligible = [i for i, c in enumerate(caps) if c >= level]
+    r = fit - sum(counts)
+    for k in range(r):
+        counts[eligible[((2 * k + 1) * len(eligible)) // (2 * r)]] += 1
     ordered = [day for day, c in zip(days, counts) for _ in range(c)]
     topics = [t for t in topics if t]
     blocks = tuple(PlannedBlock(day, _round(size), _topic(topics, i, fit))
@@ -214,13 +227,23 @@ def _busy_days(db, exam: Exam) -> frozenset:
     return frozenset(e.exam_date for e in rows if is_exam_open(e.status))
 
 
+def _remaining(prep: ExamPrep, blocks, reminders) -> float:
+    """Hodiny, které zbývá naplánovat (požadavek minus splněné bloky); 0 = příprava je odučená."""
+    return max(0.0, _round(prep.hours_needed - sum(b.hours for b in blocks if _is_done(b, reminders))))
+
+
 def _proposal(db, exam: Exam, prep: ExamPrep, blocks, reminders, now: datetime) -> tuple[Plan, int]:
-    """Návrh pro zbývající hodiny (bez splněných bloků) a kolik nesplněných bloků by nahradil."""
-    done_hours = sum(b.hours for b in blocks if _is_done(b, reminders))
+    """Návrh pro zbývající hodiny (bez splněných bloků) a kolik nesplněných bloků by nahradil.
+    Splněné bloky zůstávají, takže jejich hodiny zabírají denní maximum svého dne."""
+    used: dict[date, float] = {}
+    for b in blocks:
+        if _is_done(b, reminders):
+            used[b.day] = used.get(b.day, 0.0) + b.hours
     replaced = sum(1 for b in blocks if not _is_done(b, reminders))
     plan = plan_blocks(first_day=_first_day(prep.reminder_time, now), exam_date=exam.exam_date,
-                       hours=prep.hours_needed - done_hours, max_per_day=prep.max_hours_per_day,
-                       block_hours=prep.block_hours, busy_days=_busy_days(db, exam), topics=_topics(prep))
+                       hours=_remaining(prep, blocks, reminders), max_per_day=prep.max_hours_per_day,
+                       block_hours=prep.block_hours, busy_days=_busy_days(db, exam), topics=_topics(prep),
+                       used_hours=used)
     return plan, replaced
 
 
@@ -263,6 +286,7 @@ def view(db, exam_id: int, now: datetime | None = None) -> dict:
             "shortfall_hours": plan.shortfall_hours,
             "free_days": plan.free_days,
             "replaces": replaced,
+            "remaining_hours": _remaining(prep, blocks, reminders),
         }
     return {
         "exam": {"id": exam.id, "title": exam.title, "exam_date": exam.exam_date.isoformat() if exam.exam_date else None,
@@ -344,8 +368,10 @@ def apply(db, exam_id: int, key: str, *, now: datetime | None = None, user_conte
     if key != _proposal_key(prep, plan, replaced):
         raise PrepError("Návrh se mezitím změnil – načti ho znovu.", status=409, code="stale")
     if not plan.blocks:
-        raise PrepError("Do zkoušky už nezbývá den na učení." if plan.free_days == 0
-                        else "Není co plánovat – hodiny přípravy jsou splněné.", status=409, code="empty")
+        # odučeno (zbývá 0 h) a v plánu visí nesplněné bloky → potvrzení je jen odebere; jinak není co uložit
+        if _remaining(prep, blocks, reminders) > EPS or not replaced:
+            raise PrepError("Do zkoušky už nezbývá den na učení." if plan.shortfall_hours > EPS
+                            else "Není co plánovat – hodiny přípravy jsou splněné.", status=409, code="empty")
     for b in blocks:
         if not _is_done(b, reminders):
             _cancel_reminder(db, b, reminders, user_context)
@@ -361,8 +387,9 @@ def apply(db, exam_id: int, key: str, *, now: datetime | None = None, user_conte
         db.add(block)
         created.append(block)
     db.flush()
-    log_activity(db, "school", "update",
-                 f"Plán přípravy: {exam.title} – {blocks_cz(len(created))} do {format_date_cz(exam.exam_date)}"[:480],
+    summary = (f"{blocks_cz(len(created))} do {format_date_cz(exam.exam_date)}" if created
+               else f"odučeno, odebráno {blocks_cz(replaced)} zbývajícího plánu")
+    log_activity(db, "school", "update", f"Plán přípravy: {exam.title} – {summary}"[:480],
                  entity_type="ExamPrep", entity_id=prep.id, user_context=user_context,
                  delta={"blocks": {"old": replaced, "new": len(created)}})
     return created

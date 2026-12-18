@@ -520,7 +520,8 @@ function prepView(id) {
     }
     const planned = blocks.reduce((s, b) => s + b.hours, 0);
     proposal = { key: `mock-${id}-${p.rev}-${p.blocks.filter((b) => b.done).length}`, blocks, hours: planned,
-      shortfall_hours: Math.round((hours - planned) * 100) / 100, free_days: days.length, replaces: p.blocks.filter((b) => !b.done).length };
+      shortfall_hours: Math.round((hours - planned) * 100) / 100, free_days: days.length, replaces: p.blocks.filter((b) => !b.done).length,
+      remaining_hours: Math.round(hours * 100) / 100 };
   }
   return {
     exam: { id, title: exam.title, exam_date: exam.exam_date, open, subject_id: exam.subject_id },
