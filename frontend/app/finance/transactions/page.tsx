@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Button,
   ButtonLink,
@@ -48,9 +49,23 @@ import {
  * přímo v řádku a detail s původem kategorie (ruční / pravidlo / Nezařazeno). Bez AI (MRK-60).
  */
 export default function FinanceTransactionsPage() {
-  const [initial] = useState(() =>
-    typeof window === "undefined" ? { filters: EMPTY_FILTERS, transaction: null } : filtersFromSearch(window.location.search),
+  return (
+    <Suspense fallback={null}>
+      <FinanceTransactionsFromUrl />
+    </Suspense>
   );
+}
+
+/** Filtry z adresy (odkazy z přehledu, importu, hledání a „Co se změnilo“). `useSearchParams` místo
+ *  `window.location`: při klientské navigaci (Link) se adresa mění až po vykreslení nové stránky. Jiný odkaz na
+ *  stejnou stránku (jiné parametry) ji vykreslí znovu s novými filtry; stránka sama adresu nepřepisuje. */
+function FinanceTransactionsFromUrl() {
+  const search = useSearchParams().toString();
+  return <FinanceTransactionsView key={search} search={search} />;
+}
+
+function FinanceTransactionsView({ search }: { search: string }) {
+  const [initial] = useState(() => filtersFromSearch(search));
   const [filters, setFilters] = useState<LedgerFilters>(initial.filters);
   const [openId, setOpenId] = useState<number | null>(initial.transaction);
   const query = ledgerQuery(filters);

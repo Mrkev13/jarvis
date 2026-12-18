@@ -4704,6 +4704,12 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
     const { ctx, page, errors } = await open("/finance/transactions", viewport);
     const list = page.getByRole("list", { name: "Transakce" });
     const items = list.locator(":scope > li");
+    // regrese: klientská navigace (Link / router) na stránku s jinými parametry musí převzít filtry z nové adresy
+    await page.evaluate(() => window.next.router.push("/finance/transactions?review=possible_duplicate"));
+    check(`transakce ${label}: filtr z adresy i při klientské navigaci`, await eventually(async () => page.url().endsWith("review=possible_duplicate")
+      && (await page.getByLabel("Ke kontrole").inputValue()) === "possible_duplicate" && (await items.count()) === 1, 6000));
+    await page.evaluate(() => window.next.router.push("/finance/transactions"));
+    await eventually(async () => (await page.getByLabel("Ke kontrole").inputValue()) === "", 6000);
     check(`transakce ${label}: první stránka (50)`, await eventually(async () => (await items.count()) === 50, 6000), String(await items.count()));
     await page.getByRole("button", { name: "Načíst další" }).click();
     check(`transakce ${label}: Načíst další doplní zbytek`, await eventually(async () => (await items.count()) === 62, 4000)
