@@ -79,6 +79,19 @@ def test_month_boundary_follows_prague_day(db):
     assert overview.month_overview(db, date(2026, 11, 1), today=TODAY)["previous"]["expenses_minor"] == 5000
 
 
+def test_rows_without_category_count_as_income_and_expenses(db):
+    # regrese (review #189): effective_category_id NULL je nepřevod – součty, rozpad i největší výdaje se shodují
+    db.add(FinanceTransaction(amount=123.45, category="", transaction_type="expense", booked_on=date(2026, 10, 5)))
+    db.add(FinanceTransaction(amount=10.0, category="", transaction_type="income", booked_on=date(2026, 10, 6)))
+    db.commit()
+    assert {t.effective_category_id for t in db.query(FinanceTransaction)} == {None}
+    o = overview.month_overview(db, date(2026, 10, 1), today=TODAY)
+    assert (o["totals"]["income_minor"], o["totals"]["expenses_minor"], o["totals"]["count"]) == (1000, 12345, 2)
+    assert sum(c["amount_minor"] for c in o["by_category"]) == o["totals"]["expenses_minor"]
+    assert [x["amount_minor"] for x in o["largest_expenses"]] == [-12345]
+    assert overview.month_totals(db, date(2026, 10, 1))["expenses_minor"] == 12345
+
+
 def test_top_five_categories_plus_other_rolls_children_up(db, account):
     keys = ["housing", "food", "restaurants", "transport", "shopping", "health", "entertainment"]
     rows = [row("2026-10-%02d" % (i + 1), "-%d.00" % (100 * (i + 1)), str(i + 1), f"Obchod{i}") for i in range(7)]

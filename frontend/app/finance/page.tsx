@@ -2,7 +2,7 @@
 
 import { HudCore } from "@/components/jarvis/HudCore";
 import { financeCore } from "@/lib/hudModules";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
 import {
   Button,
@@ -23,7 +23,7 @@ import {
   StatGrid,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
-import { MonthOverview } from "@/modules/finance/MonthOverview";
+import { MonthOverview, type MonthOverviewHandle } from "@/modules/finance/MonthOverview";
 import { financeCategoryLabel } from "@/lib/labels";
 import { apiJson, jsonBody } from "@/lib/api";
 import { formatCzkExact, formatDate, formatSigned, plural } from "@/lib/format";
@@ -93,8 +93,11 @@ export default function FinancePage() {
   const refreshFailed = !loadFailed && Boolean(summary.error || txs.error);
   const refreshing = summary.refreshing || txs.refreshing;
 
+  // MRK-66: po zápisu (přidání/smazání) i měsíční přehled – ten má vlastní resource a vybraný měsíc
+  const overviewRef = useRef<MonthOverviewHandle>(null);
+
   async function loadData() {
-    await Promise.all([summary.reload(), txs.reload()]);
+    await Promise.all([summary.reload(), txs.reload(), overviewRef.current?.reload()]);
   }
 
   function openForm(type: "income" | "expense") {
@@ -285,7 +288,7 @@ export default function FinancePage() {
           </section>
 
           {/* MRK-66: měsíc z ledgeru (bez převodů a zrušených řádků) */}
-          <MonthOverview />
+          <MonthOverview ref={overviewRef} />
 
           <PageSection
             labelledBy="finance-transactions"

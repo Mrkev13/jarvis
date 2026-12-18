@@ -2,7 +2,7 @@
 
 // MRK-66: měsíční přehled Financí nad ledgerem – deterministická čísla z GET /finance/overview, žádné rady.
 import Link from "next/link";
-import { useState } from "react";
+import { useImperativeHandle, useState } from "react";
 
 import { Button, Card, ErrorState, LoadingState, MetricCard, PageSection, StatGrid, TextLink } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
@@ -10,10 +10,15 @@ import { formatDate } from "@/lib/format";
 import { formatMinor } from "./ledgerLib";
 import { barPercent, categoryHref, differenceText, monthLabel, overviewPath, shiftMonth, type MonthOverview as Overview } from "./overviewLib";
 
-export function MonthOverview() {
+export type MonthOverviewHandle = { reload: () => Promise<void> };
+
+/** `ref.reload()` = načíst znovu po zápisu na stránce (přidání/smazání transakce), vybraný měsíc zůstává. */
+export function MonthOverview({ ref }: { ref?: React.Ref<MonthOverviewHandle> }) {
   const [month, setMonth] = useState<string | null>(null); // null = aktuální měsíc (podle serveru, Praha)
   const res = useApiResource<Overview>(overviewPath(month));
   const o = res.data;
+  const { reload } = res;
+  useImperativeHandle(ref, () => ({ reload }), [reload]);
 
   return (
     <PageSection

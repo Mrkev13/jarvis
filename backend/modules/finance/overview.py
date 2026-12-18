@@ -59,7 +59,9 @@ def _active():
 
 def _totals(db: Session, start: date, end: date, transfers: list[int]) -> dict[str, dict[str, int]]:
     """Součty podle měny: příjmy/výdaje bez převodů + převody zvlášť (výdaje a odchozí převody jako kladná čísla)."""
-    is_transfer = FinanceTransaction.effective_category_id.in_(transfers)
+    # NULL-safe: řádek bez kategorie (NULL) je nepřevod – `NULL IN (…)` i jeho negace by daly NULL a řádek by
+    # vypadl z obou součtů (review #189)
+    is_transfer = func.coalesce(FinanceTransaction.effective_category_id, 0).in_(transfers)
     inflow = FinanceTransaction.direction == "in"
     outflow = FinanceTransaction.direction == "out"
     amount = FinanceTransaction.amount_minor

@@ -4821,11 +4821,24 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   check(`přehled financí ${label}: předchozí měsíc`, await eventually(async () => await page.getByRole("heading", { name: "Přehled · Září 2026" }).isVisible()
     && await page.getByText("V tomhle měsíci žádné výdaje.").isVisible()
     && !(await page.getByRole("button", { name: "Další měsíc" }).isDisabled()), 4000));
+  // regrese (review #189): po přidání i smazání transakce se přehled načte znovu a vybraný měsíc zůstane
+  let overviewLoads = 0;
+  page.on("request", (r) => { if (new URL(r.url()).pathname.endsWith("/finance/overview")) overviewLoads += 1; });
+  await page.getByRole("button", { name: "+ Přidat příjem" }).click();
+  await page.getByLabel("Částka (Kč)").fill("100");
+  await page.getByLabel("Kategorie").fill("Výplata");
+  await page.getByRole("button", { name: "Uložit příjem" }).click();
+  check(`přehled financí ${label}: obnoví se po přidání transakce (měsíc zůstane)`, await eventually(async () => overviewLoads >= 1
+    && await page.getByRole("heading", { name: "Přehled · Září 2026" }).isVisible(), 6000), String(overviewLoads));
+  const before = overviewLoads;
+  await page.getByRole("button", { name: /^Smazat transakci / }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Smazat" }).click();
+  check(`přehled financí ${label}: obnoví se po smazání transakce`, await eventually(async () => overviewLoads > before, 6000), `${before} → ${overviewLoads}`);
   await page.getByRole("button", { name: "Další měsíc" }).click();
   await heading.waitFor({ timeout: 4000 }).catch(() => undefined);
   await page.getByRole("link", { name: /^Nezařazené: \d+$/ }).click();
   check(`přehled financí ${label}: odkaz Nezařazené otevře filtr`, await eventually(async () => page.url().includes("/finance/transactions?review=uncategorized")
-    && (await page.getByLabel("Ke kontrole").inputValue()) === "uncategorized", 6000));
+    && (await page.getByRole("combobox", { name: "Ke kontrole" }).inputValue()) === "uncategorized", 6000));
   check(`přehled financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
