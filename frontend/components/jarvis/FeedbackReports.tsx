@@ -6,9 +6,10 @@ import { Button, Card, CardHeader, EmptyState, ErrorState, LoadingState, StatusB
 import { useApiResource } from "@/hooks/useApiResource";
 import { apiFetch } from "@/lib/api";
 import {
-  FEEDBACK_PATH,
+  applyUpdate,
   FEEDBACK_STATUSES,
   fetchScenario,
+  listPath,
   scenarioFile,
   traceSummary,
   updateReport,
@@ -28,7 +29,8 @@ const TONE: Record<FeedbackStatus, Tone> = { new: "warning", test: "info", resol
  */
 export function FeedbackReports() {
   const [filter, setFilter] = useState<FeedbackStatus>("new");
-  const resource = useApiResource<FeedbackList>(FEEDBACK_PATH);
+  // stav filtruje server (před limitem výpisu); počty v záložkách jsou globální
+  const resource = useApiResource<FeedbackList>(listPath(filter));
   const list = resource.data;
 
   if (resource.status === "loading" && !list) return <LoadingState lines={3} label="Načítám nahlášené odpovědi…" />;
@@ -37,13 +39,9 @@ export function FeedbackReports() {
   }
   if (!list) return null;
 
+  // při přepnutí záložky může chvíli zůstat výpis předchozího stavu – ukazuj jen odpovídající položky
   const shown = list.reports.filter((r) => r.status === filter);
-  const replace = (report: FeedbackReport) => {
-    const reports = list.reports.map((r) => (r.id === report.id ? report : r));
-    const counts = { new: 0, test: 0, resolved: 0 } as Record<FeedbackStatus, number>;
-    for (const r of reports) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    resource.setData({ ...list, reports, counts });
-  };
+  const replace = (report: FeedbackReport) => resource.setData(applyUpdate(list, filter, report));
 
   return (
     <div className="space-y-3">
@@ -59,7 +57,9 @@ export function FeedbackReports() {
         onChange={setFilter}
       />
       <div role="tabpanel" id="ai-feedback-panel" aria-labelledby={`ai-feedback-${filter}`}>
-        {shown.length === 0 ? (
+        {shown.length === 0 && resource.status === "loading" ? (
+          <LoadingState lines={2} label="Načítám nahlášené odpovědi…" />
+        ) : shown.length === 0 ? (
           <Card>
             <EmptyState>
               <span className="block text-sm text-ink-muted">

@@ -245,7 +245,9 @@ export function handleAi(req, url, body, respond) {
   if (p === "/ai/feedback" && req.method === "GET") {
     const counts = { new: 0, test: 0, resolved: 0 };
     for (const f of feedback) counts[f.status] += 1;
-    respond(200, { reports: feedback.slice().reverse().map(reportOf), counts, tools: TOOLS }, 200);
+    const only = url.searchParams.get("status");
+    const rows = feedback.filter((f) => !only || f.status === only);
+    respond(200, { reports: rows.slice().reverse().map(reportOf), counts, tools: TOOLS }, 200);
     return true;
   }
   const fbItem = /^\/ai\/feedback\/(\d+)(\/scenario)?$/.exec(p);

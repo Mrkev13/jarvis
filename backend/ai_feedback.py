@@ -88,7 +88,13 @@ def _load(raw: str | None) -> dict | None:
 _SECRET_PATTERNS = (
     re.compile(r"\b(?:sk|gsk|ghp|gho|ghs|github_pat|xox[abprs]|glpat)[-_][A-Za-z0-9_\-]{8,}"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}", re.IGNORECASE),
-    re.compile(r"\b(?:heslo|password|passwd|pwd|token|secret|api[_ -]?key|klíč)\s*[:=]\s*\S+", re.IGNORECASE),
+    # název credentials (i jako část klíče: access_token, client_secret, apiKey), volitelně v uvozovkách jako v JSON/YAML,
+    # pak `:`/`=` a hodnota – uvozovaná (i s mezerami) nebo do mezery/čárky/závorky. MRK-168 review: JSON `{"password": "…"}`.
+    re.compile(
+        r"""["']?[A-Za-z0-9_\-]*(?:heslo|hesla|password|passwd|pwd|token|secret|api[_ -]?key|apikey|klíč|credentials?)"""
+        r"""[A-Za-z0-9_\-]*["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}\]]+)""",
+        re.IGNORECASE,
+    ),
     re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"),  # dlouhé náhodné řetězce (klíče, hashe)
 )
 

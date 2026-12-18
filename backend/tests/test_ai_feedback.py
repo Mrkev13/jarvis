@@ -112,6 +112,40 @@ def test_secrets_are_masked_before_storing(client):
     assert fb.REDACTED in body["question"] and fb.REDACTED in body["answer"] and fb.REDACTED in body["note"]
 
 
+def test_json_credentials_are_masked_in_report_and_scenario(client):
+    """Regrese z review MRK-168: uvozované klíče v JSON/YAML (`{"password": "…"}`) i krátké hodnoty."""
+    _, mid = _conversation(client, question='nastav připomínku, config {"password": "syntheticOnly123"}',
+                           answer="Použiju {'client_secret': 'synthetic only 789'} a api_key=syntheticK1")
+    body = client.post("/ai/feedback", json={"message_id": mid,
+                                              "note": '{"token":"syntheticOnly456", "access_token": "x1"}'}).json()
+    rid = body["id"]
+    client.patch(f"/ai/feedback/{rid}", json={"expected_tools": ["add_reminder"]})
+    scenario = client.get(f"/ai/feedback/{rid}/scenario").json()
+    for stored in (json.dumps(body, ensure_ascii=False), json.dumps(scenario, ensure_ascii=False)):
+        for secret in ("syntheticOnly123", "synthetic only 789", "syntheticK1", "syntheticOnly456", '"x1"'):
+            assert secret not in stored
+    assert fb.REDACTED in body["question"] and fb.REDACTED in body["answer"] and fb.REDACTED in body["note"]
+    assert fb.redact("kolik mám tokenů a úkolů: 5?", 200) == "kolik mám tokenů a úkolů: 5?", "běžný text beze změny"
+
+
+def test_status_filter_runs_before_the_list_limit(client):
+    """Regrese z review MRK-168: starší nové hlášení za 200 novějšími vyřešenými musí jít načíst podle stavu."""
+    _, mid = _conversation(client)
+    old_id = client.post("/ai/feedback", json={"message_id": mid}).json()["id"]
+    db = client.db()
+    try:
+        db.add_all([AiFeedbackReport(question="q", answer="a", status="resolved") for _ in range(205)])
+        db.commit()
+    finally:
+        db.close()
+    everything = client.get("/ai/feedback").json()
+    assert everything["counts"] == {"new": 1, "test": 0, "resolved": 205}
+    assert old_id not in [r["id"] for r in everything["reports"]], "globální výpis je omezený"
+    only_new = client.get("/ai/feedback?status=new").json()
+    assert [r["id"] for r in only_new["reports"]] == [old_id]
+    assert only_new["counts"] == everything["counts"], "počty jsou vždy globální"
+
+
 def test_finance_question_is_stored_without_text_and_cannot_become_a_scenario(client):
     finance_trace = {**TRACE, "route": {**TRACE["route"], "areas": ["finance"], "tools": []}}
     _, mid = _conversation(client, question="kolik jsem utratil za jídlo?", answer="Finance nevidím.",

@@ -37,6 +37,27 @@ export type FeedbackReport = {
 
 export type FeedbackList = { reports: FeedbackReport[]; counts: Record<FeedbackStatus, number>; tools: string[] };
 
+/** Přehled načítá jen jeden stav – filtr běží na serveru před limitem výpisu (MRK-168 review). */
+export function listPath(status: FeedbackStatus): string {
+  return `${FEEDBACK_PATH}?status=${encodeURIComponent(status)}`;
+}
+
+/**
+ * Promítne uložené nahlášení do načteného výpisu jednoho stavu: když stav změnil, zmizí z výpisu a počty se posunou
+ * (počty jsou globální ze serveru, nepřepočítávají se z omezeného výpisu).
+ */
+export function applyUpdate(list: FeedbackList, shown: FeedbackStatus, report: FeedbackReport): FeedbackList {
+  const prev = list.reports.find((r) => r.id === report.id);
+  const counts = { ...list.counts };
+  if (prev && prev.status !== report.status) {
+    counts[prev.status] = Math.max(0, (counts[prev.status] ?? 0) - 1);
+    counts[report.status] = (counts[report.status] ?? 0) + 1;
+  }
+  const reports =
+    report.status === shown ? list.reports.map((r) => (r.id === report.id ? report : r)) : list.reports.filter((r) => r.id !== report.id);
+  return { ...list, reports, counts };
+}
+
 const ERRORS: Record<string, string> = {
   already_reported: "Tahle odpověď už je nahlášená.",
   message_not_found: "Odpověď už neexistuje – načti konverzaci znovu.",

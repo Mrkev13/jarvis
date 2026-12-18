@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { feedbackError, fetchScenario, reportAnswer, scenarioFile, traceSummary, updateReport } from "./aiFeedback.ts";
+import { applyUpdate, feedbackError, fetchScenario, listPath, reportAnswer, scenarioFile, traceSummary, updateReport } from "./aiFeedback.ts";
 
 test("report sends message id and trimmed note; errors map to safe text", async () => {
   const seen = [];
@@ -59,4 +59,19 @@ test("trace summary is readable", () => {
   ]);
   assert.match(traceSummary(null)[0], /chybí/);
   assert.match(traceSummary({ path: "planner" })[0], /Planner/);
+});
+
+test("overview loads one status from the server and keeps global counts on update", () => {
+  assert.equal(listPath("new"), "/ai/feedback?status=new");
+  const list = {
+    reports: [{ id: 1, status: "new" }, { id: 2, status: "new" }],
+    counts: { new: 2, test: 0, resolved: 205 },
+    tools: [],
+  };
+  const moved = applyUpdate(list, "new", { id: 1, status: "resolved" });
+  assert.deepEqual(moved.reports.map((r) => r.id), [2], "změněný stav zmizí z výpisu");
+  assert.deepEqual(moved.counts, { new: 1, test: 0, resolved: 206 }, "počty z serveru se jen posunou");
+  const same = applyUpdate(list, "new", { id: 2, status: "new", note: "x" });
+  assert.equal(same.reports[1].note, "x");
+  assert.deepEqual(same.counts, list.counts);
 });
