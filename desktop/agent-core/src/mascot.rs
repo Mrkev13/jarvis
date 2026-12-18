@@ -3,7 +3,8 @@
 
 use serde::Serialize;
 
-use crate::agent::AgentState;
+use crate::agent::{AgentState, PowerAction};
+use crate::events::Tone;
 use crate::personality::Personality;
 
 /// Jak dlouho po události (příkaz, replay) se ukazuje bublina.
@@ -50,7 +51,26 @@ fn cut(text: &str, max: usize) -> String {
     }
 }
 
-/// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak ranní pozdrav, jinak klid.
+/// MRK-181: časovač vypnutí/uspání v posledních sekundách – drak zívne a lehne si.
+pub const YAWN_BEFORE: u64 = 30;
+
+/// MRK-181: je bublina volná pro další událost z Hubu? (žádný čerstvý příkaz, časovač, aktualizace, pozdrav ani
+/// jiná událost). Ve hře / na celé obrazovce rozhoduje volající – drak je tam schovaný.
+pub fn bubble_free(state: &AgentState, now_unix: u64) -> bool {
+    let recent = state
+        .recent
+        .front()
+        .is_some_and(|r| now_unix.saturating_sub(r.at_unix) <= BUBBLE_SECONDS);
+    let greeting = state
+        .greeting
+        .as_ref()
+        .is_some_and(|(_, at)| now_unix.saturating_sub(*at) <= GREETING_SECONDS);
+    let notice = state.notice.as_ref().is_some_and(|n| n.fresh(now_unix));
+    !recent && state.pending_power.is_none() && state.updating.is_none() && !greeting && !notice
+}
+
+/// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak událost z Hubu,
+/// pak ranní pozdrav, jinak klid.
 pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> MascotView {
     let (mood, bubble, title) = mood_view(state, paired, paused, now_unix);
     MascotView {
@@ -102,8 +122,11 @@ fn mood_view(
         } else {
             format!("{secs} s")
         };
+        // MRK-181: těsně před vypnutím / uspáním zívne a lehne si (klip usínání), bublina dál odpočítává
+        let yawn =
+            secs <= YAWN_BEFORE && matches!(action, PowerAction::Shutdown | PowerAction::Sleep);
         return (
-            Mood::Thinking,
+            if yawn { Mood::Sleep } else { Mood::Thinking },
             Some(format!("{} za {when}", action.label())),
             "Jarvis – běží časovač napájení".into(),
         );
@@ -114,6 +137,14 @@ fn mood_view(
             Some(crate::update::installing_label(version)),
             "Jarvis – aktualizace".into(),
         );
+    }
+    if let Some(n) = state.notice.as_ref().filter(|n| n.fresh(now_unix)) {
+        let mood = match n.tone {
+            Tone::Joy => Mood::Success,
+            Tone::Alert => Mood::Warning,
+            Tone::Calm => Mood::Idle,
+        };
+        return (mood, Some(short(&n.text)), "Jarvis – z Hubu".into());
     }
     let greeting = state
         .greeting
@@ -287,5 +318,76 @@ mod tests {
         assert_eq!(v.mood, Mood::Thinking);
         assert_eq!(v.bubble.as_deref(), Some("Aktualizuji se na verzi 0.2.7…"));
         assert_eq!(v.title, "Jarvis – aktualizace");
+    }
+
+    fn notice(tone: Tone, at: u64) -> crate::events::Notice {
+        crate::events::Notice {
+            id: "x".into(),
+            text: "Za 5 min: Schůzka".into(),
+            tone,
+            at,
+        }
+    }
+
+    #[test]
+    fn hub_notice_shows_with_tone_then_fades() {
+        let mut st = connected();
+        st.notice = Some(notice(Tone::Alert, 100));
+        let v = view(&st, true, false, 105);
+        assert_eq!(
+            (v.mood, v.bubble.as_deref()),
+            (Mood::Warning, Some("Za 5 min: Schůzka"))
+        );
+        assert!(!bubble_free(&st, 105), "bublina je obsazená");
+        st.notice = Some(notice(Tone::Joy, 100));
+        assert_eq!(view(&st, true, false, 101).mood, Mood::Success);
+        st.notice = Some(notice(Tone::Calm, 100));
+        assert_eq!(view(&st, true, false, 101).mood, Mood::Idle);
+        let later = 100 + crate::events::SHOW_SECONDS;
+        assert_eq!(view(&st, true, false, later).bubble, None);
+        assert!(bubble_free(&st, later));
+        // čerstvý příkaz má přednost a zároveň blokuje další událost
+        st.notice = Some(notice(Tone::Calm, 100));
+        st.recent.push_front(event(true, 100));
+        assert_eq!(
+            view(&st, true, false, 101).bubble.as_deref(),
+            Some("Spuštěno")
+        );
+        assert!(!bubble_free(&st, 101));
+    }
+
+    #[test]
+    fn bubble_busy_with_timer_update_or_greeting() {
+        let mut st = connected();
+        assert!(bubble_free(&st, 0));
+        st.greeting = Some(("Dobré ráno".into(), 0));
+        assert!(!bubble_free(&st, GREETING_SECONDS));
+        assert!(bubble_free(&st, GREETING_SECONDS + 1));
+        st.pending_power = Some((PowerAction::Lock, 60));
+        assert!(!bubble_free(&st, 1000));
+        st.pending_power = None;
+        st.updating = Some("0.2.0".into());
+        assert!(!bubble_free(&st, 1000));
+    }
+
+    #[test]
+    fn yawns_right_before_shutdown_or_sleep() {
+        let mut st = connected();
+        st.pending_power = Some((PowerAction::Shutdown, YAWN_BEFORE + 1));
+        assert_eq!(view(&st, true, false, 0).mood, Mood::Thinking);
+        st.pending_power = Some((PowerAction::Shutdown, YAWN_BEFORE));
+        let v = view(&st, true, false, 0);
+        assert_eq!(
+            (v.mood, v.bubble.as_deref()),
+            (Mood::Sleep, Some("Vypnutí za 30 s"))
+        );
+        st.pending_power = Some((PowerAction::Sleep, 5));
+        assert_eq!(view(&st, true, false, 0).mood, Mood::Sleep);
+        st.pending_power = Some((PowerAction::Lock, 5));
+        assert_eq!(
+            view(&st, true, false, 0).mood,
+            Mood::Thinking,
+            "zamknutí není spánek"
+        );
     }
 }

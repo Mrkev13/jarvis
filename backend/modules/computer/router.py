@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 import database
 import device_greeting_bridge
+import device_mascot_bridge
 import jarvis_personality
 import device_replay_bridge
 from auth_service import client_ip
@@ -196,6 +197,16 @@ def agent_greeting(token: str = Depends(require_device)):
     def go(db):
         _device(db, token)
         return device_greeting_bridge.greeting(db)
+    return _run(go)
+
+
+@agent_router.get("/events")
+def agent_events(token: str = Depends(require_device)):
+    """MRK-181: krátké události pro draka (termíny, návyky, M-ko, čas ve hrách, provoz). Bez stavu – agent si
+    pamatuje, co už ukázal. Deterministicky, bez AI a bez Financí."""
+    def go(db):
+        _device(db, token)
+        return device_mascot_bridge.events(db)
     return _run(go)
 
 

@@ -63,6 +63,9 @@ pub struct AgentConfig {
     /// MRK-185: poslední známý profil osobnosti z Hubu – drak podle něj žije i bez spojení
     #[serde(default)]
     pub personality: Option<CachedPersonality>,
+    /// MRK-181: id událostí z Hubu, které drak už ukázal (každou jen jednou, i přes restart)
+    #[serde(default)]
+    pub seen_events: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -86,6 +89,7 @@ impl Default for AgentConfig {
             auto_update: true,
             resume_hidden: false,
             personality: None,
+            seen_events: Vec::new(),
         }
     }
 }

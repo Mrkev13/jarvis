@@ -175,6 +175,19 @@ impl crate::personality::PersonalityApi for HttpHub {
     }
 }
 
+impl crate::events::EventsApi for HttpHub {
+    fn events(&self) -> Result<crate::events::EventsResponse, ApiError> {
+        let resp = self
+            .agent
+            .get(&format!("{}/device/agent/events", self.base))
+            .set("Authorization", &self.auth())
+            .call()
+            .map_err(map_err)?;
+        resp.into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+}
+
 impl GreetingApi for HttpHub {
     fn greeting(&self) -> Result<Greeting, ApiError> {
         let resp = self
