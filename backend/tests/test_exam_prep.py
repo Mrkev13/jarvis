@@ -85,6 +85,15 @@ class PlannerTest(unittest.TestCase):
                            used_hours={d(9): 1.5})
         self.assertEqual([b.day for b in plan.blocks], [d(10), d(10)], "0,5 h zbytku na celý blok nestačí")
         self.assertEqual(plan.shortfall_hours, 1)
+        # Codex #179: kratší poslední blok se vejde do zbytku dne (0,5 h volna po 1,5 h splněných)
+        plan = plan_blocks(first_day=d(9), exam_date=d(10), hours=0.5, max_per_day=2, block_hours=1,
+                           used_hours={d(9): 1.5})
+        self.assertEqual([(b.day, b.hours) for b in plan.blocks], [(d(9), 0.5)])
+        self.assertEqual(plan.shortfall_hours, 0)
+        plan = plan_blocks(first_day=d(9), exam_date=d(11), hours=2.5, max_per_day=2, block_hours=1,
+                           used_hours={d(9): 1.5, d(10): 1})
+        self.assertEqual([(b.day, b.hours) for b in plan.blocks], [(d(9), 0.5), (d(10), 1)])
+        self.assertEqual(plan.shortfall_hours, 1, "celý blok se nevejde nikam, kratší ano")
         for used in ({}, {d(9): 0.0}):  # bez splněných bloků beze změny
             self.assertEqual(plan_blocks(first_day=d(1), exam_date=d(11), hours=12, max_per_day=3, block_hours=1,
                                          used_hours=used),
@@ -281,6 +290,18 @@ class ExamPrepApiTest(unittest.TestCase):
         for b in data["blocks"]:
             per_day[b["day"]] = per_day.get(b["day"], 0) + b["hours"]
         self.assertLessEqual(max(per_day.values()), 2, per_day)
+
+    def test_replan_short_last_block_fits_partial_day(self):
+        """Codex #179: zkouška zítra, dnes 1,5 h splněno při max 2 h → zbylá 0,5 h jde do dneška."""
+        self.now = datetime(2026, 11, 14, 8, 0)  # sobota, zkouška zítra (15. 11.)
+        self.setup_prep(hours_needed=1.5, block_hours=0.5)
+        blocks = self.apply()["blocks"]
+        self.assertEqual([b["day"] for b in blocks], ["2026-11-14"] * 3)
+        for b in blocks:
+            self.client.post(f"/school/exam-prep/blocks/{b['id']}/complete")
+        prop = self.setup_prep(hours_needed=2, block_hours=1)["proposal"]
+        self.assertEqual([(b["day"], b["hours"]) for b in prop["blocks"]], [("2026-11-14", 0.5)])
+        self.assertEqual((prop["shortfall_hours"], prop["remaining_hours"]), (0, 0.5))
 
     def test_replan_to_zero_removes_unfinished_rest(self):
         """Codex #179: požadavek snížený na odučené hodiny → potvrzení odebere nesplněný zbytek, splněné zůstanou."""

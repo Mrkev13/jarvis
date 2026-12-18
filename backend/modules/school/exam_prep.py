@@ -103,12 +103,30 @@ def plan_blocks(*, first_day: date, exam_date: date, hours: float, max_per_day: 
     caps = [full if used_hours.get(day, 0) <= EPS
             else max(0, math.floor((max_per_day - used_hours[day]) / block_hours + EPS)) for day in days]
     fit = min(n, sum(caps))
-    sizes = sizes[:fit]
-    shortfall = _round(hours - sum(sizes))
+    counts = _spread(caps, fit)
+    ordered = [day for day, c in zip(days, counts) for _ in range(c)]
+    placed = list(zip(ordered, sizes))  # prvních `fit` bloků (kratší poslední jen když se vešly všechny)
+    short = sizes[-1] if sizes[-1] < block_hours - EPS else None
+    if fit < n and short is not None:
+        # kratší poslední blok se vejde i do zbytku dne, kam se celý blok nevejde (Codex #179: 0,5 h volna
+        # po 1,5 h splněných při max 2 h) – na nejpozdější takový den
+        left = [max_per_day - used_hours.get(day, 0) - c * block_hours for day, c in zip(days, counts)]
+        room = [i for i, x in enumerate(left) if x >= short - EPS]
+        if room:
+            placed = sorted(placed + [(days[room[-1]], short)], key=lambda p: p[0])
+    shortfall = _round(hours - sum(size for _, size in placed))
+    topics = [t for t in topics if t]
+    blocks = tuple(PlannedBlock(day, _round(size), _topic(topics, i, len(placed)))
+                   for i, (day, size) in enumerate(placed))
+    return Plan(blocks, shortfall, len(days))
+
+
+def _spread(caps: list[int], fit: int) -> list[int]:
+    """Kolik z `fit` bloků připadne na který den. Nejnižší „hladina“ L, do které se bloky vejdou; pod ní má každý
+    den min(kapacita, L-1) bloků, zbytek rovnoměrně přes dny, které unesou L-tý blok
+    (při stejných kapacitách = q/den + r rozprostřených)."""
     if not fit:
-        return Plan((), shortfall, len(days))
-    # nejnižší „hladina“ L, do které se bloky vejdou; pod ní má každý den min(kapacita, L-1) bloků,
-    # zbytek rovnoměrně přes dny, které unesou L-tý blok (při stejných kapacitách = q/den + r rozprostřených)
+        return [0] * len(caps)
     level = 1
     while sum(min(c, level) for c in caps) < fit:
         level += 1
@@ -117,11 +135,7 @@ def plan_blocks(*, first_day: date, exam_date: date, hours: float, max_per_day: 
     r = fit - sum(counts)
     for k in range(r):
         counts[eligible[((2 * k + 1) * len(eligible)) // (2 * r)]] += 1
-    ordered = [day for day, c in zip(days, counts) for _ in range(c)]
-    topics = [t for t in topics if t]
-    blocks = tuple(PlannedBlock(day, _round(size), _topic(topics, i, fit))
-                   for i, (day, size) in enumerate(zip(ordered, sizes)))
-    return Plan(blocks, shortfall, len(days))
+    return counts
 
 
 def blocks_cz(n: int) -> str:
