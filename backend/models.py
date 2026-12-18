@@ -175,6 +175,7 @@ class FinanceTransaction(Base):
     category_source = Column(String(20))  # legacy / manual / rule / none
     override_category_id = Column(Integer, ForeignKey("finance_categories.id", ondelete="RESTRICT"))
     effective_category_id = Column(Integer, ForeignKey("finance_categories.id", ondelete="RESTRICT"))
+    rule_id = Column(Integer, ForeignKey("finance_rules.id", ondelete="RESTRICT"))  # MRK-65: pravidlo systémové kategorie
     # --- vazby a stavy ---
     transfer_link_id = Column(Integer, ForeignKey("finance_transactions.id", ondelete="RESTRICT"))
     review_flag = Column(Boolean, nullable=False, default=False)

@@ -49,12 +49,17 @@ IMPORTED_FIELDS = ("booked_on", "value_on", "amount_minor", "currency", "counter
                    "counterparty_account_masked", "counterparty_account_hash", "vs", "ks", "ss", "description")
 _KEEP_CATEGORY_SOURCES = frozenset({"manual", "legacy"})
 
-# Kategorizace při importu: (db, řádek, id účtu) → id kategorie nebo None (= Nezařazeno). Pravidla dodá MRK-65.
-Categorizer = Callable[[Session, NormalizedRow, int], "int | None"]
+# Kategorizace při importu: (db, řádek, id účtu) → (id kategorie, id pravidla) nebo None (= Nezařazeno).
+# Výchozí = aktivní pravidla (MRK-65, `modules/finance/rules.py`); starší tvar „jen id kategorie“ se přijme taky.
+Categorizer = Callable[[Session, NormalizedRow, int], "tuple[int, int | None] | int | None"]
 
 
-def _no_category(db: Session, row: NormalizedRow, account_id: int) -> int | None:
-    return None
+def _categorized(result) -> tuple[int | None, int | None]:
+    if result is None:
+        return None, None
+    if isinstance(result, tuple):
+        return result[0], result[1]
+    return result, None
 
 
 @dataclass
@@ -334,8 +339,9 @@ def _close(db: Session, imp: FinanceImport, status: str, now: datetime) -> None:
 
 
 def _new_transaction(db: Session, imp: FinanceImport, adapter: ImportAdapter, row: NormalizedRow, key: str, fp: str,
-                     review: bool, category_id: int | None) -> FinanceTransaction:
+                     review: bool, categorized) -> FinanceTransaction:
     connection = db.connection()
+    category_id, rule_id = _categorized(categorized)
     system = category_id or builtin_category_id(connection, "uncategorized")
     values = _imported_values(row)
     tx = FinanceTransaction(
@@ -343,6 +349,7 @@ def _new_transaction(db: Session, imp: FinanceImport, adapter: ImportAdapter, ro
         transaction_type="income" if row.direction == "in" else "expense", amount=minor_to_legacy(row.amount_minor),
         txn_key=key, fingerprint=fp, review_flag=review, extra=_safe_extra(adapter, row),
         system_category_id=system, effective_category_id=system, category_source="rule" if category_id else "none",
+        rule_id=rule_id if category_id else None,
         category=category_name(connection, system) or "Nezařazeno", **values)
     tx.search_text = search_text_of(values["description"], row.counterparty_name, tx.category)
     db.add(tx)
@@ -360,9 +367,13 @@ def _apply_correction(db: Session, imp: FinanceImport, tx_id: int, row: Normaliz
         setattr(tx, k, v)
     tx.direction, tx.fingerprint, tx.import_id = row.direction, fp, imp.id
     tx.transaction_type = "income" if row.direction == "in" else "expense"
-    if tx.category_source not in _KEEP_CATEGORY_SOURCES:  # ruční volba uživatele se nikdy nepřepíše
-        system = categorize(db, row, imp.account_id) or builtin_category_id(db.connection(), "uncategorized")
+    if tx.category_source not in _KEEP_CATEGORY_SOURCES and tx.override_category_id is None:
+        # ruční volba uživatele se nikdy nepřepíše; opravený řádek (jiná data z banky) se zařadí znovu
+        category_id, rule_id = _categorized(categorize(db, row, imp.account_id))
+        system = category_id or builtin_category_id(db.connection(), "uncategorized")
         tx.system_category_id = tx.effective_category_id = system
+        tx.rule_id = rule_id if category_id else None
+        tx.category_source = "rule" if category_id else "none"
         tx.category = category_name(db.connection(), system) or tx.category
 
 
@@ -370,7 +381,10 @@ def commit_import(db: Session, token: str, *, skip_invalid: bool = False, catego
                   now: datetime | None = None) -> dict:
     """Zapíše náhled atomicky. Neplatné řádky bez `skip_invalid` = nic se nezapíše (soubor zůstane do TTL)."""
     now = now or utc_now()
-    categorize = categorize or _no_category
+    if categorize is None:
+        from modules.finance.rules import RuleCategorizer  # pravidla se načtou jednou na import (MRK-65)
+
+        categorize = RuleCategorizer(db)
     imp = _load_preview(db, token, now)
     path = storage.staged_path(imp.id)
     adapter = REGISTRY.get(imp.adapter)

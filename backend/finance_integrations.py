@@ -14,7 +14,10 @@ from module_contracts import (
 )
 from modules.finance.importing.adapters import register_production_adapters
 from modules.finance.importing import core as import_core
-from modules.finance.router import accounts_router as finance_accounts_router, router as finance_router
+from modules.finance.router import (
+    accounts_router as finance_accounts_router, categories_router as finance_categories_router,
+    ledger_router as finance_ledger_router, router as finance_router, rules_router as finance_rules_router,
+)
 from modules.finance.money import minor_to_decimal
 from modules.finance.service import active_transactions, month_totals_minor, totals_minor
 from text_utils import finance_category_label_cz, format_czk_cz, format_date_cz, format_num_cz, join_parts
@@ -195,7 +198,14 @@ def finance_display(f: dict, ctx: dict, today) -> dict:
 
 INTEGRATIONS = ModuleIntegrations(
     changes=(ChangeSource("finance", areas=frozenset({"finance"}),
-                          from_event=event_changes({"import": "/finance"}, {"finance.import.completed": "Import výpisu"}),
+                          from_event=event_changes(
+                              {"import": "/finance", "transaction": "/finance/transactions?transaction={id}",
+                               "rule": "/finance/settings?tab=rules"},
+                              {"finance.import.completed": "Import výpisu",
+                               "finance.transaction.category_overridden": "Změna kategorie transakce",
+                               "finance.rule.created": "Nové pravidlo Financí",
+                               "finance.rule.updated": "Upravené pravidlo Financí",
+                               "finance.rule.archived": "Archivované pravidlo Financí"}),
                           from_activity=activity_changes({"finance_transaction": "/finance?transaction={id}"}, "/finance")),),
     search=(SearchSource("finance", 60, search_finance),),
     dashboard=(DashboardSection("finance", lambda db, access: get_finance_with_goal(db)),),
@@ -211,6 +221,7 @@ INTEGRATIONS = ModuleIntegrations(
     ),
     quick_add_kinds=(QuickAddKind("finance", parse_finance, finance_tool_call, finance_display),),
     # MRK-62: import výpisů (REST) + hodinový úklid propadlých náhledů a dočasných souborů
-    routers=(finance_router, finance_accounts_router),
+    routers=(finance_router, finance_accounts_router, finance_categories_router, finance_rules_router,
+             finance_ledger_router),  # MRK-65
     hourly=(ScheduledStep("finance import cleanup", import_core.cleanup_expired),),
 )

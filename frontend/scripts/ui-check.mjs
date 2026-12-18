@@ -4696,6 +4696,112 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await fetch(`${MOCK}/__mock/finance/reset`);
 }
 
+// MRK-65 – Finance: transakce (filtry, hledání, stránkování, ruční kategorie, původ kategorie) a nastavení
+// (účty, kategorie, pravidla). Syntetická data z mock-api; desktop + mobil, bez přetečení.
+for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  {
+    const { ctx, page, errors } = await open("/finance/transactions", viewport);
+    const list = page.getByRole("list", { name: "Transakce" });
+    const items = list.locator(":scope > li");
+    // regrese: klientská navigace (Link / router) na stránku s jinými parametry musí převzít filtry z nové adresy
+    await page.evaluate(() => window.next.router.push("/finance/transactions?review=possible_duplicate"));
+    check(`transakce ${label}: filtr z adresy i při klientské navigaci`, await eventually(async () => page.url().endsWith("review=possible_duplicate")
+      && (await page.getByLabel("Ke kontrole").inputValue()) === "possible_duplicate" && (await items.count()) === 1, 6000));
+    await page.evaluate(() => window.next.router.push("/finance/transactions"));
+    await eventually(async () => (await page.getByLabel("Ke kontrole").inputValue()) === "", 6000);
+    check(`transakce ${label}: první stránka (50)`, await eventually(async () => (await items.count()) === 50, 6000), String(await items.count()));
+    await page.getByRole("button", { name: "Načíst další" }).click();
+    check(`transakce ${label}: Načíst další doplní zbytek`, await eventually(async () => (await items.count()) === 62, 4000)
+      && (await page.getByRole("button", { name: "Načíst další" }).count()) === 0);
+    check(`transakce ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    if (label === "desktop") await page.screenshot({ path: `${OUT}finance-transactions-desktop.png` });
+    else await page.screenshot({ path: `${OUT}finance-transactions-mobile.png` });
+
+    await page.getByLabel("Hledat transakce").fill("albert");
+    check(`transakce ${label}: hledání`, await eventually(async () => {
+      const n = await items.count();
+      return n > 0 && n < 62 && (await list.innerText()).includes("ALBERT") && !(await list.innerText()).includes("Kino");
+    }, 4000));
+    await page.getByLabel("Hledat transakce").fill("");
+    await page.getByLabel("Ke kontrole").selectOption("uncategorized");
+    check(`transakce ${label}: filtr Nezařazené`, await eventually(async () => {
+      const n = await items.count();
+      if (n === 0 || n >= 50) return false;
+      const selects = list.locator("select");
+      for (let i = 0; i < Math.min(n, 5); i++) {
+        if ((await selects.nth(i).locator("option:checked").innerText()) !== "Nezařazeno") return false;
+      }
+      return true;
+    }, 4000));
+
+    const first = items.first();
+    await first.locator("select").selectOption({ label: "Zábava" });
+    check(`transakce ${label}: ruční kategorie v řádku`, await eventually(() => first.getByText("ruční").isVisible(), 4000)
+      || await eventually(() => list.getByText("ruční").first().isVisible(), 2000));
+    await page.getByLabel("Ke kontrole").selectOption("");
+    await page.getByRole("button", { name: /ALBERT/ }).first().click();
+    const drawer = page.getByRole("dialog", { name: "Detail transakce" });
+    check(`transakce ${label}: detail ukáže pravidlo jako původ`, await eventually(() => drawer.getByText(/Pravidlo #1 – Albert = potraviny/).isVisible(), 4000));
+    await page.keyboard.press("Escape");
+    const salary = page.getByRole("button", { name: /Zaměstnavatel/ }).first();
+    await salary.click();
+    check(`transakce ${label}: ruční volba v detailu + zrušení`, await eventually(() => drawer.getByText("Ruční volba").isVisible(), 4000)
+      && await (async () => {
+        await drawer.getByRole("button", { name: "Zrušit ruční volbu" }).click();
+        return eventually(() => drawer.getByText(/Nezařazeno – žádné pravidlo/).isVisible(), 4000);
+      })());
+    if (label === "mobil") await page.screenshot({ path: `${OUT}finance-transaction-detail-mobile.png` });
+    await page.keyboard.press("Escape");
+    check(`transakce ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  {
+    // regrese (review #188): na záložku z adresy se jde i klientskou navigací (odkaz z „Co se změnilo“)
+    const { ctx, page, errors } = await open("/finance/transactions", viewport);
+    await page.evaluate(() => window.next.router.push("/finance/settings?tab=rules"));
+    const rulesList = page.getByRole("list", { name: "Pravidla v pořadí, v jakém se použijí" });
+    check(`nastavení financí ${label}: pravidla (klientská navigace)`, await eventually(async () => page.url().endsWith("tab=rules")
+      && (await page.getByRole("tab", { name: "Pravidla" }).getAttribute("aria-selected")) === "true", 6000));
+    check(`nastavení financí ${label}: pravidla`, await eventually(() => rulesList.getByText("Albert = potraviny").isVisible(), 6000));
+    const form = page.getByRole("form", { name: "Nové pravidlo" });
+    await form.getByRole("button", { name: "Přidat pravidlo" }).click();
+    check(`nastavení financí ${label}: validace pravidla`, await form.getByText("Vyplň, podle čeho se má pravidlo řídit.").isVisible()
+      && await form.getByText("Vyber kategorii.").isVisible());
+    await form.getByLabel("Druh pravidla").selectOption("description_contains");
+    await form.getByLabel("Text").fill("DPP");
+    await form.getByLabel("Kategorie").selectOption({ label: "Doprava" });
+    await form.getByLabel("Priorita").fill("10");
+    await form.getByLabel("Částka do (Kč)").fill("100");
+    await form.getByRole("button", { name: "Přidat pravidlo" }).click();
+    const added = rulesList.locator(":scope > li").first();
+    check(`nastavení financí ${label}: nové pravidlo nahoře (nižší priorita)`, await eventually(async () => /\bP10\b/.test(await added.innerText())
+      && (await added.innerText()).includes("Doprava") && (await added.innerText()).includes("do 100"), 4000));
+    await added.getByRole("button", { name: "Archivovat" }).click();
+    check(`nastavení financí ${label}: archivace pravidla`, await eventually(async () => !/\bP10\b/.test(await rulesList.innerText()), 4000));
+    check(`nastavení financí ${label}: bez přetečení (pravidla)`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    if (label === "desktop") await page.screenshot({ path: `${OUT}finance-settings-rules-desktop.png`, fullPage: true });
+    else await page.screenshot({ path: `${OUT}finance-settings-rules-mobile.png`, fullPage: true });
+
+    // změna ?tab na už otevřené stránce (klientská navigace) přepne záložku
+    await page.evaluate(() => window.next.router.push("/finance/settings?tab=categories"));
+    check(`nastavení financí ${label}: změna ?tab na otevřené stránce`, await eventually(async () =>
+      (await page.getByRole("tab", { name: "Kategorie" }).getAttribute("aria-selected")) === "true", 6000));
+    const catForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Přidat kategorii" }) });
+    await catForm.getByLabel("Název").fill("Koníčky");
+    await catForm.getByRole("button", { name: "Přidat kategorii" }).click();
+    check(`nastavení financí ${label}: nová kategorie`, await eventually(() => page.getByRole("region", { name: "Výdaje" }).getByText("Koníčky").isVisible(), 4000));
+    check(`nastavení financí ${label}: vestavěná nejde archivovat`, (await page.getByRole("region", { name: "Výdaje" }).locator("li").filter({ hasText: "Potraviny" }).getByRole("button", { name: "Archivovat" }).count()) === 0);
+    await page.getByRole("tab", { name: "Účty" }).click();
+    check(`nastavení financí ${label}: klik na záložku přepíše ?tab`, await eventually(() => page.url().endsWith("tab=accounts"), 4000));
+    check(`nastavení financí ${label}: účty`, await eventually(() => page.getByRole("list", { name: "Účty" }).getByText("Ruční / hotovost").isVisible(), 4000));
+    check(`nastavení financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    check(`nastavení financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+}
+await fetch(`${MOCK}/__mock/finance/reset`);
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);
