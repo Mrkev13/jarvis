@@ -7,6 +7,8 @@ import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
 import {
   DEFAULT_TRAITS,
   WELCOME_WINDOW,
+  celebrationStep,
+  celebrationVariant,
   clickFollowUp,
   lifeGapFactor,
   lifeGlow,
@@ -16,10 +18,12 @@ import {
   motionWeight,
   normalizeLife,
   normalizeTraits,
+  petEdge,
   pickVariant,
   pointerGesture,
   previewVariant,
   remember,
+  startCelebration,
   trackPointer,
   variantGap,
   welcomeVariant,
@@ -289,6 +293,10 @@ async function start() {
   let track = null; // sledování kurzoru: stojí → naklonění hlavy, pomalý tah → hlazení
   let tiltK = 0;
   let petK = 0;
+  let celebrate = null; // oslava milníku (MRK-191): přežije změnu výrazu, kterou milník sám vyvolá
+  let petting = false; // hystereze hlazení: jedno pohlazení = jedna interakce (MRK-191)
+  // historie interakcí (MRK-191): jen počty a názvy klipů; mascot.js je pošle agentovi
+  const record = (kind, name) => jarvis.dispatchEvent(new CustomEvent("jarvis-record", { detail: { kind, name } }));
   let queued = null; // { name, at } – akce, která přijde hned (náhled po změně profilu, zavrtění po kliknutí)
   let mix = null; // klidová akce smíchaná s klidovou smyčkou: { action, base, start, end, weight }
   let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
@@ -305,6 +313,7 @@ async function start() {
     const base = current;
     action.reset().setEffectiveWeight(0).play();
     mix = { action, base, weight: motionWeight(traits) }; // konec podle času klipu (mixStep), ne hodin
+    record("anim", action.getClip().name);
     jarvis.dataset.action = action.getClip().name; // diagnostika a UI test: co drak právě dělá
   };
   const endMix = () => {
@@ -402,6 +411,18 @@ async function start() {
         mix.base.setEffectiveWeight(1 - k);
       }
     }
+    // oslava milníku: v klidu i v radosti, až nic jiného neběží (reakce, pak oklepání)
+    if (celebrate && !force) {
+      const step = celebrationStep(celebrate, t, mood, !once && !mix, !!s.special.click);
+      celebrate = step.c;
+      if (step.play === "click") {
+        endMix();
+        playOnce(s.special.click, s.actions[mood], t, 0.15);
+      } else if (step.play === "variant") {
+        const a = byName(celebrationVariant(s.variants.map((v) => v.getClip().name)));
+        if (a) playMix(a, t);
+      }
+    }
     // krátké akce jen v klidu, bez kurzoru nad postavičkou a ne při omezeném pohybu (force);
     // výjimka: náhled nové osobnosti a zavrtění po kliknutí (`queued`) – ty si uživatel právě vyvolal
     if (!force && !once && !mix && current === s.actions.idle && mood === "idle") {
@@ -449,6 +470,9 @@ async function start() {
     const ease = force ? 1 : 1 - Math.exp(-dt * 4);
     tiltK += ((gesture === "tilt" ? 1 : 0) - tiltK) * ease;
     petK += ((gesture === "pet" ? 1 : 0) - petK) * ease;
+    const pet = petEdge(petting, petK);
+    petting = pet.petting;
+    if (pet.started) record("pet");
     const purr = 1 + 0.14 * petK * Math.sin(t * 7);
     const dim = mood === "idle" ? lifeGlow(life) : 1; // v noci tlumený reaktor (jen v klidu)
     const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.65 * sleepK) * dim * purr;
@@ -528,6 +552,7 @@ async function start() {
   const still = () => {
     stop();
     queued = null;
+    celebrate = null;
     if (document.hidden) return;
     stillRaf = requestAnimationFrame((now) => {
       stillRaf = 0;
@@ -560,6 +585,13 @@ async function start() {
       const name = clickFollowUp(traits);
       if (name) queued = { name, at: once.end + 0.4 };
     }
+    run();
+  });
+  // milník (MRK-191, mascot.js → jarvis-milestone): radostná reakce a vzácné oklepání; ve spánku a při omezeném pohybu nic
+  // výraz se tu nekontroluje: mascot.js už zapsal novou náladu (milník = „success“), smyčka ji teprve převezme
+  jarvis.addEventListener("jarvis-milestone", () => {
+    if (reduceMotion.matches || document.hidden) return;
+    celebrate = startCelebration(performance.now() / 1000);
     run();
   });
   // osobnost z agenta (mascot.js); po změně profilu v Hubu drak hned předvede typickou akci nového profilu

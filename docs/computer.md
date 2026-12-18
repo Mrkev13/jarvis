@@ -255,6 +255,28 @@ Drak reaguje na to, co agent ví sám o PC – bez nových dat z Hubu a bez AI.
   jen klidný snímek. Stav jde v `mascot_state` jako `life: {daypart, fatigue, away, return_rev}`; logika v
   `desktop/ui/dragon-behavior.js`, testy v `desktop/scripts/dragon/dragon.test.mjs`.
 
+### Historie s drakem (MRK-191)
+
+Drak si pamatuje, jak dlouho jste spolu a jak spolu vycházíte – jen pár souhrnných čísel v nastavení agenta
+(`dragon_history` v `config.json`), nic se neposílá do Hubu ani do AI. Logika: `agent-core/src/history.rs` (testy).
+- **Co se ukládá:** datum prvního spuštění, počet kliknutí a pohlazení (pohlazení = jedno souvislé „hlazení“
+  kurzorem, s hysterezí), kolik minut drak odpočíval v které z 9 oblastí obrazovky (3×3), kolikrát hrál které
+  klidové animace (jen názvy klipů, nejvýš 24) a id už ukázaných milníků (nejvýš 64). Žádný obsah obrazovky,
+  žádné klávesy, žádné časy jednotlivých interakcí.
+- **Milníky:** 100, 500, 1 000, 5 000 a 10 000 interakcí a výročí prvního dne. Drak ukáže radostnou bublinu
+  („Už 100 společných chvilek…“, „Dneska jsme spolu přesně rok!“) a oslaví ji (reakce na klik + vzácné
+  oklepání `Idle_Shake`). Jen když je postavička vidět, bublina je volná a PC není ve hře ani na celé obrazovce –
+  jinak milník počká. Víc milníků najednou (po resetu, dlouhé pauze) = jen ten nejvyšší, ostatní se tiše označí.
+- **Nic se nevynucuje:** za nečinnost se nic neubírá, drak nic nepožaduje a historie nemění žádná oprávnění.
+- **Přehled a reset:** v okně nastavení karta *Drak* (spolu od, interakce, oblíbené místo, nejčastější animace,
+  počet milníků) a tlačítko *Smazat historii draka* (s potvrzením) – dnešek se pak stane novým prvním dnem.
+- Poškozená historie v `config.json` se zahodí (začne od nuly), zbytek nastavení zůstane. Zápis na disk nejvýš
+  jednou za minutu (kliky a hlazení se sčítají v paměti).
+- Agent drží v `mascot_state` `milestone_rev`; `mascot.js` při jeho změně pošle `jarvis-milestone` 3D drakovi a
+  události `jarvis-record` (pohlazení, přehrané animace) předá příkazem `dragon_record`.
+
+Testy: Rust `history::tests` a `config::tests`, `desktop/scripts/dragon/dragon.test.mjs` (oslava, hystereze hlazení).
+
 ### Ranní pozdrav (MRK-163)
 
 Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bublinu s přehledem dne, např.

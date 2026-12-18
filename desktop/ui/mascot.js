@@ -9,6 +9,7 @@ const bubble = document.getElementById("bubble");
 
 let lastPersonality = "";
 let lastLife = "";
+let lastMilestone = null;
 
 async function refresh() {
   try {
@@ -33,6 +34,10 @@ async function refresh() {
       jarvis.dataset.life = l;
       jarvis.dispatchEvent(new CustomEvent("jarvis-life"));
     }
+    // MRK-191: nový milník (bublinu ukazuje agent) → drak oslaví; první načtení stav jen zapamatuje
+    const m = v.milestone_rev || 0;
+    if (lastMilestone !== null && m !== lastMilestone) jarvis.dispatchEvent(new CustomEvent("jarvis-milestone"));
+    lastMilestone = m;
   } catch {
     jarvis.dataset.mood = "warning";
   }
@@ -40,7 +45,11 @@ async function refresh() {
 
 // klik vs. tažení: pohyb o víc než 4 px = přesun okna, jinak otevřít Hub
 // 3D drak na klik krátce zareaguje (událost jarvis-poke čte mascot3d.js, MRK-179)
+// MRK-191: historie interakcí – agent si drží jen počty (klik, pohlazení, přehrané animace)
+const record = (kind, name) => invoke("dragon_record", { kind, name: name ?? null }).catch(() => {});
+jarvis.addEventListener("jarvis-record", (e) => record(e.detail?.kind, e.detail?.name));
 const poke = () => {
+  record("click");
   jarvis.dispatchEvent(new CustomEvent("jarvis-poke"));
   invoke("open_hub").catch(() => {});
 };

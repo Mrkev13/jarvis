@@ -18,8 +18,9 @@ use agent_core::agent::{
 };
 use agent_core::client::{self, HttpHub};
 use agent_core::config::{clean_apps, slugify, AgentConfig, AppEntry};
-use agent_core::events::EventTracker;
+use agent_core::events::{EventTracker, Notice, Tone};
 use agent_core::greeting::GreetingTracker;
+use agent_core::history::{HistorySummary, Interaction, Spot};
 use agent_core::life::{Presence, Step};
 use agent_core::mascot::{self, MascotView};
 use agent_core::personality::{self, PersonalityTracker};
@@ -39,6 +40,8 @@ const KEYRING_USER: &str = "device-token";
 const TRAY_ID: &str = "main";
 const REPLAY_SCAN_EVERY: Duration = Duration::from_secs(20);
 const MASCOT: &str = "mascot";
+/// MRK-191: krok historie draka (minuty odpočinku, milníky, uložení)
+const DRAGON_EVERY: Duration = Duration::from_secs(60);
 
 struct Shared {
     config: Mutex<AgentConfig>,
@@ -57,6 +60,8 @@ struct Shared {
     update_now: AtomicBool,
     /// MRK-180: uživatel se vrátil k PC – agent se hned zeptá na ranní pozdrav (spojí se s přivítáním)
     greet_now: AtomicBool,
+    /// MRK-191: historie draka se mění v paměti (kliky, animace) a ukládá se nejvýš jednou za minutu
+    history_dirty: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +108,22 @@ impl Shared {
         let _session = self.new_session();
         self.update_config(|c| c.paused = paused.unwrap_or(!c.paused))
             .map(|_| ())
+    }
+
+    /// MRK-191: změna historie draka jen v paměti; uloží ji `dragon_tick` (nejvýš jednou za minutu).
+    fn with_history(&self, f: impl FnOnce(&mut agent_core::history::DragonHistory)) {
+        f(&mut lock(&self.config).dragon_history);
+        self.history_dirty.store(true, Ordering::SeqCst);
+    }
+
+    fn flush_history(&self) {
+        if self.history_dirty.swap(false, Ordering::SeqCst) {
+            // zápis pod zámkem: starší kopie nesmí přepsat současnou změnu nastavení
+            let cfg = lock(&self.config);
+            if self.save_config(&cfg).is_err() {
+                self.history_dirty.store(true, Ordering::SeqCst); // zkusí příště
+            }
+        }
     }
 
     fn update_config(&self, f: impl FnOnce(&mut AgentConfig)) -> Result<AgentConfig, String> {
@@ -364,10 +385,15 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
     let mut last_tip = String::new();
     let mut mascot_shown = None;
     let mut presence = Presence::default();
+    let mut next_dragon = Instant::now() + DRAGON_EVERY;
     loop {
         run_due_power(&shared.timer, &exec, &shared.state, Instant::now());
         track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app, &mut mascot_shown);
+        if Instant::now() >= next_dragon {
+            next_dragon = Instant::now() + DRAGON_EVERY;
+            dragon_tick(&shared, &app, mascot_shown == Some(true));
+        }
         let tip = tray_tooltip(&shared, load_token().is_some());
         if tip != last_tip {
             if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -377,6 +403,56 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         }
         thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// MRK-191: jednou za minutu – minuta odpočinku v oblasti obrazovky, kde drak je, milník (jen když je bublina
+/// volná a nic neběží přes celou obrazovku) a uložení historie, pokud se změnila.
+fn dragon_tick(shared: &Shared, app: &AppHandle, visible: bool) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if visible {
+        if let Some(spot) = app.get_webview_window(MASCOT).and_then(|w| mascot_spot(&w)) {
+            shared.with_history(|h| h.record_rest(spot, 1));
+        }
+    }
+    let enabled = lock(&shared.config).mascot_enabled;
+    if enabled
+        && visible
+        && !system::fullscreen_busy()
+        && mascot::bubble_free(&lock(&shared.state), now)
+    {
+        let today = system::local_date();
+        let mut due = None;
+        shared.with_history(|h| due = h.take_milestone(&today));
+        if let Some(m) = due {
+            let mut st = lock(&shared.state);
+            st.notice = Some(Notice {
+                id: m.id,
+                text: m.text,
+                tone: Tone::Joy,
+                at: now,
+            });
+            st.milestone_rev = st.milestone_rev.wrapping_add(1);
+        }
+    }
+    shared.flush_history();
+}
+
+/// Oblast obrazovky podle středu okna postavičky na jejím monitoru.
+fn mascot_spot(w: &WebviewWindow) -> Option<Spot> {
+    let (pos, size, m) = (
+        w.outer_position().ok()?,
+        w.outer_size().ok()?,
+        w.current_monitor().ok()??,
+    );
+    let center = (
+        pos.x + size.width as i32 / 2,
+        pos.y + size.height as i32 / 2,
+    );
+    let (mp, ms) = (m.position(), m.size());
+    Some(Spot::of(center, (mp.x, mp.y, ms.width, ms.height)))
 }
 
 /// MRK-180: přítomnost u PC (nečinnost vstupu, zamčení) → denní doba, únava a návrat pro draka.
@@ -490,6 +566,8 @@ struct View {
     /// MRK-174
     auto_update: bool,
     update_status: Option<String>,
+    /// MRK-191: přehled historie draka
+    dragon: HistorySummary,
 }
 
 #[tauri::command]
@@ -509,6 +587,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         hub_web_url: cfg.web_url(),
         auto_update: cfg.auto_update,
         update_status: lock(&shared.update_status).clone(),
+        dragon: cfg.dragon_history.summary(&system::local_date()),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -596,6 +675,43 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     mascot::view(&lock(&shared.state), load_token().is_some(), paused, now)
+}
+
+/// MRK-191: postavička hlásí interakci (klik, hlazení) nebo předvedenou animaci. Jen pevné druhy a názvy klipů –
+/// nic jiného se neukládá.
+#[tauri::command]
+fn dragon_record(
+    shared: State<'_, Arc<Shared>>,
+    kind: String,
+    name: Option<String>,
+) -> Result<(), String> {
+    match kind.as_str() {
+        "click" => shared.with_history(|h| h.record(Interaction::Click)),
+        "pet" => shared.with_history(|h| h.record(Interaction::Pet)),
+        "anim" => {
+            let name = name.unwrap_or_default();
+            let mut ok = false;
+            shared.with_history(|h| ok = h.record_animation(&name));
+            if !ok {
+                return Err("Neznámá animace.".into());
+            }
+        }
+        _ => return Err("Neznámý druh záznamu.".into()),
+    }
+    Ok(())
+}
+
+/// MRK-191: smazat historii draka (počty, místa, animace, milníky); dnešek se stane novým prvním dnem.
+#[tauri::command]
+fn reset_dragon_history(shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let today = system::local_date();
+    shared.history_dirty.store(false, Ordering::SeqCst);
+    shared
+        .update_config(|c| {
+            c.dragon_history = Default::default();
+            c.dragon_history.start(&today);
+        })
+        .map(|_| ())
 }
 
 /// MRK-17: klik na postavičku – chat s Jarvisem v Hubu ve výchozím prohlížeči; bez adresy otevře nastavení.
@@ -803,6 +919,9 @@ fn config_path() -> PathBuf {
 fn main() {
     let path = config_path();
     let mut cfg = AgentConfig::load(&path);
+    if cfg.dragon_history.start(&system::local_date()) {
+        let _ = cfg.save(&path); // MRK-191: den prvního spuštění draka
+    }
     if cfg.apps.iter().all(|a| !a.detected) {
         cfg.merge_detected(system::detect_apps()); // první spuštění: najít WoT, Steam, Discord…
         let _ = cfg.save(&path);
@@ -825,6 +944,7 @@ fn main() {
         update_status: Mutex::new(None),
         update_now: AtomicBool::new(false),
         greet_now: AtomicBool::new(false),
+        history_dirty: AtomicBool::new(false),
     });
 
     tauri::Builder::default()
@@ -852,7 +972,9 @@ fn main() {
             open_hub,
             set_mascot,
             set_auto_update,
-            check_update_now
+            check_update_now,
+            dragon_record,
+            reset_dragon_history
         ])
         .setup(move |app| {
             build_tray(app.handle())?;

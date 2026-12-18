@@ -213,6 +213,43 @@ export function welcomeVariant(names) {
   return names[0] ?? null;
 }
 
+/** Oslava milníku (MRK-191): vzácné oklepání, u jiného modelu zavrtění ocasem. */
+export function celebrationVariant(names) {
+  for (const n of ["Idle_Shake", "Idle_TailWag"]) if (names.includes(n)) return n;
+  return null;
+}
+
+/** Jak dlouho oslava milníku počká na volnou chvíli (výraz „přemýšlí“, běžící animace), v s. */
+export const CELEBRATE_WINDOW = 30;
+
+/** Nová oslava milníku: nejdřív radostná reakce, pak vzácná animace. */
+export function startCelebration(t) {
+  return { step: 0, until: t + CELEBRATE_WINDOW };
+}
+
+/**
+ * Krok oslavy milníku (MRK-191). Oslava přežije změnu výrazu – milník sám přepne náladu na „success“.
+ * Hraje se v klidu i v radosti, jen když neběží jiný klip (`free`); spánek, varování a vypršení ji zruší.
+ * Vrací { c, play }: play = "click" (radostná reakce), "variant" (oklepání) nebo null (počkat / konec).
+ */
+export function celebrationStep(c, t, mood, free, hasClick) {
+  if (!c) return { c: null, play: null };
+  if (t > c.until || mood === "sleep" || mood === "warning") return { c: null, play: null };
+  if (!free || (mood !== "idle" && mood !== "success")) return { c, play: null };
+  if (c.step === 0 && hasClick) return { c: { ...c, step: 1 }, play: "click" };
+  return { c: null, play: "variant" };
+}
+
+/**
+ * Hlazení jako jedna interakce (MRK-191): hystereze nad plynulou mírou hlazení `k` (0..1), aby
+ * jedno pohlazení nezapočítalo víckrát. Vrací { petting, started } – `started` jen na náběžné hraně.
+ */
+export function petEdge(petting, k) {
+  if (!petting && k >= 0.6) return { petting: true, started: true };
+  if (petting && k <= 0.1) return { petting: false, started: false };
+  return { petting, started: false };
+}
+
 /**
  * Sledování kurzoru nad drakem. `p` = {x, y} v -1..1 (null = kurzor odešel), `t` v s. Vrací nový stav:
  * kdy se naposledy pohnul (`moved`) a jak dlouho trvá souvislý pomalý tah (`stroke`).

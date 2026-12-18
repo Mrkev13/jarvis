@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::history::DragonHistory;
 use crate::personality::CachedPersonality;
 use crate::protocol::AppRef;
 
@@ -66,6 +67,10 @@ pub struct AgentConfig {
     /// MRK-181: id událostí z Hubu, které drak už ukázal (každou jen jednou, i přes restart)
     #[serde(default)]
     pub seen_events: Vec<String>,
+    /// MRK-191: historie draka (první spuštění, počty interakcí, místo odpočinku, animace, milníky).
+    /// Poškozená data se načtou jako prázdná historie – zbytek nastavení zůstane.
+    #[serde(default, deserialize_with = "crate::history::lenient")]
+    pub dragon_history: DragonHistory,
 }
 
 fn default_true() -> bool {
@@ -90,6 +95,7 @@ impl Default for AgentConfig {
             resume_hidden: false,
             personality: None,
             seen_events: Vec::new(),
+            dragon_history: DragonHistory::default(),
         }
     }
 }
@@ -318,6 +324,22 @@ mod tests {
         assert!(AgentConfig::default().auto_update);
         let old: AgentConfig = serde_json::from_str(r#"{"hub_url": "https://hub"}"#).unwrap();
         assert!(old.auto_update, "nastavení z verze před MRK-174");
+    }
+
+    #[test]
+    fn corrupt_dragon_history_keeps_the_rest_of_the_config() {
+        let cfg: AgentConfig = serde_json::from_str(
+            r#"{"hub_url":"https://hub","device_name":"PC","dragon_history":{"clicks":"many"}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.hub_url, "https://hub");
+        assert_eq!(cfg.dragon_history, DragonHistory::default());
+        let old: AgentConfig = serde_json::from_str(r#"{"hub_url":"https://hub"}"#).unwrap();
+        assert_eq!(
+            old.dragon_history,
+            DragonHistory::default(),
+            "starší nastavení bez historie"
+        );
     }
 
     #[test]

@@ -106,6 +106,11 @@ pub fn fullscreen_busy() -> bool {
     platform::fullscreen_busy()
 }
 
+/// MRK-191: dnešní místní datum `YYYY-MM-DD` (první spuštění a výročí draka).
+pub fn local_date() -> String {
+    platform::local_date()
+}
+
 /// MRK-180: kolik sekund nepřišel vstup z klávesnice ani myši.
 pub fn idle_seconds() -> u64 {
     platform::idle_seconds()
@@ -245,6 +250,15 @@ mod platform {
         false
     }
 
+    pub fn local_date() -> String {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SAFETY: funkce jen vyplní předanou strukturu
+        let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+        unsafe { GetLocalTime(&mut t) };
+        format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+    }
+
     pub fn local_hour() -> Option<u8> {
         use windows_sys::Win32::Foundation::SYSTEMTIME;
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -360,6 +374,15 @@ mod platform {
 
     pub fn local_hour() -> Option<u8> {
         None
+    }
+
+    /// mimo Windows jen pro vývoj: datum v UTC
+    pub fn local_date() -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        agent_core::history::date_from_unix(now)
     }
 
     pub fn open_url(_url: &str) -> Result<(), String> {
