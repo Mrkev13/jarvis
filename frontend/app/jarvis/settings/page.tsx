@@ -29,7 +29,7 @@ export default function JarvisSettingsPage() {
         title="Jarvis"
         subtitle="Konfigurace osobního asistenta – jedna identita pro draka na PC, chat i budoucí hlas."
       />
-      <Tabs id="jarvis-settings" label="Sekce nastavení Jarvise" items={SECTIONS} value={section} onChange={setSection} className="mb-4" />
+      <Tabs id="jarvis-settings" label="Sekce nastavení Jarvise" items={SECTIONS} value={section} onChange={setSection} className="mb-4 max-w-full flex-wrap" />
       <div role="tabpanel" id="jarvis-settings-panel" aria-labelledby={`jarvis-settings-${section}`}>
         {section === "personality" ? (
           <PersonalitySettings />
