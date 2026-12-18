@@ -96,7 +96,7 @@ class MigWorld(World):
         (versions / '0029_attendance_schedule.py').write_text(upgrade)
         b = self.commit('B with migration 0029', head=NEW)
         self.ci_success(b)
-        r = self.update('--check')
+        r = self.update('--prepare')
         assert r.returncode != 0 and 'MIGRATION_HEAD_CHANGED' in out(r), out(r)
         assert (self.state / 'provenance' / f'{b}.json').exists()
         if old_compatible:  # additive migration: the old code also works on the new schema
@@ -234,7 +234,7 @@ def test_missing_provenance_is_refused(m):
 def test_not_a_migration_release_goes_to_the_updater(m):
     b = m.commit('B without migration')
     m.ci_success(b)
-    m.update('--check')
+    m.update('--prepare')
     assert 'NOT_A_MIGRATION_RELEASE' in out(m.mig('--check', b))
 
 
