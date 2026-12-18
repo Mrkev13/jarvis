@@ -4,7 +4,26 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GLTFLoader } from "./vendor/GLTFLoader.js";
 import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
-import { DEFAULT_TRAITS, blend, clickFollowUp, lookGain, motionWeight, normalizeTraits, pickVariant, previewVariant, remember, variantGap } from "./dragon-behavior.js";
+import {
+  DEFAULT_TRAITS,
+  WELCOME_WINDOW,
+  clickFollowUp,
+  lifeGapFactor,
+  lifeGlow,
+  lifeSpeed,
+  lookGain,
+  mixStep,
+  motionWeight,
+  normalizeLife,
+  normalizeTraits,
+  pickVariant,
+  pointerGesture,
+  previewVariant,
+  remember,
+  trackPointer,
+  variantGap,
+  welcomeVariant,
+} from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
@@ -18,6 +37,7 @@ const FPS_SLEEP = 8; // spánek: jen pomalý dech
 const FADE = 0.9; // s – prolnutí postoje při změně stavu
 // MRK-179: v klidu občas krátká akce (rozhlédnutí, protažení, zívnutí…); klipy Idle_* z animations.mjs
 const VARIANT_FADE = 0.5; // s – prolnutí z/do Idle
+const TILT_ROLL = 0.24; // rad – zvědavé naklonění hlavy (MRK-180)
 const VARIANT_SETTLE = 8; // s – po změně výrazu nebo odchodu kurzoru chvíli jen klidně sedí
 // při zívnutí přivře oči: okno (podíl délky klipu) a jak moc
 const SQUINT = { Idle_Yawn: [0.12, 0.78, 0.75], Sleep_Enter: [0.04, 0.46, 0.75], Idle_Stretch: [0.25, 0.7, 0.4] };
@@ -263,6 +283,12 @@ async function start() {
   let history = []; // poslední klidové akce – ochrana před opakováním (MRK-185)
   let traits = DEFAULT_TRAITS; // osobnost z agenta (mascot.js → jarvis-personality); bez ní výchozí
   let personalityRev = null;
+  let life = normalizeLife(null); // denní doba, únava, návrat k PC (mascot.js → jarvis-life, MRK-180)
+  let lifeRev = null;
+  let welcomeUntil = 0; // do kdy má drak po návratu k PC přivítat (čeká, až dosedne do klidu)
+  let track = null; // sledování kurzoru: stojí → naklonění hlavy, pomalý tah → hlazení
+  let tiltK = 0;
+  let petK = 0;
   let queued = null; // { name, at } – akce, která přijde hned (náhled po změně profilu, zavrtění po kliknutí)
   let mix = null; // klidová akce smíchaná s klidovou smyčkou: { action, base, start, end, weight }
   let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
@@ -270,14 +296,15 @@ async function start() {
   let sleepK = 0; // 0 = vzhůru, 1 = spí (tlumené světlo, hlava nesleduje kurzor) – plynule
   const all = () => [...Object.values(s.actions), ...s.variants, ...Object.values(s.special).filter(Boolean)];
   const scheduleVariant = (t, extra = 0) => {
-    nextVariant = t + extra + variantGap(traits); // samostatnost: jak často drak něco udělá sám
+    // samostatnost: jak často drak něco udělá sám; v noci, s únavou a bez uživatele u PC méně často
+    nextVariant = t + extra + variantGap(traits) * lifeGapFactor(life);
   };
   const byName = (name) => s.variants.find((a) => a.getClip().name === name) || null;
   // klidová akce nad klidovou smyčkou: váha podle expresivity, smyčka dál dýchá pod ní (MRK-185)
   const playMix = (action, t) => {
     const base = current;
     action.reset().setEffectiveWeight(0).play();
-    mix = { action, base, start: t, end: t + action.getClip().duration, weight: motionWeight(traits) };
+    mix = { action, base, weight: motionWeight(traits) }; // konec podle času klipu (mixStep), ne hodin
     jarvis.dataset.action = action.getClip().name; // diagnostika a UI test: co drak právě dělá
   };
   const endMix = () => {
@@ -364,11 +391,13 @@ async function start() {
     }
     if (once && (force || t >= once.end)) finishOnce(t, force);
     if (mix) {
-      if (force || t >= mix.end) {
+      // čas klipu, ne hodiny: zpomalený mixer (noc, únava) akci prodlouží, ale dohraje ji celou
+      const step = mixStep(mix.action.time, mix.action.getClip().duration, mix.weight, VARIANT_FADE);
+      if (force || step.done) {
         endMix();
         if (mood === "idle") scheduleVariant(t);
       } else {
-        const k = mix.weight * blend(t - mix.start, mix.end - mix.start, VARIANT_FADE);
+        const k = step.k;
         mix.action.setEffectiveWeight(k);
         mix.base.setEffectiveWeight(1 - k);
       }
@@ -376,6 +405,11 @@ async function start() {
     // krátké akce jen v klidu, bez kurzoru nad postavičkou a ne při omezeném pohybu (force);
     // výjimka: náhled nové osobnosti a zavrtění po kliknutí (`queued`) – ty si uživatel právě vyvolal
     if (!force && !once && !mix && current === s.actions.idle && mood === "idle") {
+      // návrat k PC: zvedne hlavu a zamává křídlem, jakmile po probuzení dosedne do klidu
+      if (welcomeUntil && !queued && s.variants.length) {
+        if (t < welcomeUntil) queued = { name: welcomeVariant(s.variants.map((a) => a.getClip().name)), at: t };
+        welcomeUntil = 0;
+      }
       if (queued) {
         if (t >= queued.at) {
           const a = byName(queued.name);
@@ -388,12 +422,12 @@ async function start() {
       } else if (pointer) {
         nextVariant = Math.max(nextVariant, t + VARIANT_SETTLE);
       } else if (t >= nextVariant && s.variants.length) {
-        const name = pickVariant(s.variants.map((a) => a.getClip().name), traits, history);
+        const name = pickVariant(s.variants.map((a) => a.getClip().name), traits, history, Math.random, life);
         history = remember(history, name);
         playMix(byName(name), t);
       }
     }
-    const busy = pointer || sinceMood < FADE + 0.6 || once || mix;
+    const busy = pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix;
     const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
@@ -402,13 +436,22 @@ async function start() {
     lastT = t;
 
     s.head.quaternion.copy(s.rest.headQ); // klip ji přepíše; bez stopy pro hlavu se natočení nesmí sčítat
+    // únava a noc: klidové pohyby líněji; výrazy a reakce na klik běží vždy plnou rychlostí
+    s.mixer.timeScale = mood === "idle" && !once ? lifeSpeed(life) : 1;
     s.mixer.update(dt);
 
     // světla podle výrazu: plynulý přechod barvy, ve spánku tlumené, při přemýšlení pulz
     color.lerp(target, force ? 1 : 0.12);
     sleepK += ((mood === "sleep" && !pendingEyes && !once ? 1 : 0) - sleepK) * (force ? 1 : 1 - Math.exp(-dt * 1.5));
     const pulse = mood === "thinking" ? 0.5 + 0.5 * Math.sin(t * 5) : 0.5 + 0.5 * Math.sin(t * 2.1);
-    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.65 * sleepK);
+    // kurzor: stojí nad drakem → zvědavě nakloní hlavu, pomalé přejíždění → „hlazení“ (přivře oči, reaktor přede)
+    const gesture = !force && mood === "idle" && !once ? pointerGesture(track, t) : null;
+    const ease = force ? 1 : 1 - Math.exp(-dt * 4);
+    tiltK += ((gesture === "tilt" ? 1 : 0) - tiltK) * ease;
+    petK += ((gesture === "pet" ? 1 : 0) - petK) * ease;
+    const purr = 1 + 0.14 * petK * Math.sin(t * 7);
+    const dim = mood === "idle" ? lifeGlow(life) : 1; // v noci tlumený reaktor (jen v klidu)
+    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.65 * sleepK) * dim * purr;
     s.glow.emissive.copy(color);
     s.glow.emissiveIntensity = GLOW_INTENSITY * level;
     s.signMat.color.copy(color);
@@ -422,7 +465,7 @@ async function start() {
     const gain = lookGain(traits); // zvědavost: jak ochotně hlava sleduje kurzor
     lookX += ((pointer ? pointer.x * gain : 0) - lookX) * (force ? 1 : 0.12);
     lookY += ((pointer ? pointer.y * 0.22 : 0) - lookY) * (force ? 1 : 0.12);
-    look.set(lookY * awake, (HEAD_TO_VIEWER + lookX) * awake, 0);
+    look.set(lookY * awake, (HEAD_TO_VIEWER + lookX) * awake, TILT_ROLL * tiltK * awake);
     s.head.quaternion.multiply(lookQ.setFromEuler(look));
 
     // mrkání (jen otevřené oči): krátké přivření Eye_* na ose Y
@@ -438,6 +481,7 @@ async function start() {
       const x = (shown.time / shown.getClip().duration - sq[0]) / (sq[1] - sq[0]);
       if (x > 0 && x < 1) open = Math.min(open, 1 - sq[2] * Math.sin(x * Math.PI) ** 0.6);
     }
+    open = Math.min(open, 1 - 0.55 * petK); // při hlazení blaženě přivře oči
     for (const e of s.eyes) e.eye.scale.y = open;
 
     s.dots.children.forEach((d, i) => {
@@ -502,6 +546,7 @@ async function start() {
   jarvis.addEventListener("pointermove", (e) => {
     const r = jarvis.getBoundingClientRect();
     pointer = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: ((e.clientY - r.top) / r.height) * 2 - 1 };
+    track = trackPointer(track, pointer, performance.now() / 1000);
   });
   // klik (mascot.js): krátká zvědavá reakce, pak zpět do postoje výrazu; ve spánku a při omezeném pohybu nic
   jarvis.addEventListener("jarvis-poke", () => {
@@ -542,8 +587,27 @@ async function start() {
     if (name) queued = { name, at: performance.now() / 1000 + 0.3 };
     run();
   });
+  // život kolem PC (MRK-180): po návratu k PC jednou přivítá – i když se nejdřív probouzí ze spánku
+  const lifeOf = () => {
+    try {
+      return JSON.parse(jarvis.dataset.life || "null");
+    } catch {
+      return null;
+    }
+  };
+  const applyLife = (greet) => {
+    life = normalizeLife(lifeOf());
+    const returned = lifeRev !== null && life.returnRev !== lifeRev;
+    lifeRev = life.returnRev;
+    if (!greet || !returned || reduceMotion.matches || document.hidden) return;
+    welcomeUntil = performance.now() / 1000 + WELCOME_WINDOW;
+    run();
+  };
+  applyLife(false); // stav, který mascot.js stihl načíst dřív, než se 3D postavila (bez přivítání)
+  jarvis.addEventListener("jarvis-life", () => applyLife(true));
   jarvis.addEventListener("pointerleave", () => {
     pointer = null;
+    track = null;
   });
   canvas.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();

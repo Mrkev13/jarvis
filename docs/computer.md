@@ -236,6 +236,25 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
   - Testy: `node --test desktop/scripts/dragon/dragon.test.mjs` (rig, klipy, rozdílné postoje, smyčky, GLB).
 - Kromě stavu a událostí agenta (příkazy, replaye, časovač) ukazuje ranní pozdrav a události z Hubu (níže).
 
+### Drak žije s PC (MRK-180)
+
+Drak reaguje na to, co agent ví sám o PC – bez nových dat z Hubu a bez AI.
+- **Přítomnost** (`agent-core/src/life.rs`, čistá logika s testy): agent každou sekundu čte nečinnost vstupu
+  (`GetLastInputInfo`), zamčení relace (`OpenInputDesktop`) a místní hodinu PC (`GetLocalTime`) –
+  `src-tauri/src/system.rs`. 10 min bez vstupu nebo zamčeno = uživatel je pryč.
+- **Návrat k PC:** drak po probuzení zvedne hlavu a zamává křídlem (`Idle_WingCheck`, do 20 s od návratu, jednou na
+  návrat podle `life.return_rev`) a agent se hned zeptá Hubu na ranní pozdrav (pořád jen jednou za den).
+- **Denní doba** (5–10 ráno, 10–18 den, 18–23 večer, jinak noc): ráno se víc protahuje, večer víc zívá, v noci je
+  ospalý – víc zívá, míň dovádí, delší pauzy, pomalejší pohyby a tlumenější reaktor.
+- **Únava:** první hodinu práce bez pauzy nic, pak roste až do 100 % po 5 h. Unavený drak víc zívá, míň vrtí ocasem,
+  má delší pauzy a pomalejší klidové pohyby (nejvýš o 25 %). Pauza aspoň 15 min únavu vynuluje.
+- **Bez uživatele u PC** dělá klidové akce 4× méně často.
+- **Kurzor:** když stojí nad drakem 2 s, drak zvědavě nakloní hlavu; pomalé přejíždění (aspoň 0,6 s) je „hlazení“ –
+  blaženě přivře oči a reaktor „přede“ (jemně pulzuje). Rychlý přejezd nic nedělá.
+- Přednost má výraz: všechno výše platí jen ve výrazu „idle“, ve hře je drak schovaný a při „omezit pohyb“ zůstává
+  jen klidný snímek. Stav jde v `mascot_state` jako `life: {daypart, fatigue, away, return_rev}`; logika v
+  `desktop/ui/dragon-behavior.js`, testy v `desktop/scripts/dragon/dragon.test.mjs`.
+
 ### Ranní pozdrav (MRK-163)
 
 Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bublinu s přehledem dne, např.
