@@ -71,7 +71,7 @@ declaration. Pilot types:
 | `wow.collection.acquired` | `modules/wow/collections.sync_collections` (MRK-128; a wish from the „chci získat“ list appears in the account collection from the Blizzard API; conditional update, so only once; a wish already owned when added is ticked without an event) | `wish_id`, `kind` |
 | `computer.device.paired` / `.revoked` | `modules/computer/service.pair` / `.revoke` (MRK-155; revoke also expires pending commands) | `device_id`, `platform` (paired) |
 | `computer.command.completed` / `.failed` / `.expired` | `modules/computer/service.complete_command` / `expire_stale` (MRK-155; result reported by the PC agent, or the command was not picked up / confirmed in time) | `command_id`, `device_id`, `kind` |
-| `finance.import.completed` | `modules/finance/importing/core.commit_import` (MRK-62; same transaction as the ledger rows) | `import_id`, `account_id`, `counts`, `date_from`, `date_to` – never row values |
+| `finance.import.completed` | `modules/finance/importing/core.commit_import` (MRK-62; same transaction as the ledger rows) | `import_id`, `account_id`, `adapter` (MRK-66), `counts`, `date_from`, `date_to` – never row values |
 | `finance.rule.created` / `.updated` / `.archived` | `modules/finance/rules` (MRK-65; create, edit, deactivate/activate, archive) | `rule_id`, `category_id`, `active`, `archived` – never the pattern |
 | `finance.transaction.category_overridden` | `modules/finance/ledger.set_category` (MRK-65; manual category set or cleared) | `transaction_id`, `category_id`, `previous_category_id`, `override` |
 | `system.module.enabled` / `.disabled` | `PUT /modules/{id}` | `module_id`, `enabled`, `previous` |

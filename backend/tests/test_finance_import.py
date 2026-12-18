@@ -277,7 +277,7 @@ def test_event_activity_and_no_row_values_anywhere(db, account, caplog):
     [event] = db.query(DomainEvent).all()
     payload = event.payload
     assert event.event_type == "finance.import.completed"
-    assert set(payload) == {"import_id", "account_id", "counts", "date_from", "date_to"}
+    assert set(payload) == {"import_id", "account_id", "adapter", "counts", "date_from", "date_to"}
     [activity] = db.query(ActivityLog).filter_by(entity_type="FinanceImport").all()
     assert activity.summary.startswith("Import výpisu: 1 nových")
     texts = [json.dumps(p, ensure_ascii=False), json.dumps(result, ensure_ascii=False), json.dumps(event.payload),

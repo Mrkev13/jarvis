@@ -765,6 +765,58 @@ function ruleOut(b, current) {
 }
 const ruleSort = (a, b) => a.priority - b.priority || a.specificity - b.specificity || a.id - b.id;
 
+function mockOverview(month) {
+  const [y, m] = month.split("-").map(Number);
+  const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const transfers = ledger.categories.find((c) => c.key === "transfers").id;
+  const uncategorized = ledger.categories.find((c) => c.key === "uncategorized").id;
+  const totals = (mon) => {
+    const rows = ledger.txs.filter((t) => !t.voided && t.currency === "CZK" && t.booked_on.startsWith(mon));
+    const sum = (pred) => rows.filter(pred).reduce((a, t) => a + Math.abs(t.amount_minor), 0);
+    const income = sum((t) => t.direction === "in" && t.category_id !== transfers);
+    const expenses = sum((t) => t.direction === "out" && t.category_id !== transfers);
+    return { income_minor: income, expenses_minor: expenses, net_minor: income - expenses,
+      transfers_in_minor: sum((t) => t.direction === "in" && t.category_id === transfers),
+      transfers_out_minor: sum((t) => t.direction === "out" && t.category_id === transfers), count: rows.length, rows };
+  };
+  const cur = totals(month);
+  const prev = totals(prevMonth);
+  const out = cur.rows.filter((t) => t.direction === "out" && t.category_id !== transfers);
+  const byCat = new Map();
+  for (const t of out) {
+    const c = ledger.categories.find((x) => x.id === t.category_id);
+    const key = c?.parent_id ?? t.category_id ?? uncategorized;
+    const e = byCat.get(key) ?? { category_id: key, name: ledger.categories.find((x) => x.id === key)?.name ?? "Nezařazeno", amount_minor: 0, count: 0 };
+    e.amount_minor += Math.abs(t.amount_minor);
+    e.count += 1;
+    byCat.set(key, e);
+  }
+  const ranked = [...byCat.values()].sort((a, b) => b.amount_minor - a.amount_minor || a.category_id - b.category_id);
+  const by_category = ranked.slice(0, 5);
+  if (ranked.length > 5) {
+    const rest = ranked.slice(5);
+    by_category.push({ category_id: null, name: "Ostatní kategorie", amount_minor: rest.reduce((a, r) => a + r.amount_minor, 0),
+      count: rest.reduce((a, r) => a + r.count, 0) });
+  }
+  const pick = (t) => Object.fromEntries(Object.entries(t).filter(([k]) => k !== "rows"));
+  const keys = ["income_minor", "expenses_minor", "net_minor"];
+  const active = ledger.txs.filter((t) => !t.voided);
+  return {
+    month, date_from: `${month}-01`, date_to: `${month}-${String(last).padStart(2, "0")}`, is_current: month === "2026-10", currency: "CZK",
+    totals: pick(cur),
+    previous: { month: prevMonth, ...Object.fromEntries(keys.map((k) => [k, prev[k]])) },
+    difference: Object.fromEntries(keys.map((k) => [k, cur[k] - prev[k]])),
+    by_category,
+    largest_expenses: [...out].sort((a, b) => a.amount_minor - b.amount_minor || b.id - a.id).slice(0, 5).map((t) => ({
+      id: t.id, booked_on: t.booked_on, title: t.counterparty_name || t.description, amount_minor: t.amount_minor,
+      category_id: t.category_id, category_name: ledger.categories.find((c) => c.id === t.category_id)?.name ?? "Nezařazeno" })),
+    review: { uncategorized: active.filter((t) => t.category_id === uncategorized).length,
+      possible_duplicate: active.filter((t) => t.possible_duplicate).length },
+    other_currencies: [],
+  };
+}
+
 function handleLedger(url, req, body, respond) {
   const path = url.pathname;
   if (path === "/finance/categories") {
@@ -934,6 +986,11 @@ createServer(async (req, res) => {
       financeImport.accounts.push(acc);
       return respond(200, acc, ACTION_DELAY_MS);
     }
+  }
+  // MRK-66: měsíční přehled z mock ledgeru (aktuální měsíc mocku = říjen 2026)
+  if (url.pathname === "/finance/overview" && req.method === "GET") {
+    const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? url.searchParams.get("month") : "2026-10";
+    return respond(200, mockOverview(month), 120);
   }
   if (/^\/finance\/(ledger|rules|categories)(\/|$)|^\/finance\/accounts\/\d+/.test(url.pathname)) {
     if (handleLedger(url, req, body, respond) !== false) return;

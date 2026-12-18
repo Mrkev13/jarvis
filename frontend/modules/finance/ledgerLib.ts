@@ -130,7 +130,8 @@ export function activeFilterCount(f: LedgerFilters): number {
   return (Object.keys(EMPTY_FILTERS) as (keyof LedgerFilters)[]).filter((k) => f[k] !== EMPTY_FILTERS[k]).length;
 }
 
-/** Filtry z adresy (?import_id=…&review=…&transaction=…) – odkazy z importu a z „Co se změnilo“. */
+/** Filtry z adresy (?import_id=…&review=…&transaction=…; MRK-66 i category, direction, from, to) – odkazy
+ *  z importu, z „Co se změnilo“ a z měsíčního přehledu. */
 export function filtersFromSearch(search: string): { filters: LedgerFilters; transaction: number | null } {
   const p = new URLSearchParams(search);
   const review = p.get("review");
@@ -140,6 +141,10 @@ export function filtersFromSearch(search: string): { filters: LedgerFilters; tra
       ...EMPTY_FILTERS,
       importId: ID_RE.test(p.get("import_id") ?? "") ? (p.get("import_id") as string) : "",
       review: review === "possible_duplicate" || review === "uncategorized" ? review : "",
+      category: ID_RE.test(p.get("category") ?? "") ? (p.get("category") as string) : "",
+      direction: p.get("direction") === "in" || p.get("direction") === "out" ? (p.get("direction") as Direction) : "",
+      from: DATE_RE.test(p.get("from") ?? "") ? (p.get("from") as string) : "",
+      to: DATE_RE.test(p.get("to") ?? "") ? (p.get("to") as string) : "",
     },
     transaction: ID_RE.test(tx) ? Number(tx) : null,
   };

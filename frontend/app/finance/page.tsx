@@ -23,6 +23,7 @@ import {
   StatGrid,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
+import { MonthOverview } from "@/modules/finance/MonthOverview";
 import { financeCategoryLabel } from "@/lib/labels";
 import { apiJson, jsonBody } from "@/lib/api";
 import { formatCzkExact, formatDate, formatSigned, plural } from "@/lib/format";
@@ -160,7 +161,7 @@ export default function FinancePage() {
       <PageHeader
         eyebrow={<HudLabel>Modul · finance</HudLabel>}
         title="Finance"
-        subtitle="Zůstatek, příjmy, výdaje a transakce."
+        subtitle="Zůstatek, přehled měsíce a transakce."
         actions={
           <>
             <ButtonLink href="/finance/transactions" variant="secondary">
@@ -282,6 +283,9 @@ export default function FinancePage() {
               />
             </StatGrid>
           </section>
+
+          {/* MRK-66: měsíc z ledgeru (bez převodů a zrušených řádků) */}
+          <MonthOverview />
 
           <PageSection
             labelledBy="finance-transactions"

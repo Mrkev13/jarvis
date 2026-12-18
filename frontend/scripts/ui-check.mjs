@@ -4788,6 +4788,34 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
 }
 await fetch(`${MOCK}/__mock/finance/reset`);
 
+// MRK-66 – Finance: měsíční přehled na /finance (součty, kategorie, největší výdaje, ke kontrole, posun měsíce).
+for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  const { ctx, page, errors } = await open("/finance", viewport);
+  const heading = page.getByRole("heading", { name: "Přehled · Říjen 2026" });
+  check(`přehled financí ${label}: aktuální měsíc`, await eventually(() => heading.isVisible(), 6000));
+  const cats = page.getByRole("list", { name: "Výdaje podle kategorií" }).locator(":scope > li");
+  const largest = page.getByRole("list", { name: "Největší výdaje" }).locator(":scope > li");
+  check(`přehled financí ${label}: kategorie a největší výdaje`, await eventually(async () => (await cats.count()) >= 2
+    && (await cats.count()) <= 6 && (await largest.count()) === 5, 4000), `${await cats.count()} / ${await largest.count()}`);
+  check(`přehled financí ${label}: rozdíl proti minulému měsíci`, await page.getByText("proti září").first().isVisible());
+  check(`přehled financí ${label}: další měsíc zakázaný`, await page.getByRole("button", { name: "Další měsíc" }).isDisabled());
+  check(`přehled financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await page.getByRole("heading", { name: "Přehled · Říjen 2026" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}finance-overview-${label === "desktop" ? "desktop" : "mobile"}.png` });
+  await page.getByRole("button", { name: "Předchozí měsíc" }).click();
+  check(`přehled financí ${label}: předchozí měsíc`, await eventually(async () => await page.getByRole("heading", { name: "Přehled · Září 2026" }).isVisible()
+    && await page.getByText("V tomhle měsíci žádné výdaje.").isVisible()
+    && !(await page.getByRole("button", { name: "Další měsíc" }).isDisabled()), 4000));
+  await page.getByRole("button", { name: "Další měsíc" }).click();
+  await heading.waitFor({ timeout: 4000 }).catch(() => undefined);
+  await page.getByRole("link", { name: /^Nezařazené: \d+$/ }).click();
+  check(`přehled financí ${label}: odkaz Nezařazené otevře filtr`, await eventually(async () => page.url().includes("/finance/transactions?review=uncategorized")
+    && (await page.getByLabel("Ke kontrole").inputValue()) === "uncategorized", 6000));
+  check(`přehled financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);

@@ -101,7 +101,7 @@ class SearchTestCase(unittest.TestCase):
             "tvp": ("wot_grind", "/wot?grind=1", "wot"),
             "zalit kvetiny": ("reminder", "/reminders?reminder=1", "reminders"),
             "klient": ("work_session", "/work?session=1", "work"),
-            "obed": ("transaction", "/finance?transaction=1", "finance"),
+            "obed": ("transaction", "/finance/transactions?transaction=1", "finance"),
             "rezerva": ("goal", "/goals?goal=1", "goals"),
             "fyziky": ("memory", "/memory?memory=1", "memory"),
             "fyzika": ("subject", "/school?subject=1", "school"),
@@ -114,10 +114,11 @@ class SearchTestCase(unittest.TestCase):
     def test_subtitles_are_czech(self):
         exam = self._search("test")["results"][0]
         self.assertEqual(exam["subtitle"], "Test · Fyzika · 3. 10. 2026")
-        income = [r for r in self._search("prace")["results"] if r["type"] == "transaction"][0]
-        self.assertIn("Práce", income["title"])  # systémová kategorie „work" česky
+        # MRK-66: bez protistrany a popisu je titulkem kategorie z ledgeru (starý text „work" → Výplata)
+        income = [r for r in self._search("vyplata")["results"] if r["type"] == "transaction"][0]
+        self.assertEqual(income["title"], "Výplata")
         obed = self._search("obed")["results"][0]
-        self.assertEqual(obed["subtitle"], "Výdaj · 189,90\u00a0Kč · Jídlo · 2. 10. 2026")
+        self.assertEqual(obed["subtitle"], "2. 10. 2026 · −189,90\u00a0Kč · Potraviny · Ruční / hotovost")
         self.assertEqual(self._search("food")["results"][0]["type"], "transaction", "hledá i podle uložené kategorie")
         memory = self._search("fyziky")["results"][0]
         self.assertEqual(memory["subtitle"], "Paměť · Plán · Škola")

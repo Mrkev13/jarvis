@@ -48,6 +48,11 @@ test("filters from the address: import link, review and transaction detail", () 
     transaction: 5,
   });
   assert.deepEqual(filtersFromSearch("?import_id=abc&review=all&transaction=-1"), { filters: EMPTY_FILTERS, transaction: null });
+  // MRK-66: odkaz z přehledu (kategorie za měsíc)
+  assert.deepEqual(filtersFromSearch("?category=3&direction=out&from=2026-10-01&to=2026-10-31").filters, {
+    ...EMPTY_FILTERS, category: "3", direction: "out", from: "2026-10-01", to: "2026-10-31",
+  });
+  assert.deepEqual(filtersFromSearch("?category=x&direction=up&from=1.10.&to=").filters, EMPTY_FILTERS);
 });
 
 test("money in haléře: formatting and parsing without floats in logic", () => {
