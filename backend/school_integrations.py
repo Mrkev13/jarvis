@@ -14,7 +14,7 @@ import school_moodle
 from context_format import MAX_ITEMS, WINDOW_DAYS, list_or_none, short
 from models import Assignment, Exam, Goal, Subject
 from modules.school import integrations as materials
-from modules.school import progress
+from modules.school import exam_prep, progress
 from modules.school.attendance_prompt import prompt_attendance
 from modules.school import watch as school_watch
 from notifications_service import SCHOOL_DEADLINES_RULE
@@ -422,17 +422,21 @@ INTEGRATIONS = ModuleIntegrations(
     # MRK-149: po cvičení / semináři / laborce z rozvrhu push „Byl jsi?“ (Byl / Nebyl rovnou z oznámení)
     hourly=(ScheduledStep("school attendance prompt", prompt_attendance),),
     # MRK-170 Proactive Engine: termíny a po termínu, limit absencí, kolize termínů
-    watch_rules=(SCHOOL_DEADLINES_RULE, school_watch.ABSENCE_RULE, school_watch.COLLISION_RULE),
+    watch_rules=(SCHOOL_DEADLINES_RULE, school_watch.ABSENCE_RULE, school_watch.COLLISION_RULE,
+                 exam_prep.BEHIND_RULE),  # MRK-172: příprava na zkoušku pozadu
     timeline=(TimelineSource("school", 20, timeline_school),),
     # MRK-28: dokončení/znovuotevření = doménové události, ostatní změny školy z Aktivity
     changes=(ChangeSource(
         "school", areas=frozenset({"school"}),
         from_event=event_changes({"assignment": "/school?assignment={id}", "exam": "/school?exam={id}",
-                                  "subject": "/school?subject={id}", **materials.CHANGE_HREFS},
+                                  "subject": "/school?subject={id}", "prep_block": "/school",
+                                  **materials.CHANGE_HREFS},
                                  {"school.assignment.completed": "Úkol splněn", "school.assignment.reopened": "Úkol znovu otevřen",
                                   "school.exam.closed": "Zkouška uzavřena", "school.exam.reopened": "Zkouška znovu otevřena",
                                   "school.subject.updated": "Předmět upraven", "school.subject.archived": "Předmět archivován",
-                                  "school.subject.restored": "Předmět obnoven", **materials.CHANGE_TITLES}),
+                                  "school.subject.restored": "Předmět obnoven",
+                                  "school.prep_block.completed": "Blok učení splněn",
+                                  "school.prep_block.reopened": "Blok učení znovu otevřen", **materials.CHANGE_TITLES}),
         from_activity=activity_changes({"assignment": "/school?assignment={id}", "exam": "/school?exam={id}",
                                         **materials.CHANGE_HREFS}, "/school"),
     ),),

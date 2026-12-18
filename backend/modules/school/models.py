@@ -5,7 +5,8 @@ authoritative copy; `extracted_text` is derived from it and may be rebuilt. Rows
 an identity absent from a complete course snapshot gets `source_missing_at`, and the same row is restored when it
 reappears. No upstream URL, token or private link is stored anywhere.
 """
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Integer, String,
+                        Text, UniqueConstraint)
 
 from database import Base
 from time_utils import utc_now
@@ -80,3 +81,37 @@ class SchoolAttendance(Base):
     week_start = Column(Date, nullable=False)
     present = Column(Boolean, nullable=False)
     updated_at = Column(DateTime, nullable=False, default=utc_now)
+
+
+class ExamPrep(Base):
+    """MRK-172: příprava na zkoušku – kolik hodin učení, nejvýš kolik denně, délka bloku a témata. Jedna na zkoušku.
+    Bloky (`ExamPrepBlock`) vznikají až po potvrzení návrhu; rozdělení počítá kód (`modules/school/exam_prep.py`)."""
+    __tablename__ = 'exam_preps'
+    __table_args__ = (
+        CheckConstraint('hours_needed > 0 AND hours_needed <= 200', name='ck_exam_preps_hours'),
+        CheckConstraint('max_hours_per_day > 0 AND max_hours_per_day <= 12', name='ck_exam_preps_max_per_day'),
+        CheckConstraint('block_hours > 0 AND block_hours <= max_hours_per_day', name='ck_exam_preps_block'),
+    )
+    id = Column(Integer, primary_key=True)
+    exam_id = Column(Integer, ForeignKey('exams.id', ondelete='CASCADE'), nullable=False, unique=True)
+    hours_needed = Column(Float, nullable=False)
+    max_hours_per_day = Column(Float, nullable=False, default=2)
+    block_hours = Column(Float, nullable=False, default=1)
+    topics = Column(Text, nullable=True)  # jedno téma / kapitola na řádek
+    reminder_time = Column(String(5), nullable=False, default='17:00')  # pražský čas připomínky bloku
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    updated_at = Column(DateTime, nullable=False, default=utc_now)
+
+
+class ExamPrepBlock(Base):
+    """MRK-172: potvrzený blok učení. Splněný = `done_at`, nebo hotová připomínka bloku (odškrtnutí v Připomínkách
+    se tak počítá taky). Smazání připomínky blok nezruší – jen ztratí odkaz."""
+    __tablename__ = 'exam_prep_blocks'
+    id = Column(Integer, primary_key=True)
+    prep_id = Column(Integer, ForeignKey('exam_preps.id', ondelete='CASCADE'), nullable=False, index=True)
+    day = Column(Date, nullable=False)
+    hours = Column(Float, nullable=False)
+    topic = Column(String(200), nullable=True)
+    reminder_id = Column(Integer, ForeignKey('reminders.id', ondelete='SET NULL'), nullable=True)
+    done_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)

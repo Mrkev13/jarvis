@@ -2718,6 +2718,40 @@ await wotReset();
   check("škola mobil: bez chyb JS", errors.length === 0, errors.join("; "));
   await ctx.close();
 }
+// MRK-172: příprava na zkoušku – stav u řádku, odkaz z upozornění otevře panel, návrh → uložení plánu, odškrtnutí bloku
+for (const width of [1366, 390]) {
+  await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+  const { ctx, page, errors } = await open("/school?exam=1", { width, height: width > 800 ? 900 : 844 });
+  const panel = page.getByRole("group", { name: "Příprava: Zkouška fyzika" });
+  await panel.waitFor({ state: "attached", timeout: 5000 }).catch(() => undefined);
+  // fixtures jsou z října – podle skutečného data může být zkouška ve sbalené skupině „po termínu"
+  await page.evaluate(() => document.querySelectorAll("details[data-collapsible-group]").forEach((d) => { d.open = true; }));
+  const row = page.locator('[data-search-target="exam-1"]');
+  check(`příprava ${width}: stav u řádku zkoušky`, (await row.innerText()).includes("1/5 bloků, pozadu o 1 blok"));
+  check(`příprava ${width}: ?exam=1 otevře panel`, (await panel.count()) === 1);
+  check(`příprava ${width}: materiály předmětu jako odkaz`, (await panel.getByRole("link", { name: "Přednáška 1 – limity" }).getAttribute("href")) === "/school/materials?material=1");
+  check(`příprava ${width}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width > 800) {
+    check("příprava: u uloženého plánu návrh schovaný za Přeplánovat", !/Návrh:/.test(await panel.innerText()) && (await panel.getByRole("button", { name: "Přeplánovat" }).count()) === 1);
+    await page.screenshot({ path: `${OUT}school-exam-prep.png`, fullPage: true });
+    await panel.getByRole("checkbox", { name: /Blok 10\. 10\. 2026, Limity: nesplněno/ }).click();
+    await panel.getByText("Blok 10. 10. 2026 splněn.").waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("příprava: odškrtnutí bloku dožene skluz", (await panel.innerText()).includes("2/5 bloků, v plánu") && (await row.innerText()).includes("2/5 bloků, v plánu"));
+    await panel.getByRole("button", { name: "Upravit" }).click();
+    await panel.getByLabel("Hodin celkem").fill("8");
+    await panel.getByRole("button", { name: "Navrhnout bloky" }).click();
+    await panel.getByText(/Nahradí/).waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("příprava: návrh nahradí nesplněné bloky", /Nahradí 3 bloky/.test(await panel.innerText()));
+    await panel.getByRole("button", { name: "Uložit nový plán" }).click();
+    await panel.getByText(/^Plán uložen/).waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("příprava: plán uložen", (await panel.getByText(/^Plán uložen/).count()) === 1 && /\d\/\d bloků/.test(await row.innerText()));
+  } else {
+    await page.screenshot({ path: `${OUT}school-exam-prep-mobile.png`, fullPage: true });
+  }
+  check(`příprava ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
 // MRK-123 – méně šumu v řádcích: Škola (staré po termínu a hotové sbalené, červená jen čerstvé, Smazat v ⋯),
 // Připomínky (Hotovo + Odložit ▾ + ⋯, nabídka z klávesnice).
 {
