@@ -386,6 +386,13 @@ test("život: pauzy, rychlost a jas podle denní doby a únavy", () => {
   assert.equal(behavior.welcomeVariant(IDLE_VARIANTS), "Idle_WingCheck", "přivítání = mávnutí křídlem");
   assert.equal(behavior.welcomeVariant(["Idle_Look", "X"]), "Idle_Look");
   assert.equal(behavior.welcomeVariant([]), null);
+  assert.equal(behavior.celebrationVariant(IDLE_VARIANTS), "Idle_Shake", "oslava milníku = vzácné oklepání");
+  assert.equal(behavior.celebrationVariant(["Idle_TailWag"]), "Idle_TailWag");
+  assert.equal(behavior.celebrationVariant(["Idle_Look"]), null);
+  // hlazení se počítá jednou na pohlazení: hrana nahoru při 0,6, uvolnění až pod 0,1
+  let st = { petting: false };
+  const starts = [0.2, 0.65, 0.9, 0.4, 0.7, 0.05, 0.8].map((k) => (st = behavior.petEdge(st.petting, k)).started);
+  assert.deepEqual(starts, [false, true, false, false, false, false, true]);
   assert.equal(behavior.WELCOME_WINDOW, 20, "= agent-core WELCOME_SECONDS");
 });
 

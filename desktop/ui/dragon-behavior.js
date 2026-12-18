@@ -213,6 +213,22 @@ export function welcomeVariant(names) {
   return names[0] ?? null;
 }
 
+/** Oslava milníku (MRK-191): vzácné oklepání, u jiného modelu zavrtění ocasem. */
+export function celebrationVariant(names) {
+  for (const n of ["Idle_Shake", "Idle_TailWag"]) if (names.includes(n)) return n;
+  return null;
+}
+
+/**
+ * Hlazení jako jedna interakce (MRK-191): hystereze nad plynulou mírou hlazení `k` (0..1), aby
+ * jedno pohlazení nezapočítalo víckrát. Vrací { petting, started } – `started` jen na náběžné hraně.
+ */
+export function petEdge(petting, k) {
+  if (!petting && k >= 0.6) return { petting: true, started: true };
+  if (petting && k <= 0.1) return { petting: false, started: false };
+  return { petting, started: false };
+}
+
 /**
  * Sledování kurzoru nad drakem. `p` = {x, y} v -1..1 (null = kurzor odešel), `t` v s. Vrací nový stav:
  * kdy se naposledy pohnul (`moved`) a jak dlouho trvá souvislý pomalý tah (`stroke`).

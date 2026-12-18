@@ -37,6 +37,8 @@ pub struct MascotView {
     /// MRK-185: osobnost (jen řeč těla – výraz výše má vždy přednost) a počítadlo změn profilu pro náhled
     pub personality: Personality,
     pub personality_rev: u32,
+    /// MRK-191: změna = milník (výročí, počet interakcí) → vzácná reakce draka
+    pub milestone_rev: u32,
     /// MRK-180: denní doba, únava, nepřítomnost a počítadlo návratů – jen řeč těla, výraz výše má přednost
     pub life: Life,
 }
@@ -82,6 +84,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         title,
         personality: state.personality,
         personality_rev: state.personality_rev,
+        milestone_rev: state.milestone_rev,
         life: state.life,
     }
 }

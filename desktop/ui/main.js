@@ -112,6 +112,42 @@ function renderMascot(v) {
   $("web-url-info").textContent = v.hub_web_url ? `Klik na Jarvise otevře ${v.hub_web_url}/ai` : "Adresa se doplní po spárování.";
 }
 
+// MRK-191: přehled historie draka (počty z agenta, nic dalšího)
+const ANIMATION_LABELS = {
+  Idle_Look: "rozhlížení",
+  Idle_WingCheck: "kontrola křídel",
+  Idle_TailWag: "vrtění ocasem",
+  Idle_Stretch: "protahování",
+  Idle_Yawn: "zívání",
+  Idle_Shake: "oklepání",
+};
+const czDate = (iso) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : "";
+};
+function renderDragon(d) {
+  const ul = $("dragon-stats");
+  ul.replaceChildren();
+  if (!d) return;
+  const rows = [];
+  if (d.first_seen) {
+    const days = d.days_together ?? 0;
+    rows.push(["Spolu od", `${czDate(d.first_seen)}${days ? ` (${days} ${days === 1 ? "den" : days < 5 ? "dny" : "dní"})` : " (dnes)"}`]);
+  }
+  rows.push(["Interakce", `${d.interactions} (kliknutí ${d.clicks}, pohlazení ${d.pets})`]);
+  if (d.favourite_spot) rows.push(["Oblíbené místo", d.favourite_spot]);
+  if (d.top_animations?.length)
+    rows.push(["Nejčastěji", d.top_animations.map(([n, c]) => `${ANIMATION_LABELS[n] || n} ${c}×`).join(", ")]);
+  if (d.milestones) rows.push(["Milníky", String(d.milestones)]);
+  for (const [k, v] of rows) {
+    const li = document.createElement("li");
+    const b = document.createElement("strong");
+    b.textContent = `${k}: `;
+    li.append(b, v);
+    ul.append(li);
+  }
+}
+
 async function refresh() {
   let v;
   try {
@@ -151,6 +187,7 @@ async function refresh() {
   show($("update-status"), !!v.update_status);
   renderReplays(v);
   renderMascot(v);
+  renderDragon(v.dragon);
   renderApps(v.apps);
   renderRecent(v.state.recent);
   $("version").textContent = `Verze ${v.version}`;
@@ -190,6 +227,10 @@ $("replays-form").addEventListener("submit", (e) => {
   e.preventDefault();
   act(() => invoke("set_replays", { enabled: $("replays-enabled").checked, dir: $("replays-dir").value }), "Složka uložena.")
     .then(() => { replaysDirTouched = false; });
+});
+$("dragon-reset").addEventListener("click", () => {
+  if (confirm("Smazat historii draka? Počty, oblíbené místo i milníky začnou od nuly."))
+    act(() => invoke("reset_dragon_history"), "Historie draka smazána.");
 });
 $("mascot-enabled").addEventListener("change", (e) =>
   act(() => invoke("set_mascot", { enabled: e.target.checked, webUrl: $("web-url").value })));
