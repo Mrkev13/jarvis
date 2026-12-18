@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
   Card,
@@ -52,11 +53,24 @@ const TABS: { value: Tab; label: string }[] = [
 ];
 
 export default function FinanceSettingsPage() {
-  const [tab, setTab] = useState<Tab>(() => {
-    if (typeof window === "undefined") return "accounts";
-    const t = new URLSearchParams(window.location.search).get("tab");
-    return t === "categories" || t === "rules" ? t : "accounts";
-  });
+  return (
+    <Suspense fallback={null}>
+      <FinanceSettingsFromUrl />
+    </Suspense>
+  );
+}
+
+/** Záložka je jen v adrese (?tab=…) přes `useSearchParams`, ne `window.location` – při klientské navigaci
+ *  (odkaz z „Co se změnilo“) se adresa mění až po vykreslení. Klik na záložku adresu nahradí (bez historie). */
+function FinanceSettingsFromUrl() {
+  const raw = useSearchParams().get("tab");
+  const tab: Tab = raw === "categories" || raw === "rules" ? raw : "accounts";
+  return <FinanceSettingsView tab={tab} />;
+}
+
+function FinanceSettingsView({ tab }: { tab: Tab }) {
+  const router = useRouter();
+  const setTab = (next: Tab) => router.replace(`/finance/settings?tab=${next}`, { scroll: false });
   const accounts = useApiResource<Account[]>(`${ACCOUNTS_PATH}?include_archived=true`);
   const categories = useApiResource<Category[]>(`${CATEGORIES_PATH}?include_archived=true`);
 

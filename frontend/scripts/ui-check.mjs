@@ -4757,8 +4757,12 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
     await ctx.close();
   }
   {
-    const { ctx, page, errors } = await open("/finance/settings?tab=rules", viewport);
+    // regrese (review #188): na záložku z adresy se jde i klientskou navigací (odkaz z „Co se změnilo“)
+    const { ctx, page, errors } = await open("/finance/transactions", viewport);
+    await page.evaluate(() => window.next.router.push("/finance/settings?tab=rules"));
     const rulesList = page.getByRole("list", { name: "Pravidla v pořadí, v jakém se použijí" });
+    check(`nastavení financí ${label}: pravidla (klientská navigace)`, await eventually(async () => page.url().endsWith("tab=rules")
+      && (await page.getByRole("tab", { name: "Pravidla" }).getAttribute("aria-selected")) === "true", 6000));
     check(`nastavení financí ${label}: pravidla`, await eventually(() => rulesList.getByText("Albert = potraviny").isVisible(), 6000));
     const form = page.getByRole("form", { name: "Nové pravidlo" });
     await form.getByRole("button", { name: "Přidat pravidlo" }).click();
@@ -4779,13 +4783,17 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
     if (label === "desktop") await page.screenshot({ path: `${OUT}finance-settings-rules-desktop.png`, fullPage: true });
     else await page.screenshot({ path: `${OUT}finance-settings-rules-mobile.png`, fullPage: true });
 
-    await page.getByRole("tab", { name: "Kategorie" }).click();
+    // změna ?tab na už otevřené stránce (klientská navigace) přepne záložku
+    await page.evaluate(() => window.next.router.push("/finance/settings?tab=categories"));
+    check(`nastavení financí ${label}: změna ?tab na otevřené stránce`, await eventually(async () =>
+      (await page.getByRole("tab", { name: "Kategorie" }).getAttribute("aria-selected")) === "true", 6000));
     const catForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Přidat kategorii" }) });
     await catForm.getByLabel("Název").fill("Koníčky");
     await catForm.getByRole("button", { name: "Přidat kategorii" }).click();
     check(`nastavení financí ${label}: nová kategorie`, await eventually(() => page.getByRole("region", { name: "Výdaje" }).getByText("Koníčky").isVisible(), 4000));
     check(`nastavení financí ${label}: vestavěná nejde archivovat`, (await page.getByRole("region", { name: "Výdaje" }).locator("li").filter({ hasText: "Potraviny" }).getByRole("button", { name: "Archivovat" }).count()) === 0);
     await page.getByRole("tab", { name: "Účty" }).click();
+    check(`nastavení financí ${label}: klik na záložku přepíše ?tab`, await eventually(() => page.url().endsWith("tab=accounts"), 4000));
     check(`nastavení financí ${label}: účty`, await eventually(() => page.getByRole("list", { name: "Účty" }).getByText("Ruční / hotovost").isVisible(), 4000));
     check(`nastavení financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
     check(`nastavení financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));

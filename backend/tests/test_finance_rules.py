@@ -210,6 +210,27 @@ def test_archived_category_and_rule_stay_readable(db, account):
         rules.update_rule(db, rule.id, {"priority": 5})
 
 
+def test_active_rule_into_archived_category_is_skipped(db, account):
+    # regrese (review #188): archivace kategorie bez archivace pravidla – nové importy ji už nedostanou
+    custom = fs.create_category(db, name="Kavárny", kind="expense")
+    db.commit()
+    rule = add_rule(db, rule_type="merchant_contains", pattern="kava", category_id=custom.id, priority=1)
+    fallback = add_rule(db, rule_type="merchant_contains", pattern="bar", category_id=cat(db, "restaurants"))
+    import_rows(db, account, row(bank_id="1", party="Kava bar"))
+    old = db.query(FinanceTransaction).one()
+    assert (old.effective_category_id, old.rule_id) == (custom.id, rule.id)
+    fs.archive_category(db, custom.id)
+    db.commit()
+    import_rows(db, account, row(bank_id="2", party="Kava bar"), row(bank_id="3", party="Kava doma"),
+                now=datetime(2026, 10, 21, 9))
+    new = {t.counterparty_name: t for t in db.query(FinanceTransaction).filter(FinanceTransaction.id != old.id)}
+    assert (new["Kava bar"].effective_category_id, new["Kava bar"].rule_id) == (cat(db, "restaurants"), fallback.id)
+    assert (new["Kava doma"].effective_category_id, new["Kava doma"].rule_id) == (cat(db, "uncategorized"), None)
+    db.refresh(old)
+    assert (old.effective_category_id, old.rule_id) == (custom.id, rule.id)  # historie beze změny
+    assert db.get(FinanceRule, rule.id).active is True  # pravidlo samo zůstává
+
+
 def test_rule_validation_never_echoes_the_pattern(db):
     bad = [
         {"rule_type": "regex", "pattern": "x"},
