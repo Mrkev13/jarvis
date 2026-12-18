@@ -7,7 +7,7 @@ názvy a počty. Importy jsou líné (registr importuje integrace modulů → cy
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 MAX_ITEMS = 3
 MAX_TEXT = 150  # bublina postavičky (desktop GREETING_MAX)
@@ -25,8 +25,16 @@ def _item(it: dict) -> str:
     return f"{it['time']} {title}" if it.get("time") else title
 
 
-def compose(today: dict, hour: int) -> str:
-    """Čistá funkce: výstup `build_today` + místní hodina → text bubliny."""
+def _situation(hour: int) -> str:
+    return "greeting.morning" if hour < 10 else "greeting.day" if hour < 18 else "greeting.evening"
+
+
+def compose(today: dict, hour: int, traits: dict | None = None, day: date | None = None) -> str:
+    """Čistá funkce: výstup `build_today` + místní hodina → text bubliny.
+
+    MRK-186: s profilem osobnosti (`traits`) a dnem vybere úvod a případný komentář z katalogu hlášek
+    (`jarvis_phrases`). Fakta (časy, názvy, počty) skládá vždy tenhle kód a mají přednost: komentář se přidá
+    jen když se vejde, a když by se nevešel ani delší úvod, použije se krátký „Dobré ráno!“."""
     from text_utils import plural_cz
     items = [it for it in today.get("timeline", [])
              if it.get("status") in OPEN_STATUSES and it.get("title") and it.get("type") not in SKIP_TYPES]
@@ -43,7 +51,20 @@ def compose(today: dict, hour: int) -> str:
         parts.append(f"{attention} {plural_cz(attention, 'věc čeká', 'věci čekají', 'věcí čeká')} na pozornost.")
     if not parts:
         parts.append("Dnes nemáš nic naplánovaného.")
-    text = f"{_hello(hour)}! " + " ".join(parts)
+    facts = " ".join(parts)
+    plain = f"{_hello(hour)}! "
+    text = plain + facts
+    if traits is not None and day is not None:
+        import jarvis_phrases as phrases
+        opener = phrases.render(phrases.pick(_situation(hour), traits, day))
+        if len(opener) + 1 + len(facts) <= MAX_TEXT:
+            text = f"{opener} {facts}"
+        situation = ("comment.attention" if attention else "comment.busy" if len(ordered) > MAX_ITEMS
+                     else "comment.calm" if not ordered else None)
+        if situation and phrases.wants_comment(situation, traits, day):
+            comment = phrases.render(phrases.pick(situation, traits, day))
+            if len(text) + 1 + len(comment) <= MAX_TEXT:
+                text = f"{text} {comment}"
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1].rstrip() + "…"
 
 
@@ -55,4 +76,6 @@ def greeting(db, now_utc: datetime | None = None) -> dict:
     data = today_service.build_today(db, now_utc)
     if local.hour < EARLIEST_HOUR:
         return {"date": data["date"], "text": None}
-    return {"date": data["date"], "text": compose(data, local.hour)}
+    import jarvis_personality
+    traits = jarvis_personality.profile(db)["traits"]  # MRK-186: styl pozdravu podle osobnosti (jen formulace)
+    return {"date": data["date"], "text": compose(data, local.hour, traits, date.fromisoformat(data["date"]))}

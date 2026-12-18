@@ -66,7 +66,27 @@ class GreetingApiTestCase(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         self.assertEqual(body["date"], "2026-12-17")
-        self.assertTrue(body["text"].startswith("Dobré ráno! Dnes: 10:00 Zavolat babičce"), body["text"])
+        # MRK-186: úvod z katalogu hlášek podle osobnosti, fakta beze změny
+        import jarvis_phrases
+        openers = [p.text for p in jarvis_phrases.CATALOG["greeting.morning"]]
+        self.assertTrue(any(body["text"].startswith(o + " Dnes: 10:00 Zavolat babičce") for o in openers), body["text"])
+
+    def test_greeting_follows_saved_personality(self):
+        # MRK-186: profesionální profil (nízký sarkasmus) = jen věcné hlášky
+        agent, _, auth = self._pair()
+        quiet = {"curiosity": 45, "playfulness": 20, "sarcasm": 0, "talkativeness": 100, "autonomy": 40,
+                 "expressiveness": 30}
+        self.assertEqual(self.client.put("/jarvis/personality", json={"traits": quiet}).status_code, 200)
+        import jarvis_phrases
+        neutral = {p.text for p in jarvis_phrases.CATALOG["greeting.morning"] if p.sarcasm == 0}
+        calm = {p.text for p in jarvis_phrases.CATALOG["comment.calm"] if p.sarcasm == 0}
+        for day in range(17, 24):
+            now = datetime(2026, 12, day, 6, 30)
+            with patch("time_utils.utc_now", return_value=now), patch("today_service.utc_now", return_value=now):
+                text = agent.get("/device/agent/greeting", headers=auth).json()["text"]
+            opener, _, rest = text.partition(" Dnes nemáš nic naplánovaného.")
+            self.assertIn(opener, neutral, text)
+            self.assertIn(rest.strip(), calm, "upovídanost 100 = komentář vždy, a jen věcný")
 
     def test_too_early_returns_no_text(self):
         agent, _, auth = self._pair()
