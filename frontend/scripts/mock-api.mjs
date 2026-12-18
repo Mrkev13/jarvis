@@ -617,6 +617,27 @@ function modulesConfig() {
   });
 }
 
+// MRK-64: stav importu výpisů (jen syntetická data; vestavěný účet „Ruční / hotovost" se do importu nenabízí)
+const financeImport = { seq: 100, accounts: [], imports: [] };
+function resetFinanceImport() {
+  financeImport.seq = 100;
+  financeImport.accounts = [{ id: 1, name: "Ruční / hotovost", institution: null, kind: "cash", currency: "CZK",
+    masked_identifier: null, builtin: true, archived: false }];
+  financeImport.imports = [];
+}
+resetFinanceImport();
+function financeRecord(i) {
+  return { import_id: i.import_id, account_id: i.account_id, status: i.status, adapter: "mbank_gpc", counts: i.counts,
+    created_at: i.created_at, finished_at: i.finished_at, date_from: "2026-10-01", date_to: "2026-10-31" };
+}
+function financePreview(i) {
+  return { preview_token: `${i.import_id}-0123456789abcdef`, import_id: i.import_id, account_id: i.account_id, status: i.status,
+    already_imported: i.status === "committed", adapter: "mbank_gpc", adapter_version: "1", date_from: "2026-10-01",
+    date_to: "2026-10-31", counts: i.counts, issues: i.status === "committed" ? [] : i.issues,
+    issues_total: i.status === "committed" ? i.counts.invalid : i.issues.length,
+    expires_at: i.status === "previewed" ? "2026-10-20T10:30:00" : null };
+}
+
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -657,6 +678,69 @@ createServer(async (req, res) => {
     return respond(200, hit ? { ...hit[1], query: nq } : { query: nq, results: [], total: 0 }, 220);
   }
   if (url.pathname === "/__mock/search-calls") return respond(200, searchCalls.splice(0));
+  // MRK-64: Finance import – stavový mock (účty, náhled, potvrzení, historie). Obsah syntetického souboru řídí
+  // výsledek: „UNKNOWN…" = neznámý formát, „…INVALID…" = 2 neplatné řádky; stejný obsah podruhé = už importováno.
+  // Mock nikdy nevrací nic z obsahu souboru (stejně jako backend).
+  if (url.pathname === "/__mock/finance/reset") {
+    resetFinanceImport();
+    return respond(200, { ok: true }, 0);
+  }
+  if (url.pathname === "/__mock/finance/state") return respond(200, { accounts: financeImport.accounts.length, imports: financeImport.imports.map((i) => i.status) }, 0);
+  if (url.pathname === "/finance/accounts") {
+    if (req.method === "GET") return respond(200, financeImport.accounts.filter((a) => url.searchParams.get("include_archived") === "true" || !a.archived), 120);
+    if (req.method === "POST") {
+      const name = String(body?.name ?? "").trim().replace(/\s+/g, " ");
+      if (!name) return respond(422, { detail: "Název je povinný." }, ACTION_DELAY_MS);
+      const acc = { id: ++financeImport.seq, name, institution: body?.institution || null, kind: "current", currency: "CZK",
+        masked_identifier: null, builtin: false, archived: false };
+      financeImport.accounts.push(acc);
+      return respond(200, acc, ACTION_DELAY_MS);
+    }
+  }
+  if (url.pathname === "/finance/imports/limits" && req.method === "GET") {
+    return respond(200, { max_bytes: 20 * 1024 * 1024, formats: [{ id: "mbank_gpc", version: "1", label: "mBank – GPC (ABO)" }] }, 80);
+  }
+  if (url.pathname === "/finance/imports" && req.method === "GET") {
+    return respond(200, financeImport.imports.filter((i) => i.status !== "previewed").slice().reverse().map(financeRecord), 120);
+  }
+  if (url.pathname === "/finance/imports/preview" && req.method === "POST") {
+    const data = (req.rawBody ?? Buffer.alloc(0)).toString("latin1");
+    const accountId = Number(url.searchParams.get("account_id"));
+    if (!financeImport.accounts.some((a) => a.id === accountId)) return respond(404, { detail: { category: "account_not_found" } }, ACTION_DELAY_MS);
+    if (!data) return respond(400, { detail: { category: "file_empty" } }, ACTION_DELAY_MS);
+    if (data.startsWith("UNKNOWN")) return respond(415, { detail: { category: "unknown_format" } }, ACTION_DELAY_MS);
+    const done = financeImport.imports.find((i) => i.content === data && i.account_id === accountId && i.status === "committed");
+    if (done) return respond(200, financePreview(done), ACTION_DELAY_MS);
+    const invalid = data.includes("INVALID");
+    const imp = { import_id: ++financeImport.seq, account_id: accountId, content: data, status: "previewed",
+      counts: { new: 4, duplicate: 1, changed: 0, pending_skipped: 0, invalid: invalid ? 2 : 0, possible_duplicate: 0 },
+      issues: invalid ? [{ row: 5, code: "amount_invalid", field: "amount" }, { row: 9, code: "date_invalid", field: "booked_on" }] : [],
+      created_at: "2026-10-20T10:00:00", finished_at: null };
+    financeImport.imports.push(imp);
+    return respond(200, financePreview(imp), ACTION_DELAY_MS);
+  }
+  const financeAction = /^\/finance\/imports\/(\d+)-[0-9a-f]{16}\/(commit|cancel)$/.exec(url.pathname);
+  if (financeAction && req.method === "POST") {
+    const imp = financeImport.imports.find((i) => i.import_id === Number(financeAction[1]));
+    if (!imp) return respond(404, { detail: { category: "preview_not_found" } }, ACTION_DELAY_MS);
+    if (imp.status === "committed") return respond(409, { detail: { category: "already_imported" } }, ACTION_DELAY_MS);
+    if (imp.status !== "previewed") return respond(409, { detail: { category: "preview_not_active" } }, ACTION_DELAY_MS);
+    if (financeAction[2] === "cancel") {
+      imp.status = "cancelled";
+      imp.finished_at = "2026-10-20T10:05:00";
+      return respond(200, { import_id: imp.import_id, status: imp.status }, ACTION_DELAY_MS);
+    }
+    if (imp.counts.invalid && url.searchParams.get("skip_invalid") !== "true") {
+      return respond(409, { detail: { category: "invalid_rows_need_consent" } }, ACTION_DELAY_MS);
+    }
+    imp.status = "committed";
+    imp.finished_at = "2026-10-20T10:05:00";
+    return respond(200, financePreview(imp), ACTION_DELAY_MS);
+  }
+  if (url.pathname === "/finance/transactions" && req.method === "GET" && url.searchParams.has("import_id")) {
+    const imp = financeImport.imports.find((i) => i.import_id === Number(url.searchParams.get("import_id")) && i.status === "committed");
+    return respond(200, imp ? fixture("finance-transactions").slice(0, imp.counts.new) : []);
+  }
   // MRK-18 A2: runtime stav modulů jako backend (public_config). Volby z Nastavení (PUT) platí hned, bez buildu.
   // /__mock/modules?disabled=wot,finance&locked=wot simuluje uložené volby a vynucení prostředím; /reset vše vrátí.
   if (url.pathname === "/__mock/modules/reset") {

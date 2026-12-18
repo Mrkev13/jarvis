@@ -1469,12 +1469,12 @@ def add_finance_transaction(request: FinanceTransactionRequest):
         db.close()
 
 @app.get("/finance/transactions")
-def finance_transactions():
+def finance_transactions(import_id: int | None = None):
     from modules.finance import service as finance_service
 
     db = SessionLocal()
     try:
-        return finance_service.list_transactions(db)  # bez zrušených řádků (MRK-61)
+        return finance_service.list_transactions(db, import_id=import_id)  # bez zrušených řádků (MRK-61)
     finally:
         db.close()
 

@@ -14,7 +14,7 @@ from module_contracts import (
 )
 from modules.finance.importing.adapters import register_production_adapters
 from modules.finance.importing import core as import_core
-from modules.finance.router import router as finance_router
+from modules.finance.router import accounts_router as finance_accounts_router, router as finance_router
 from modules.finance.money import minor_to_decimal
 from modules.finance.service import active_transactions, month_totals_minor, totals_minor
 from text_utils import finance_category_label_cz, format_czk_cz, format_date_cz, format_num_cz, join_parts
@@ -211,6 +211,6 @@ INTEGRATIONS = ModuleIntegrations(
     ),
     quick_add_kinds=(QuickAddKind("finance", parse_finance, finance_tool_call, finance_display),),
     # MRK-62: import výpisů (REST) + hodinový úklid propadlých náhledů a dočasných souborů
-    routers=(finance_router,),
+    routers=(finance_router, finance_accounts_router),
     hourly=(ScheduledStep("finance import cleanup", import_core.cleanup_expired),),
 )

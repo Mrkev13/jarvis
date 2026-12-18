@@ -100,6 +100,22 @@ use the synthetic format in `tests/finance_fakes.py` (not a real bank format).
 - **Privacy**: responses, issues, events, Activity and logs never contain row values, account/card numbers,
   counterparty names, filenames or file contents (canary test). Stored descriptions mask digit runs ≥ 12 as „…1234“.
 
+## Import UI (MRK-64): `/finance/import`
+
+- Flow: account → file → preview → confirm → result. Before the upload the page shows the supported formats and the
+  size cap (`GET /finance/imports/limits` → `max_bytes`, registered adapters with a Czech label). The format is
+  detected from the content, never from the file extension.
+- Accounts: `GET /finance/accounts[?include_archived=true]` and quick create `POST /finance/accounts`
+  (`{name, institution?, kind?}`, Activity in the same transaction). Full account management is MRK-65. The built-in
+  „Ruční / hotovost“ account is not offered for imports.
+- The preview shows only the account, the format (bank + format + version), the date range, six counts and the issues
+  (row number + category + column). With invalid rows the confirm button stays disabled until the user ticks
+  „skip invalid rows“ (`skip_invalid=true`). Cancel deletes the temporary file through the API.
+- Result: counts, a link to `/finance?import_id=N` (`GET /finance/transactions?import_id=N`) and the note that the
+  source file was deleted. History: date, account, format, counts and status, without a filename.
+- Errors come only from the allowlisted categories (`modules/finance/importLib.ts`), never from the response body.
+  Nothing from the statement goes to `localStorage`. UI check: `ui-check.mjs`, section MRK-64, mock in `mock-api.mjs`.
+
 ## mBank adapter (MRK-63): GPC/ABO is the primary format
 
 Decided on a real mBank export pair (CSV + GPC, same account and period) profiled **structurally only** – no value was
@@ -161,6 +177,5 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
 
 ## Next
 
-Import UI (MRK-64),
-transactions/categories/rules (MRK-65), overview/Search/What Changed (MRK-66), real-data acceptance (MRK-68).
+Transactions/categories/rules (MRK-65), overview/Search/What Changed (MRK-66), real-data acceptance (MRK-68).
 Real bank files are never committed, logged or put into fixtures.
