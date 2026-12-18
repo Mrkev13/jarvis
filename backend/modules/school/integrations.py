@@ -15,6 +15,7 @@ from modules.school.models import StudyCourse, StudyMaterial
 from modules.school.router import router
 from modules.school.subjects import router as subjects_router
 from modules.school.progress import router as progress_router
+from modules.school.exam_prep import router as exam_prep_router
 from time_utils import local_to_utc
 
 SEARCH_LIMIT = 500
@@ -81,4 +82,4 @@ SEARCH = (SearchSource('school_materials', 11, search_materials),)
 CONTEXT = (ContextSection('school_materials', ('materia', 'prezentac', 'skripta', 'podklad', 'studijni', 'moodle', 'slajd', 'pdf', 'kapitol', 'ucit'),
                           order=11, build=context_materials),)
 ENTITY_REFS = (EntityRef('study_material', MATERIAL_HREF),)
-ROUTERS = (router, subjects_router, progress_router)  # MRK-75 PATCH /school/subject/{id}, MRK-86 zápočet a docházka
+ROUTERS = (router, subjects_router, progress_router, exam_prep_router)  # MRK-75 PATCH /school/subject/{id}, MRK-86 zápočet a docházka, MRK-172 příprava na zkoušky

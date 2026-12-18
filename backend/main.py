@@ -2981,6 +2981,8 @@ def delete_school_exam(item_id: int):
             delta=delta_dict(item, None, ["title", "exam_type", "exam_date", "status", "notes", "subject_id"]),
             user_context="manual"
         )
+        from modules.school import exam_prep  # MRK-172: příprava + zrušení jejích aktivních připomínek
+        exam_prep.delete_prep(db, item.id, exam_title=item.title)
 
         db.delete(item)
         db.commit()

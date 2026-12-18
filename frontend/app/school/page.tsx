@@ -53,6 +53,8 @@ import {
 import { cx, priorityTone } from "@/lib/ui";
 import { SubjectList } from "@/modules/school/SubjectList";
 import { ProgressPanel } from "@/modules/school/ProgressPanel";
+import { ExamPrepPanel } from "@/modules/school/ExamPrepPanel";
+import { prepTone, type PrepSummaries, type PrepView } from "@/modules/school/examPrepLib";
 import { Timetable } from "@/modules/school/Timetable";
 import { useModuleAccess } from "@/hooks/useModules";
 
@@ -146,6 +148,16 @@ export default function SchoolPage() {
   const [reopening, setReopening] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; signal: number } | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
+  // MRK-172: příprava na zkoušky – stav u řádku, panel na klepnutí (odkaz z upozornění /school?exam=ID ho otevře)
+  const [prepSummaries, setPrepSummaries] = useState<PrepSummaries>({});
+  const [prepOpen, setPrepOpen] = useState<number[]>(() => {
+    if (typeof window === "undefined") return [];
+    const id = Number(new URLSearchParams(window.location.search).get("exam"));
+    return Number.isInteger(id) && id > 0 ? [id] : [];
+  });
+  const onPrepStatus = useCallback((v: PrepView) => {
+    setPrepSummaries((prev) => ({ ...prev, [String(v.exam.id)]: v.status }));
+  }, []);
   // MRK-126: odcházející řádek plynule zmizí, fokus přejde na souseda (jinak na nadpis Termíny)
   const rowExit = useRowExit(() => document.getElementById("school-deadlines"));
 
@@ -194,6 +206,10 @@ export default function SchoolPage() {
         .then((r) => (r.ok ? r.json() : null))
         .then((body) => setMoodle(moodleDeadlines(body)))
         .catch(() => setMoodle([]));
+      apiFetch("/school/exam-prep")
+        .then((r) => (r.ok ? r.json() : {}))
+        .then((body: PrepSummaries) => setPrepSummaries(body && typeof body === "object" ? body : {}))
+        .catch(() => setPrepSummaries({}));
 
       const offered = offeredSubjects(subj);
       const keep = (id: string) => (offered.some((s) => String(s.id) === id) ? id : offered[0] ? String(offered[0].id) : "");
@@ -599,6 +615,9 @@ export default function SchoolPage() {
     const e = entry.item;
     const closed = isExamClosed(e.status);
     const status = examStatusMeta(e.status);
+    const prep = prepSummaries[String(e.id)];
+    const canPrep = !closed && Boolean(e.exam_date);
+    const showPrep = canPrep && prepOpen.includes(e.id);
     return (
       <EntityRow
         key={entry.key}
@@ -613,6 +632,7 @@ export default function SchoolPage() {
             <DeadlineBadge date={e.exam_date} kind="exam" closed={closed} />
             <StatusBadge tone="neutral">{examTypeLabel(e.exam_type)}</StatusBadge>
             <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+            {prep && prep.state !== "none" ? <StatusBadge tone={prepTone(prep.state)}>{prep.label}</StatusBadge> : null}
           </>
         }
         title={e.title}
@@ -636,6 +656,17 @@ export default function SchoolPage() {
                 Uzavřít
               </Button>
             )}
+            {canPrep ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-expanded={showPrep}
+                aria-label={`Příprava na zkoušku ${e.title}`}
+                onClick={() => setPrepOpen((prev) => (prev.includes(e.id) ? prev.filter((x) => x !== e.id) : [...prev, e.id]))}
+              >
+                Příprava
+              </Button>
+            ) : null}
             <ActionMenu
               icon="more"
               variant="ghost"
@@ -646,6 +677,7 @@ export default function SchoolPage() {
         }
       >
         {e.notes ? <p className="mt-1 max-w-prose whitespace-pre-wrap break-words text-sm text-ink-2">{e.notes}</p> : null}
+        {showPrep ? <ExamPrepPanel examId={e.id} onStatus={onPrepStatus} /> : null}
       </EntityRow>
     );
   }

@@ -484,6 +484,68 @@ function resetSchool() {
   };
 }
 resetSchool();
+
+// MRK-172: příprava na zkoušky – mock návrhu (rovnoměrně do dnů před zkouškou, bez dnů jiných otevřených zkoušek)
+const PREP_TODAY = "2026-10-11";
+const prepLabel = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${d}. ${m}. ${y}`; };
+const prepAddDay = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+function prepStatus(blocks) {
+  const total = blocks.length, done = blocks.filter((b) => b.done).length;
+  const behind = blocks.filter((b) => b.day < PREP_TODAY && !b.done).length;
+  const word = (n) => (n === 1 ? "blok" : n >= 2 && n <= 4 ? "bloky" : "bloků");
+  const state = !total ? "none" : done === total ? "done" : behind ? "behind" : "on_track";
+  const label = state === "none" ? "Bez plánu" : state === "done" ? `${done}/${total} bloků, hotovo`
+    : state === "behind" ? `${done}/${total} bloků, pozadu o ${behind} ${word(behind)}` : `${done}/${total} bloků, v plánu`;
+  return { state, label, total, done, due: blocks.filter((b) => b.day < PREP_TODAY).length, behind,
+    done_hours: blocks.filter((b) => b.done).reduce((s, b) => s + b.hours, 0) };
+}
+function prepView(id) {
+  const exam = schoolState.exams.find((e) => e.id === id);
+  const p = schoolState.prep[id];
+  const open = SCHOOL_EXAM_OPEN.includes(exam.status ?? "");
+  let proposal = null;
+  if (p && open && exam.exam_date) {
+    const busy = new Set(schoolState.exams.filter((e) => e.id !== id && SCHOOL_EXAM_OPEN.includes(e.status ?? "")).map((e) => e.exam_date));
+    const days = [];
+    for (let d = prepAddDay(PREP_TODAY, 1); d < exam.exam_date; d = prepAddDay(d, 1)) if (!busy.has(d)) days.push(d);
+    const doneHours = p.blocks.filter((b) => b.done).reduce((s, b) => s + b.hours, 0);
+    const hours = Math.max(0, p.settings.hours_needed - doneHours);
+    const perDay = Math.max(1, Math.floor(p.settings.max_hours_per_day / p.settings.block_hours));
+    const n = Math.min(Math.ceil(hours / p.settings.block_hours), days.length * perDay);
+    const blocks = [];
+    for (let i = 0; i < n; i++) {
+      const day = days[Math.floor((i * days.length) / n)];
+      const topic = p.settings.topics.length ? p.settings.topics[Math.floor((i * p.settings.topics.length) / n)] : null;
+      blocks.push({ day, day_label: prepLabel(day), hours: Math.min(p.settings.block_hours, hours - i * p.settings.block_hours), topic });
+    }
+    const planned = blocks.reduce((s, b) => s + b.hours, 0);
+    proposal = { key: `mock-${id}-${p.rev}-${p.blocks.filter((b) => b.done).length}`, blocks, hours: planned,
+      shortfall_hours: Math.round((hours - planned) * 100) / 100, free_days: days.length, replaces: p.blocks.filter((b) => !b.done).length,
+      remaining_hours: Math.round(hours * 100) / 100 };
+  }
+  return {
+    exam: { id, title: exam.title, exam_date: exam.exam_date, open, subject_id: exam.subject_id },
+    settings: p ? p.settings : null,
+    blocks: p ? p.blocks.map((b) => ({ ...b, day_label: prepLabel(b.day) })) : [],
+    status: prepStatus(p ? p.blocks : []),
+    proposal,
+    materials: exam.subject_id === 1 ? [{ id: 1, title: "Přednáška 1 – limity", type: "pdf", href: "/school/materials?material=1" }] : [],
+  };
+}
+function resetPrep() {
+  schoolState.prepSeq = 10;
+  schoolState.prep = {
+    1: { rev: 1, settings: { hours_needed: 6, max_hours_per_day: 2, block_hours: 1, topics: ["Limity", "Derivace", "Integrály"], reminder_time: "17:00" },
+      blocks: [
+        { id: 1, day: "2026-10-09", hours: 1, topic: "Limity", done: true, reminder_id: 501 },
+        { id: 2, day: "2026-10-10", hours: 1, topic: "Limity", done: false, reminder_id: 502 },
+        { id: 3, day: "2026-10-12", hours: 1, topic: "Derivace", done: false, reminder_id: 503 },
+        { id: 4, day: "2026-10-13", hours: 1, topic: "Derivace", done: false, reminder_id: 504 },
+        { id: 5, day: "2026-10-14", hours: 2, topic: "Integrály", done: false, reminder_id: 505 },
+      ] },
+  };
+}
+resetPrep();
 const SCHOOL_ASSIGNMENT_DONE = ["done", "completed", "hotovo", "closed", "finished"];
 const SCHOOL_EXAM_OPEN = ["upcoming", "scheduled", ""];
 
@@ -975,6 +1037,7 @@ createServer(async (req, res) => {
   }
   if (url.pathname === "/__mock/school/reset") {
     resetSchool();
+    resetPrep();
     progressCalls.length = 0;
     failNextAttendance = false;
     return respond(200, { ok: true });
@@ -1072,6 +1135,48 @@ createServer(async (req, res) => {
     }
     Object.assign(item, b);
     return respond(200, item, 300);
+  }
+  // MRK-172: příprava na zkoušky (zjednodušený tvar backendu modules/school/exam_prep.py; „dnes" = 2026-10-11).
+  // Zkouška 1 má plán se skluzem o 1 blok, ostatní bez přípravy. /__mock/school/reset vrátí výchozí stav.
+  if (url.pathname === "/school/exam-prep" && req.method === "GET") {
+    return respond(200, Object.fromEntries(Object.keys(schoolState.prep).map((id) => [id, prepView(Number(id)).status])), 80);
+  }
+  const prepMatch = /^\/school\/exam-prep\/(\d+)(\/apply)?$/.exec(url.pathname);
+  if (prepMatch) {
+    const id = Number(prepMatch[1]);
+    const exam = schoolState.exams.find((e) => e.id === id);
+    if (!exam) return respond(404, { detail: { code: "not_found", message: "Zkouška neexistuje." } });
+    if (req.method === "GET") return respond(200, prepView(id), 150);
+    if (req.method === "PUT") {
+      const b = body || {};
+      if (!(b.hours_needed > 0 && b.hours_needed <= 200)) return respond(400, { detail: { code: "invalid", message: "Hodiny přípravy: víc než 0 a nejvýš 200." } });
+      const old = schoolState.prep[id];
+      schoolState.prep[id] = { settings: { hours_needed: b.hours_needed, max_hours_per_day: b.max_hours_per_day, block_hours: b.block_hours,
+        topics: b.topics || [], reminder_time: b.reminder_time || "17:00" }, blocks: old?.blocks || [], rev: (old?.rev || 0) + 1 };
+      return respond(200, prepView(id), ACTION_DELAY_MS);
+    }
+    if (req.method === "DELETE") {
+      delete schoolState.prep[id];
+      return respond(200, { deleted: true, ...prepView(id) }, ACTION_DELAY_MS);
+    }
+    if (req.method === "POST" && prepMatch[2]) {
+      const view = prepView(id);
+      if (!view.proposal || body?.proposal_key !== view.proposal.key) return respond(409, { detail: { code: "stale", message: "Návrh se mezitím změnil – načti ho znovu." } });
+      const p = schoolState.prep[id];
+      p.blocks = p.blocks.filter((x) => x.done).concat(view.proposal.blocks.map((x) => ({ ...x, id: ++schoolState.prepSeq, done: false, reminder_id: schoolState.prepSeq + 500 })));
+      p.blocks.sort((a, c) => a.day.localeCompare(c.day));
+      return respond(200, prepView(id), ACTION_DELAY_MS);
+    }
+  }
+  const prepBlock = /^\/school\/exam-prep\/blocks\/(\d+)\/(complete|reopen)$/.exec(url.pathname);
+  if (prepBlock && req.method === "POST") {
+    const bid = Number(prepBlock[1]);
+    const entry = Object.entries(schoolState.prep).find(([, p]) => p.blocks.some((x) => x.id === bid));
+    if (!entry) return respond(404, { detail: { code: "not_found", message: "Blok neexistuje." } });
+    const block = entry[1].blocks.find((x) => x.id === bid);
+    if (block.done === (prepBlock[2] === "complete")) return respond(409, { detail: { code: "state", message: "Blok už je v tomhle stavu." } });
+    block.done = prepBlock[2] === "complete";
+    return respond(200, prepView(Number(entry[0])), ACTION_DELAY_MS);
   }
   const schoolMatch = /^\/school\/(assignment|exam)\/(\d+)\/(complete|reopen|close)$/.exec(url.pathname);
   if (schoolMatch && req.method === "POST") {
