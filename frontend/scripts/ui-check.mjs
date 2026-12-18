@@ -3530,6 +3530,69 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28a2) MRK-168 – „Špatná odpověď“ v chatu (desktop i mobil) → Nastavení → Jarvis → Nahlášené odpovědi → test + scénář
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });
+  const rail = page.getByRole("complementary", { name: "Konverzace" });
+  if (width > 500) {
+    await rail.getByRole("button", { name: "+ Nový chat" }).click();
+    await page.waitForTimeout(600);
+  }
+  await aiSend(page, "Ahoj, jak se máš?");
+  const report = page.getByRole("button", { name: "Špatná odpověď" }).last();
+  check(`feedback ${label}: u odpovědi je „Špatná odpověď“`, await eventually(() => report.isVisible(), 5000));
+  await report.click();
+  const form = page.getByRole("form", { name: "Nahlásit špatnou odpověď" });
+  await form.getByLabel(/Co bylo špatně/).fill(`Měl se podívat do Aktivity (${label}).`);
+  if (label === "desktop") await page.screenshot({ path: `${OUT}ai-feedback-form-desktop.png` });
+  await form.getByRole("button", { name: "Nahlásit" }).click();
+  check(`feedback ${label}: nahlášeno`, await eventually(() => page.getByText(/Nahlášeno – díky/).isVisible(), 4000));
+  check(`feedback ${label}: chat bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (label === "mobil") await page.screenshot({ path: `${OUT}ai-feedback-mobile.png` });
+
+  await page.goto(`${BASE}/jarvis/settings`, { waitUntil: "networkidle" });
+  await page.getByRole("tab", { name: /Nahlášené odpovědi/ }).click();
+  const item = page.getByRole("list", { name: "Nahlášené odpovědi" }).locator("li").filter({ hasText: `(${label})` }).first();
+  check(`feedback ${label}: v přehledu s dotazem, poznámkou a souhrnem`, await eventually(() => item.isVisible(), 4000)
+    && (await item.innerText()).includes("Ahoj, jak se máš?") && (await item.innerText()).includes("Router: areas"));
+  const toTest = item.getByRole("button", { name: "Převést na test" });
+  check(`feedback ${label}: bez nástroje nejde převést na test`, await toTest.isDisabled());
+  await item.getByRole("button", { name: "get_recent_activity" }).click();
+  // Závod z review/CI: PATCH na serveru proběhne, ale odpověď podržíme, dokud se nenačte záložka „Převedeno na test“.
+  // Pozdě doručené uložení pak nesmí přepsat nově načtený výpis (dřív položka zmizela a ukázal se prázdný stav).
+  let releasePatch;
+  const held = new Promise((resolve) => (releasePatch = resolve));
+  const patchRoute = /:8000\/ai\/feedback\/\d+$/;
+  await page.route(patchRoute, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await toTest.click();
+  await page.getByRole("tab", { name: /Převedeno na test/ }).click();
+  const tested = page.getByRole("list", { name: "Nahlášené odpovědi" }).locator("li").filter({ hasText: `(${label})` }).first();
+  const shownBeforeSave = await eventually(() => tested.isVisible(), 4000);
+  releasePatch();
+  await page.waitForTimeout(1000);
+  await page.unroute(patchRoute);
+  check(`feedback ${label}: převedeno na test (i když uložení doběhne po přepnutí záložky)`,
+    shownBeforeSave && (await tested.isVisible()));
+  if (label === "desktop") {
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 4000 }).catch(() => null),
+      tested.getByRole("button", { name: "Stáhnout scénář" }).click(),
+    ]);
+    check("feedback desktop: scénář se stáhne jako feedback-N.json", /^feedback-\d+\.json$/.test(download?.suggestedFilename() ?? ""), download?.suggestedFilename());
+    await page.screenshot({ path: `${OUT}jarvis-feedback-desktop.png`, fullPage: true });
+  } else {
+    check("feedback mobil: přehled bez přetečení", (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}jarvis-feedback-mobile.png`, fullPage: true });
+  }
+  check(`feedback ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 28b) MRK-170 – Nastavení → Hlídání (Proactive Engine): stav pravidel, vypnutí, push, parametr; Odložit ve zvonku
 for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await fetch(`${MOCK}/__mock/watch/reset`);

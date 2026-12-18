@@ -87,3 +87,30 @@ každá s úrovní sarkasmu (0 věcná, 1 lehká ironie, 2 výrazná). Testy: `b
 
 Zatím se katalog používá pro ranní pozdrav (`device_greeting_bridge.compose`): úvod podle části dne a komentář
 podle dne (nabitý den, klidný den, věci čekající na pozornost). Agent na PC se nemění – text dostává hotový z Hubu.
+
+## Nahlášení špatné odpovědi → regresní scénář (MRK-168)
+
+Když Jarvis v chatu odpoví špatně (špatný nástroj, chybějící data, špatná akce), dá se to nahlásit a převést na test,
+který hlídá, aby se chyba nevrátila. Logika: `backend/ai_feedback.py`, testy `backend/tests/test_ai_feedback.py`.
+
+- **Souhrn rozhodnutí:** `ask_ai` ke každé odpovědi sestaví `AnswerTrace` – důvod a oblasti routeru, nabídnuté
+  nástroje, záměr zápisu, rozšíření, názvy zavolaných nástrojů po kolech a navržené akce. Žádný prompt, argumenty ani
+  výsledky nástrojů. `/chat` ho uloží k odpovědi (`messages.ai_trace`, migrace `0043_ai_feedback`), klientovi ho
+  neposílá a vrací jen `message_id`. Odpovědi Planneru mají souhrn `{"path": "planner"}`.
+- **Nahlášení:** u uložené odpovědi v chatu tlačítko *Špatná odpověď* s nepovinnou poznámkou (nejvýš 1 000 znaků),
+  na desktopu i mobilu. `POST /ai/feedback {message_id, note}` uloží dotaz (předchozí zprávu uživatele), odpověď,
+  souhrn a poznámku do `ai_feedback_reports`; každou odpověď jen jednou (409 `already_reported`).
+  Zápis jde do Aktivity ve stejné transakci, jen s číslem nahlášení, bez obsahu.
+- **Bez Finance a secrets:** dotaz, jehož oblasti (router nebo klasifikace textu) patří do `AI_EXCLUDED_AREAS`
+  (MRK-60), se uloží bez dotazu a odpovědi (`redacted`), takže z něj nejde udělat scénář. Klíče, tokeny, hesla
+  a dlouhé náhodné řetězce se před uložením nahradí `[skryto]`. Nahlášení se nikdy neposílají do AI.
+- **Přehled:** Nastavení → Jarvis → *Nahlášené odpovědi* (stavy *nové*, *převedeno na test*, *vyřešeno*). U nahlášení
+  je dotaz, odpověď, poznámka a čitelný souhrn rozhodnutí. Vybereš, jaké nástroje měl Jarvis použít (nejvýš 5,
+  jen z registru), převedeš na test a stáhneš scénář. `GET/PATCH /ai/feedback`, `GET /ai/feedback/{id}/scenario`.
+- **Scénář:** JSON `{v, id, note, messages, observed, expected: {tools}}` patří do `backend/tests/ai_scenarios/<id>.json`.
+  `test_ai_regression_scenarios.py` ho přehraje bez LLM: (1) router musí pro dotaz nabídnout očekávané nástroje,
+  (2) fake LLM je od místa chyby zavolá a `ask_ai` je nesmí zablokovat (`tool_not_routed`, `write_not_available`,
+  `module_unavailable`). Bez opravy má scénář padat, s opravou projít. Router se tu ověřuje jen z textu dotazu;
+  CURRENT STATE z DB do scénáře nepatří.
+- Ukázka: `feedback-1` – „co jsem dneska udělal?“ nedostalo `get_recent_activity`. Oprava: nové výrazy oblasti
+  Aktivita v `tool_router._INTENT_WORDS`.

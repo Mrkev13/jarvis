@@ -93,7 +93,10 @@ _GREETING_RE = re.compile(
 _INTENT_WORDS = {
     AREA_MEMORY: ("pamat", "pamet", "zapamatuj", "vzpomen", "memory", "uloz si", "poznamenej si"),
     AREA_ACTIVITY: ("aktivit", "zmeny", "zmenil", "zmenilo", "historie zmen", "naposledy", "co jsem delal",
-                    "co se delo", "posledni zmen"),
+                    "co se delo", "posledni zmen",
+                    # MRK-168 (nahlášený případ feedback-1): „co jsem dneska udělal?“ nedostalo get_recent_activity
+                    "co jsem udelal", "co jsem dnes udelal", "co jsem dneska udelal", "co jsem vcera udelal",
+                    "co jsem stihl", "co jsem dnes stihl", "co jsem dneska stihl"),
 }
 _WRITE_AREAS = frozenset(a for s in WRITE_SPECS for a in s.areas)
 

@@ -617,8 +617,31 @@ class Message(Base):
     role = Column(String(20), nullable=False)
     content = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # MRK-168: strukturovaný souhrn, jak odpověď vznikla (route, názvy nástrojů po kolech, pending akce) – JSON,
+    # bez promptu, argumentů a výsledků nástrojů. Jen u odpovědí z LLM cesty.
+    ai_trace = Column(Text, nullable=True)
 
     conversation = relationship("Conversation", back_populates="messages")
+
+
+class AiFeedbackReport(Base):
+    """MRK-168: nahlášená špatná odpověď Jarvise → přehled → regresní scénář (ai_feedback.py)."""
+    __tablename__ = "ai_feedback_reports"
+
+    id = Column(Integer, primary_key=True)
+    message_id = Column(Integer, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True, unique=True)
+    question = Column(Text, nullable=True)  # None = neuloženo (Finance) nebo dotaz chybí
+    answer = Column(Text, nullable=True)
+    trace = Column(Text, nullable=True)  # kopie messages.ai_trace v okamžiku nahlášení
+    note = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="new")  # new | test | resolved
+    expected = Column(Text, nullable=True)  # JSON {"tools": [...]} – co měl Jarvis zvolit
+    redacted = Column(Boolean, nullable=False, default=False)  # text dotazu/odpovědi se kvůli Finance neuložil
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+Index("ix_ai_feedback_reports_status", AiFeedbackReport.status)
 
 
 class Notification(Base):

@@ -12,6 +12,7 @@ import {
   type ChatMessage,
 } from "@/lib/aiChat";
 import { MOTION } from "@/lib/motion";
+import { reportAnswer as sendReport } from "@/lib/aiFeedback";
 import {
   confirmActionBody,
   isUndoAvailable,
@@ -33,7 +34,7 @@ export type ActionOutcome = {
   undoActionId?: string;
 };
 
-type RawMessage = { id: number; role: "user" | "assistant"; content: string; created_at?: unknown };
+type RawMessage = { id: number; role: "user" | "assistant"; content: string; created_at?: unknown; reported?: unknown };
 
 let localSeq = 0;
 const localId = (prefix: string) => `${prefix}-${Date.now()}-${++localSeq}`;
@@ -161,10 +162,18 @@ export function useAiChat({
           if (leftover.length) setPendingActions(leftover);
           return true;
         }
-        const data = (await response.json()) as { answer?: string; pending_actions?: unknown; planner_result?: unknown };
+        const data = (await response.json()) as { answer?: string; pending_actions?: unknown; planner_result?: unknown; message_id?: unknown };
         setHistory((h) => [
           ...h,
-          { id: localId("a"), role: "assistant", content: data.answer ?? "", createdAt: Date.now(), plannerCard: plannerCardFrom(data.planner_result) },
+          {
+            id: localId("a"),
+            role: "assistant",
+            content: data.answer ?? "",
+            createdAt: Date.now(),
+            plannerCard: plannerCardFrom(data.planner_result),
+            // MRK-168: id uložené odpovědi → jde nahlásit jako špatnou
+            serverId: typeof data.message_id === "number" ? data.message_id : undefined,
+          },
         ]);
         const incoming = normalizePendingActions(data.pending_actions);
         if (incoming.length) setPendingActions(incoming);
@@ -258,6 +267,15 @@ export function useAiChat({
     [appendLocal],
   );
 
+  /** MRK-168: nahlásit odpověď jako špatnou; úspěch i „už nahlášeno“ ji v historii označí. */
+  const reportAnswer = useCallback(async (serverId: number, note: string) => {
+    const out = await sendReport(serverId, note, apiFetch);
+    if (out.ok || out.category === "already_reported") {
+      setHistory((h) => h.map((m) => (m.serverId === serverId ? { ...m, reported: true } : m)));
+    }
+    return out;
+  }, []);
+
   return {
     history,
     loadingMessages,
@@ -275,6 +293,7 @@ export function useAiChat({
     confirm,
     reject,
     requestUndo,
+    reportAnswer,
   };
 }
 

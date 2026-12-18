@@ -14,6 +14,9 @@ export type ChatMessage = {
   content: string;
   createdAt: number;
   plannerCard?: PlannerCardLike | null;
+  /** MRK-168: id zprávy v DB (odpověď jde nahlásit) a zda už je nahlášená. */
+  serverId?: number;
+  reported?: boolean;
 };
 
 export type Conversation = { id: number; title: string; createdAt: number; updatedAt: number };
@@ -32,8 +35,15 @@ export function mapConversation(raw: { id: number; title: string; created_at?: u
   return { id: raw.id, title: raw.title, createdAt: toTs(raw.created_at), updatedAt: toTs(raw.updated_at) };
 }
 
-export function mapMessage(raw: { id: number; role: ChatRole; content: string; created_at?: unknown }): ChatMessage {
-  return { id: `db-${raw.id}`, role: raw.role, content: raw.content, createdAt: toTs(raw.created_at) };
+export function mapMessage(raw: { id: number; role: ChatRole; content: string; created_at?: unknown; reported?: unknown }): ChatMessage {
+  return {
+    id: `db-${raw.id}`,
+    role: raw.role,
+    content: raw.content,
+    createdAt: toTs(raw.created_at),
+    serverId: raw.id,
+    reported: raw.reported === true,
+  };
 }
 
 /** planner_result z /chat → karta, jen když má známý typ. */
