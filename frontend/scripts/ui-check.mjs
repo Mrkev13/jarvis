@@ -4548,6 +4548,28 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check("import: stejný výpis podruhé = už importováno", await eventually(() => page.getByText(/Tenhle výpis už je importovaný/).isVisible(), 4000));
     await page.getByRole("button", { name: "Nahrát jiný výpis" }).click();
 
+    // review MRK-64: server commit dokončí, ale odpověď se ztratí → UI netvrdí „nic se nezapsalo“
+    await input.setInputFiles(file(`GPC LOST ${CANARY}`));
+    const lostConfirm = page.getByRole("button", { name: /^Importovat/ });
+    await lostConfirm.waitFor({ timeout: 4000 }).catch(() => undefined);
+    await page.route("**/finance/imports/*/commit*", async (route) => {
+      await route.fetch().catch(() => undefined);
+      await route.abort("failed");
+    });
+    await lostConfirm.click();
+    const unverified = page.getByRole("alert").filter({ hasText: "výsledek importu není ověřený" });
+    check("import: ztracená odpověď commitu = neověřený výsledek, ne „nic se nezapsalo“",
+      await eventually(() => unverified.isVisible(), 4000)
+        && !(await unverified.innerText()).includes("Nic se nezapsalo")
+        && (await state()).imports.filter((s) => s === "committed").length === 2);
+    await page.unroute("**/finance/imports/*/commit*");
+    check("import: po neověřeném výsledku se historie načte znovu a ukáže zapsaný import",
+      await eventually(async () => (await history.innerText().catch(() => "")).match(/Importováno/g)?.length === 2, 4000));
+    await page.screenshot({ path: `${OUT}finance-import-unverified.png`, fullPage: true });
+    // náhled zůstal; zrušení už zapsaného náhledu backend odmítne jako neaktivní → zpět na výběr souboru
+    await page.getByRole("button", { name: "Zrušit import" }).click();
+    await input.waitFor({ timeout: 4000 }).catch(() => undefined);
+
     await input.setInputFiles(file(`GPC OK ${CANARY}`));
     const cancel = page.getByRole("button", { name: "Zrušit import" });
     await cancel.waitFor({ timeout: 4000 }).catch(() => undefined);

@@ -114,6 +114,9 @@ use the synthetic format in `tests/finance_fakes.py` (not a real bank format).
 - Result: counts, a link to `/finance?import_id=N` (`GET /finance/transactions?import_id=N`) and the note that the
   source file was deleted. History: date, account, format, counts and status, without a filename.
 - Errors come only from the allowlisted categories (`modules/finance/importLib.ts`), never from the response body.
+  "Nothing was written" is shown only when the backend says so (`commit_failed`). A commit whose response is lost,
+  unreadable or has no category (proxy 5xx) is **unverified**: the UI keeps the preview and points to the import
+  history, because the server may have committed.
   Nothing from the statement goes to `localStorage`. UI check: `ui-check.mjs`, section MRK-64, mock in `mock-api.mjs`.
 
 ## mBank adapter (MRK-63): GPC/ABO is the primary format

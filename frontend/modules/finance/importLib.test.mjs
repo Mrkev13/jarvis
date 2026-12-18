@@ -118,3 +118,31 @@ test("upload sends the raw file without a filename; errors map to safe text", as
   await cancelImport("7-abc", rec);
   assert.deepEqual(seen, ["/finance/imports/7-abc/commit?skip_invalid=true", "/finance/imports/7-abc/commit", "/finance/imports/7-abc/cancel"]);
 });
+
+// regrese (review MRK-64): commit na serveru mohl proběhnout, i když odpověď nedorazila – nikdy „nic se nezapsalo“
+test("commit with a lost or unreadable response is unverified, never 'nothing written'", async () => {
+  const lost = async () => { throw new TypeError("Failed to fetch"); };
+  const cases = [
+    lost,
+    async () => new Response("not json", { status: 200 }), // úspěch, ale tělo nejde přečíst
+    async () => new Response("<html>502 Bad Gateway</html>", { status: 502 }), // proxy bez kategorie
+  ];
+  for (const fetcher of cases) {
+    const r = await commitImport("7-abc", false, fetcher);
+    assert.deepEqual([r.ok, r.category], [false, "unverified"]);
+    assert.match(r.message, /není ověřený/);
+    assert.match(r.message, /historii/);
+    assert.doesNotMatch(r.message, /Nic se nezapsalo/);
+    assert.equal(isTerminal(r.category), false, "náhled zůstane, uživatel nejdřív ověří historii");
+  }
+  // backend řekl, že commit selhal a vrátil se → tam „nic se nezapsalo“ platí
+  const failed = await commitImport("7-abc", false, async () =>
+    new Response(JSON.stringify({ detail: { category: "commit_failed" } }), { status: 500 }));
+  assert.equal(failed.category, "commit_failed");
+  assert.match(failed.message, /Nic se nezapsalo/);
+  // obecné hlášky bez kategorie nic netvrdí o zápisu
+  assert.doesNotMatch(importErrorMessage(null), /nezapsalo/);
+  assert.doesNotMatch(importErrorMessage("network"), /nezapsalo/);
+  const up = await uploadStatement(new Blob(["x"]), 2, lost);
+  assert.equal(up.category, "network", "nahrání náhledu nic nezapisuje – obyčejná síťová chyba");
+});

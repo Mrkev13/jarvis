@@ -79,9 +79,13 @@ const ERRORS: Record<string, string> = {
   invalid_rows_need_consent: "Výpis má neplatné řádky – potvrď, že je chceš přeskočit.",
   commit_failed: "Import se nepovedl. Nic se nezapsalo.",
   import_operation_failed: "Operace se nepovedla. Nic se nezapsalo.",
-  network: "Server je nedostupný. Nic se nezapsalo.",
+  network: "Server je nedostupný – zkus to znovu.",
+  // potvrzení importu bez čitelné odpovědi: server mohl transakce zapsat i tak (MRK-64 review)
+  unverified:
+    "Spojení se přerušilo a výsledek importu není ověřený – mohl se zapsat. Zkontroluj historii importů níže, než to zkusíš znovu.",
 };
-const GENERIC = "Import se nepovedl. Nic se nezapsalo.";
+// obecná hláška nic netvrdí o zápisu: bez kategorie z backendu výsledek neznáme
+const GENERIC = "Import se nepovedl.";
 
 export function importErrorMessage(category: unknown): string {
   return typeof category === "string" && Object.hasOwn(ERRORS, category) ? ERRORS[category] : GENERIC;
@@ -267,18 +271,26 @@ export function isTerminal(category: string | null): boolean {
 export type Outcome<T> = { ok: true; data: T } | { ok: false; category: string | null; message: string };
 type Fetcher = (path: string, init: RequestInit) => Promise<Response>;
 
-async function call<T>(fetcher: Fetcher, path: string, init: RequestInit): Promise<Outcome<T>> {
+/**
+ * `uncertain`: operace, která na serveru zapisuje (potvrzení importu). Když odpověď nedorazí nebo nejde přečíst
+ * a backend neřekl kategorii chyby, výsledek je neověřený – klient nesmí tvrdit, že se nic nezapsalo.
+ */
+async function call<T>(fetcher: Fetcher, path: string, init: RequestInit, uncertain = false): Promise<Outcome<T>> {
+  const unknown = (fallback: string | null): Outcome<T> => {
+    const category = uncertain ? "unverified" : fallback;
+    return { ok: false, category, message: importErrorMessage(category) };
+  };
   let res: Response;
   try {
     res = await fetcher(path, init);
   } catch {
-    return { ok: false, category: "network", message: importErrorMessage("network") };
+    return unknown("network");
   }
   if (res.ok) {
     try {
       return { ok: true, data: (await res.json()) as T };
     } catch {
-      return { ok: false, category: null, message: GENERIC };
+      return unknown(null);
     }
   }
   let category: string | null = null;
@@ -289,6 +301,7 @@ async function call<T>(fetcher: Fetcher, path: string, init: RequestInit): Promi
     // ne-JSON tělo (proxy/HTML) – obecná hláška
   }
   if (!category && res.status === 413) category = "file_too_large";
+  if (!category) return unknown(null); // proxy / výpadek uprostřed: backend o výsledku nic neřekl
   return { ok: false, category, message: importErrorMessage(category) };
 }
 
@@ -304,7 +317,7 @@ export function uploadStatement(file: Blob, accountId: number, fetcher: Fetcher)
 
 export function commitImport(token: string, skipInvalid: boolean, fetcher: Fetcher): Promise<Outcome<ImportPreview>> {
   const q = skipInvalid ? "?skip_invalid=true" : "";
-  return call(fetcher, `${IMPORTS_PATH}/${encodeURIComponent(token)}/commit${q}`, { method: "POST" });
+  return call(fetcher, `${IMPORTS_PATH}/${encodeURIComponent(token)}/commit${q}`, { method: "POST" }, true);
 }
 
 export function cancelImport(token: string, fetcher: Fetcher): Promise<Outcome<unknown>> {
