@@ -94,10 +94,10 @@ export function MonthOverview() {
               {o.by_category.length === 0 ? (
                 <p className="text-sm text-ink-muted">V tomhle měsíci žádné výdaje.</p>
               ) : (
-                <ul className="space-y-2.5" aria-label="Výdaje podle kategorií">
+                <ul className="space-y-1" aria-label="Výdaje podle kategorií">
                   {o.by_category.map((c) => (
                     <li key={c.category_id ?? "rest"}>
-                      <Link href={categoryHref(o, c.category_id)} className="group block rounded-sm focus-visible:outline-2">
+                      <Link href={categoryHref(o, c.category_id)} className="group flex min-h-10 flex-col justify-center rounded-sm py-1 focus-visible:outline-2">
                         <span className="flex items-baseline justify-between gap-3 text-sm">
                           <span className="min-w-0 truncate text-ink group-hover:underline">{c.name}</span>
                           <span className="shrink-0 tabular-nums text-ink">{formatMinor(c.amount_minor, o.currency)}</span>
@@ -121,18 +121,21 @@ export function MonthOverview() {
               {o.largest_expenses.length === 0 ? (
                 <p className="text-sm text-ink-muted">Žádné výdaje.</p>
               ) : (
-                <ol className="space-y-2" aria-label="Největší výdaje">
+                <ol className="space-y-1" aria-label="Největší výdaje">
                   {o.largest_expenses.map((t) => (
-                    <li key={t.id} className="flex items-baseline justify-between gap-3 text-sm">
-                      <span className="min-w-0">
-                        <Link href={`/finance/transactions?transaction=${t.id}`} className="block truncate text-ink hover:underline">
-                          {t.title}
-                        </Link>
-                        <span className="text-xs text-ink-muted">
-                          {formatDate(t.booked_on)} · {t.category_name}
+                    <li key={t.id}>
+                      <Link
+                        href={`/finance/transactions?transaction=${t.id}`}
+                        className="group flex min-h-10 items-center justify-between gap-3 rounded-sm py-1 text-sm focus-visible:outline-2"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-ink group-hover:underline">{t.title}</span>
+                          <span className="text-xs text-ink-muted">
+                            {formatDate(t.booked_on)} · {t.category_name}
+                          </span>
                         </span>
-                      </span>
-                      <span className="shrink-0 tabular-nums text-ink">{formatMinor(t.amount_minor, o.currency)}</span>
+                        <span className="shrink-0 tabular-nums text-ink">{formatMinor(t.amount_minor, o.currency)}</span>
+                      </Link>
                     </li>
                   ))}
                 </ol>
