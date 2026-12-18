@@ -18,15 +18,17 @@ Changes made on the server after the import are recorded in `PRODUCTION_CHANGES.
 | Image trusted by its revision label | The updater always builds from the verified release with `--iidfile` and writes a root-only provenance record (`$STATE_DIR/provenance/<SHA>.json`, 0600); the transaction requires the target tags to point at exactly those IDs and records them in the journal |
 | CI gate not bound to the branch | `check-ci.sh` (root-owned copy in `mrk108/`) accepts only the newest `ci.yml` push run for exactly this SHA on the production branch, completed with success |
 | Tailnet hostname in scripts | `DEPLOY_NEXT_PUBLIC_API_URL` from a local systemd drop-in (`20-local.conf.example`); the placeholder is refused |
+| `--check` built the images (MRK-176) | `--check` is read-only: no release directory, no build; it reuses images with a provenance record (the transaction verifies the tags) or reports `TARGET_IMAGES_NOT_BUILT` + `UPDATE_AVAILABLE_CHECK_ONLY`. `--prepare` builds and records provenance without deploying (the old `--check`) |
+| Inherited `TEMP` removed by the updater (MRK-176) | With `TEMP=/tmp` in the environment and an existing release directory the EXIT trap ran `rm -rf -- "$TEMP"`; the updater now resets `TEMP` at start |
 
-Open: `--check` still builds images (P2); snapshots in `/var/lib/standa-hub/deployments` hold secrets (root, 0700;
-retention since MRK-177, see below); Alembic head changes still block automatic deployment (migration `0029` needs a controlled
+Open: snapshots in `/var/lib/standa-hub/deployments` hold secrets (root, 0700; retention since MRK-177, see below);
+Alembic head changes still block automatic deployment (migration `0029` needs a controlled
 procedure); no restart without a version change; WoT game-assets as an external read-only volume.
 
 ## Tests
 
 `backend/tests/test_deploy_v3.py` runs the real updater, transaction, journal, release and backup checks against a fake
-`docker` / `curl` / `gh` and a real git repository with a local origin: happy path, `--check`, migration head change,
+`docker` / `curl` / `gh` and a real git repository with a local origin: happy path, `--check` (builds nothing), `--prepare`, migration head change,
 unhealthy backend, failed frontend start, power loss while deploying, during the rollback and in `prepared`, a changed
 container in `prepared`, journal-less and staging directories, re-tagged or unrecorded target images, the CI gate.
 `DEPLOY_*` variables point the scripts at temporary paths and the current UID; the systemd unit sets only

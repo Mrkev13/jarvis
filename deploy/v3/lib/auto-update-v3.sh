@@ -5,13 +5,21 @@
 # - Images are always built from the verified release with --iidfile; the resulting image IDs go to a root-only
 #   provenance record that the transaction requires. A pre-existing tag with the right revision label is no proof.
 # - check-ci.sh is the root-owned copy in $TRUSTED (run as the git user for its gh login), never the dev checkout's.
+# - MRK-176: --check builds nothing. It reuses images already built with a provenance record (the transaction verifies
+#   the tags against it) or reports TARGET_IMAGES_NOT_BUILT. --prepare builds and records provenance without deploying
+#   (the former --check behaviour); --apply builds and deploys.
 # - Configuration via DEPLOY_* variables with production defaults (tests); DEPLOY_NEXT_PUBLIC_API_URL is required and
 #   comes from a local systemd drop-in, so no hostname lives in Git.
 set -Eeuo pipefail
 umask 077
 
 MODE="${1:---check}"
-[[ "$MODE" == --check || "$MODE" == --apply ]] || { echo 'Usage: auto-update-v3.sh --check|--apply' >&2; exit 2; }
+[[ "$MODE" == --check || "$MODE" == --prepare || "$MODE" == --apply ]] || {
+  echo 'Usage: auto-update-v3.sh --check|--prepare|--apply' >&2; exit 2; }
+
+# TEMP is our staging directory for the release, never inherited: many environments export TEMP=/tmp, and the EXIT
+# trap removes $TEMP - with an existing release directory the inherited value used to survive and `rm -rf /tmp` ran.
+TEMP=''
 
 ROOT=${DEPLOY_ROOT:-/home/standa/projects/jarvis-mrk101}
 TRUSTED=${DEPLOY_TRUSTED:-/usr/local/lib/standa-hub/mrk108}
@@ -66,6 +74,19 @@ fi
 # GitHub approval and backup freshness before any build.
 as_git_user "$TRUSTED/check-ci.sh" "$TARGET"
 python3 -I "$TRUSTED/check-backup.py"
+
+# --check is read-only: no release directory, no build. Images built earlier (--prepare, or an --apply that stopped
+# e.g. on MIGRATION_HEAD_CHANGED) are only trusted through their provenance record, which the transaction verifies.
+if [[ "$MODE" == --check ]]; then
+  if [[ ! -e "$STATE_DIR/provenance/$TARGET.json" ]]; then
+    echo 'TARGET_IMAGES_NOT_BUILT (run --prepare or --apply to build them)'
+    echo 'UPDATE_AVAILABLE_CHECK_ONLY'
+    exit 0
+  fi
+  "$TRANSACTION" --check "$TARGET"
+  echo 'UPDATE_READY_CHECK_ONLY'
+  exit 0
+fi
 
 RELEASE="$RELEASES/$TARGET"
 if [[ -e "$RELEASE" && ( ! -d "$RELEASE" || -L "$RELEASE" ) ]]; then
@@ -138,8 +159,8 @@ print('IMAGE_PROVENANCE_RECORDED')
 PY
 
 "$TRANSACTION" --check "$TARGET"
-if [[ "$MODE" == --check ]]; then
-  echo 'UPDATE_READY_CHECK_ONLY'
+if [[ "$MODE" == --prepare ]]; then
+  echo 'UPDATE_PREPARED'
   exit 0
 fi
 "$TRANSACTION" --apply "$TARGET"
