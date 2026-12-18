@@ -389,6 +389,22 @@ test("život: pauzy, rychlost a jas podle denní doby a únavy", () => {
   assert.equal(behavior.celebrationVariant(IDLE_VARIANTS), "Idle_Shake", "oslava milníku = vzácné oklepání");
   assert.equal(behavior.celebrationVariant(["Idle_TailWag"]), "Idle_TailWag");
   assert.equal(behavior.celebrationVariant(["Idle_Look"]), null);
+  // oslava milníku přežije přepnutí výrazu na „success“, které milník sám vyvolá (review MRK-191)
+  let c = behavior.startCelebration(100);
+  let st0 = behavior.celebrationStep(c, 100, "success", false, true);
+  assert.deepEqual([st0.play, st0.c], [null, c], "běží přechod výrazu → počká");
+  st0 = behavior.celebrationStep(c, 100.2, "success", true, true);
+  assert.equal(st0.play, "click", "v radosti nejdřív reakce");
+  c = st0.c;
+  assert.equal(behavior.celebrationStep(c, 101, "success", false, true).play, null, "reakce ještě běží");
+  st0 = behavior.celebrationStep(c, 101.5, "idle", true, true);
+  assert.deepEqual([st0.play, st0.c], ["variant", null], "po reakci oklepání, i když se mezitím vrátil klid");
+  c = behavior.startCelebration(0);
+  assert.equal(behavior.celebrationStep(c, 5, "thinking", true, true).c, c, "přemýšlí → počká");
+  assert.equal(behavior.celebrationStep(c, 5, "sleep", true, true).c, null, "spánek oslavu zruší");
+  assert.equal(behavior.celebrationStep(c, 5, "warning", true, true).c, null, "varování oslavu zruší");
+  assert.equal(behavior.celebrationStep(c, behavior.CELEBRATE_WINDOW + 1, "idle", true, true).c, null, "vyprší");
+  assert.equal(behavior.celebrationStep(c, 1, "idle", true, false).play, "variant", "model bez reakce → rovnou oklepání");
   // hlazení se počítá jednou na pohlazení: hrana nahoru při 0,6, uvolnění až pod 0,1
   let st = { petting: false };
   const starts = [0.2, 0.65, 0.9, 0.4, 0.7, 0.05, 0.8].map((k) => (st = behavior.petEdge(st.petting, k)).started);

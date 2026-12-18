@@ -7,6 +7,7 @@ import DRAGON_GLB from "./vendor/jarvis-dragon.glb.js";
 import {
   DEFAULT_TRAITS,
   WELCOME_WINDOW,
+  celebrationStep,
   celebrationVariant,
   clickFollowUp,
   lifeGapFactor,
@@ -22,6 +23,7 @@ import {
   pointerGesture,
   previewVariant,
   remember,
+  startCelebration,
   trackPointer,
   variantGap,
   welcomeVariant,
@@ -291,6 +293,7 @@ async function start() {
   let track = null; // sledování kurzoru: stojí → naklonění hlavy, pomalý tah → hlazení
   let tiltK = 0;
   let petK = 0;
+  let celebrate = null; // oslava milníku (MRK-191): přežije změnu výrazu, kterou milník sám vyvolá
   let petting = false; // hystereze hlazení: jedno pohlazení = jedna interakce (MRK-191)
   // historie interakcí (MRK-191): jen počty a názvy klipů; mascot.js je pošle agentovi
   const record = (kind, name) => jarvis.dispatchEvent(new CustomEvent("jarvis-record", { detail: { kind, name } }));
@@ -406,6 +409,18 @@ async function start() {
         const k = step.k;
         mix.action.setEffectiveWeight(k);
         mix.base.setEffectiveWeight(1 - k);
+      }
+    }
+    // oslava milníku: v klidu i v radosti, až nic jiného neběží (reakce, pak oklepání)
+    if (celebrate && !force) {
+      const step = celebrationStep(celebrate, t, mood, !once && !mix, !!s.special.click);
+      celebrate = step.c;
+      if (step.play === "click") {
+        endMix();
+        playOnce(s.special.click, s.actions[mood], t, 0.15);
+      } else if (step.play === "variant") {
+        const a = byName(celebrationVariant(s.variants.map((v) => v.getClip().name)));
+        if (a) playMix(a, t);
       }
     }
     // krátké akce jen v klidu, bez kurzoru nad postavičkou a ne při omezeném pohybu (force);
@@ -537,6 +552,7 @@ async function start() {
   const still = () => {
     stop();
     queued = null;
+    celebrate = null;
     if (document.hidden) return;
     stillRaf = requestAnimationFrame((now) => {
       stillRaf = 0;
@@ -572,16 +588,10 @@ async function start() {
     run();
   });
   // milník (MRK-191, mascot.js → jarvis-milestone): radostná reakce a vzácné oklepání; ve spánku a při omezeném pohybu nic
+  // výraz se tu nekontroluje: mascot.js už zapsal novou náladu (milník = „success“), smyčka ji teprve převezme
   jarvis.addEventListener("jarvis-milestone", () => {
-    const busyOnce = once && (current === s.special.enter || current === s.special.exit);
-    if (reduceMotion.matches || !current || mood !== "idle" || busyOnce || document.hidden) return;
-    const t = performance.now() / 1000;
-    endMix();
-    const name = celebrationVariant(s.variants.map((a) => a.getClip().name));
-    if (s.special.click) {
-      playOnce(s.special.click, s.actions.idle, t, 0.15);
-      if (name) queued = { name, at: once.end + 0.3 };
-    } else if (name) queued = { name, at: t };
+    if (reduceMotion.matches || document.hidden) return;
+    celebrate = startCelebration(performance.now() / 1000);
     run();
   });
   // osobnost z agenta (mascot.js); po změně profilu v Hubu drak hned předvede typickou akci nového profilu
