@@ -106,6 +106,21 @@ pub fn fullscreen_busy() -> bool {
     platform::fullscreen_busy()
 }
 
+/// MRK-180: kolik sekund nepřišel vstup z klávesnice ani myši.
+pub fn idle_seconds() -> u64 {
+    platform::idle_seconds()
+}
+
+/// MRK-180: relace je zamčená (Win+L) – vstupní plocha není dostupná.
+pub fn session_locked() -> bool {
+    platform::session_locked()
+}
+
+/// MRK-180: místní hodina PC (0–23) pro denní dobu draka.
+pub fn local_hour() -> Option<u8> {
+    platform::local_hour()
+}
+
 /// MRK-17: otevře adresu Hubu ve výchozím prohlížeči. Jen http(s) – adresa je z místního nastavení, ne z Hubu.
 pub fn open_url(url: &str) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
@@ -202,6 +217,43 @@ mod platform {
         path.is_file().then_some(path)
     }
 
+    pub fn idle_seconds() -> u64 {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: funkce jen vyplní předanou strukturu se správně nastaveným cbSize
+        if unsafe { GetLastInputInfo(&mut info) } == 0 {
+            return 0;
+        }
+        // obě hodnoty jsou ms od startu (u32, přetéká po 49 dnech – wrapping rozdíl to zvládne)
+        let now = unsafe { GetTickCount() };
+        u64::from(now.wrapping_sub(info.dwTime)) / 1000
+    }
+
+    pub fn session_locked() -> bool {
+        use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop};
+        const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+        // SAFETY: zamčená relace (zabezpečená plocha) vstupní plochu neotevře; otevřenou hned zavřeme
+        let desk = unsafe { OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP) };
+        if desk.is_null() {
+            return true;
+        }
+        unsafe { CloseDesktop(desk) };
+        false
+    }
+
+    pub fn local_hour() -> Option<u8> {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SAFETY: funkce jen vyplní předanou strukturu
+        let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+        unsafe { GetLocalTime(&mut t) };
+        u8::try_from(t.wHour).ok().filter(|h| *h < 24)
+    }
+
     pub fn fullscreen_busy() -> bool {
         use windows_sys::Win32::UI::Shell::{
             SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
@@ -296,6 +348,18 @@ mod platform {
 
     pub fn fullscreen_busy() -> bool {
         false
+    }
+
+    pub fn idle_seconds() -> u64 {
+        0
+    }
+
+    pub fn session_locked() -> bool {
+        false
+    }
+
+    pub fn local_hour() -> Option<u8> {
+        None
     }
 
     pub fn open_url(_url: &str) -> Result<(), String> {

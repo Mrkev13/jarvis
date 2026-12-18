@@ -8,6 +8,7 @@ const jarvis = document.getElementById("jarvis");
 const bubble = document.getElementById("bubble");
 
 let lastPersonality = "";
+let lastLife = "";
 
 async function refresh() {
   try {
@@ -24,6 +25,13 @@ async function refresh() {
       lastPersonality = p;
       jarvis.dataset.personality = JSON.stringify({ traits: v.personality || null, rev: v.personality_rev || 0 });
       jarvis.dispatchEvent(new CustomEvent("jarvis-personality"));
+    }
+    // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně
+    const l = JSON.stringify(v.life || null);
+    if (l !== lastLife) {
+      lastLife = l;
+      jarvis.dataset.life = l;
+      jarvis.dispatchEvent(new CustomEvent("jarvis-life"));
     }
   } catch {
     jarvis.dataset.mood = "warning";
