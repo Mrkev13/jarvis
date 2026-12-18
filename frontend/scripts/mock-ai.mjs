@@ -35,6 +35,15 @@ const messages = {
   3: [],
 };
 
+// MRK-168: nahlášené odpovědi (stejné tvary jako ai_feedback.py)
+const TOOLS = ["get_goals", "get_reminders", "get_recent_activity", "get_school_exams", "add_reminder"];
+const feedback = [];
+const reportOf = (r) => ({
+  ...r,
+  status_label: { new: "nové", test: "převedeno na test", resolved: "vyřešeno" }[r.status],
+  scenario_available: !r.redacted && r.expected_tools.length > 0,
+});
+
 // smazání v mocku napoprvé selže (zastaralý náhled) → stav „Zkusit znovu"; druhý pokus projde
 const failOnce = new Set();
 const pending = (tool, args, preview) => ({ id: String(++actionSeq), tool, arguments: args, expires_at: null, ...(preview ? { preview } : {}) });
@@ -169,7 +178,7 @@ export function handleAi(req, url, body, respond) {
   if (msgs) {
     const id = Number(msgs[1]);
     if (!messages[id]) return respond(404, { detail: "conversation_not_found" }), true;
-    if (req.method === "GET") respond(200, messages[id], 250);
+    if (req.method === "GET") respond(200, messages[id].map((m) => ({ ...m, reported: feedback.some((f) => f.message_id === m.id) })), 250);
     else {
       messages[id].push({ id: ++seq, role: body.role, content: body.content, created_at: iso(new Date()) });
       touch(id);
@@ -184,7 +193,10 @@ export function handleAi(req, url, body, respond) {
     const out = s.body(text);
     if (messages[id]) {
       messages[id].push({ id: ++seq, role: "user", content: text, created_at: iso(new Date()) });
-      if (s.status === 200) messages[id].push({ id: ++seq, role: "assistant", content: out.answer, created_at: iso(new Date()) });
+      if (s.status === 200) {
+        messages[id].push({ id: ++seq, role: "assistant", content: out.answer, created_at: iso(new Date()) });
+        out.message_id = seq; // MRK-168: uložená odpověď jde nahlásit
+      }
       touch(id);
     }
     respond(s.status, out, 900);
@@ -209,6 +221,51 @@ export function handleAi(req, url, body, respond) {
       }),
     }, 400);
     return true;
+  }
+  if (p === "/ai/feedback" && req.method === "POST") {
+    const mid = body?.message_id;
+    const all = Object.values(messages).flat();
+    const msg = all.find((m) => m.id === mid && m.role === "assistant");
+    if (!msg) return respond(404, { detail: { category: "message_not_found" } }), true;
+    if (feedback.some((f) => f.message_id === mid)) return respond(409, { detail: { category: "already_reported" } }), true;
+    const convId = Number(Object.keys(messages).find((k) => messages[k].includes(msg)));
+    const before = messages[convId].filter((m) => m.role === "user" && m.id < mid).pop();
+    const redacted = /utratil|finance|účtu/i.test(before?.content ?? "");
+    const r = {
+      id: feedback.length + 1, message_id: mid, status: "new", question: redacted ? null : before?.content ?? null,
+      answer: redacted ? null : msg.content, note: body?.note ?? null, redacted, expected_tools: [],
+      trace: { v: 1, route: { reason: "areas", areas: ["goals", "reminders"], tools: ["get_goals", "get_reminders"], write_intent: false, routed: true },
+        widened: false, rounds: [["get_goals"]], pending: [] },
+      created_at: iso(new Date()),
+    };
+    feedback.push(r);
+    respond(201, reportOf(r), 300);
+    return true;
+  }
+  if (p === "/ai/feedback" && req.method === "GET") {
+    const counts = { new: 0, test: 0, resolved: 0 };
+    for (const f of feedback) counts[f.status] += 1;
+    respond(200, { reports: feedback.slice().reverse().map(reportOf), counts, tools: TOOLS }, 200);
+    return true;
+  }
+  const fbItem = /^\/ai\/feedback\/(\d+)(\/scenario)?$/.exec(p);
+  if (fbItem) {
+    const r = feedback.find((f) => f.id === Number(fbItem[1]));
+    if (!r) return respond(404, { detail: { category: "report_not_found" } }), true;
+    if (fbItem[2]) {
+      if (!reportOf(r).scenario_available) return respond(409, { detail: { category: "expected_tools_required" } }), true;
+      respond(200, { v: 1, id: `feedback-${r.id}`, note: r.note ?? "", messages: [{ role: "user", content: r.question }],
+        observed: { route_reason: "areas", route_tools: r.trace.route.tools, called_tools: ["get_goals"], pending_tools: [] },
+        expected: { tools: r.expected_tools } }, 150);
+      return true;
+    }
+    if (req.method === "PATCH") {
+      if (Array.isArray(body?.expected_tools)) r.expected_tools = body.expected_tools;
+      if (body?.status === "test" && !r.expected_tools.length) return respond(409, { detail: { category: "expected_tools_required" } }), true;
+      if (body?.status) r.status = body.status;
+      respond(200, reportOf(r), 250);
+      return true;
+    }
   }
   if (p.startsWith("/ai/reject/") && req.method === "POST") {
     respond(200, { ok: true, status: "rejected" }, 300);

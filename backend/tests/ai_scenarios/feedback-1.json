@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "id": "feedback-1",
+  "note": "Měl se podívat do Aktivity (co se dnes změnilo), ne jen do cílů a připomínek.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "co jsem dneska udělal?"
+    }
+  ],
+  "observed": {
+    "route_reason": "areas",
+    "route_tools": [
+      "get_school_assignments",
+      "get_school_exams",
+      "get_goals_summary",
+      "get_goals",
+      "get_memories",
+      "get_notifications",
+      "get_notification_summary",
+      "get_reminders"
+    ],
+    "called_tools": [
+      "get_goals",
+      "get_reminders"
+    ],
+    "pending_tools": []
+  },
+  "expected": {
+    "tools": [
+      "get_recent_activity"
+    ]
+  }
+}
