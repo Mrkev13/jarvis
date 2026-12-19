@@ -597,3 +597,49 @@ test("vzhled 2: barvy reaktoru souhlasí s agentem, neznámá = tyrkysová (MRK-
   const opts = [...html.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
   assert.deepEqual(opts, names, "nabídka v nastavení = povolené barvy");
 });
+
+// MRK-198: maska „kde je drak“ pro průchozí kliknutí (ui/hit-mask.js)
+const hit = await import("../../ui/hit-mask.js");
+
+test("maska z průhlednosti: jen buňky s viditelným drakem, readPixels odspodu, s okrajem", () => {
+  // plátno 60 × 60 CSS px v okně na (0, 0), buffer 120 × 120 (DPI 2); neprůhledný čtverec vpravo nahoře
+  const bw = 120;
+  const bh = 120;
+  const px = new Uint8Array(bw * bh * 4);
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const top = bh - 1 - y; // řádek bufferu → řádek obrazu shora
+      if (x >= 72 && x < 108 && top >= 12 && top < 48) px[(y * bw + x) * 4 + 3] = 255;
+    }
+  }
+  const m = hit.markAlpha(hit.emptyMask(60, 60, 6), px, bw, bh, 0, 0, 60, 60);
+  const on = (c, r) => m.bits[r * m.cols + c] === 1;
+  assert.ok(on(7, 2) && on(6, 1), "drak vpravo nahoře (CSS x 36–54, y 6–24)");
+  assert.ok(!on(1, 8) && !on(0, 0), "průhledná místa propadnou");
+  const d = hit.dilate(m);
+  assert.ok(d.bits[1 * d.cols + 5] === 1, "okraj o buňku širší");
+  assert.ok(d.bits[8 * d.cols + 1] === 0);
+  const enc = hit.encode(d);
+  assert.equal(enc.bits.length, enc.cols * enc.rows);
+  assert.match(enc.bits, /^[01]+$/);
+});
+
+test("maska: obdélník (bublina, SVG) a posunuté plátno", () => {
+  const m = hit.markRect(hit.emptyMask(170, 250), 10, 5, 150, 30);
+  assert.equal(m.cols, 29);
+  assert.equal(m.rows, 42);
+  assert.equal(m.bits[0 * m.cols + 1], 1);
+  assert.equal(m.bits[0 * m.cols + 0], 0);
+  assert.equal(m.bits[6 * m.cols + 3], 0, "pod bublinou nic");
+  // plátno 160 × 160 posunuté v okně o (5, 90), buffer 10 × 10: levý horní pixel bufferu = CSS 16 × 16 px,
+  // v okně x 5–21, y 90–106 → buňky sloupců 0–3, řádků 15–17
+  const px = new Uint8Array(10 * 10 * 4);
+  px[((10 - 1) * 10 + 0) * 4 + 3] = 255;
+  const a = hit.markAlpha(hit.emptyMask(170, 250), px, 10, 10, 5, 90, 160, 160);
+  const at = (c, r) => a.bits[r * a.cols + c];
+  assert.equal(at(1, 15), 1);
+  assert.equal(at(3, 17), 1);
+  assert.equal(at(4, 15), 0, "vpravo od pixelu");
+  assert.equal(at(1, 14), 0, "nad plátnem");
+  assert.equal(at(1, 18), 0, "pod pixelem");
+});
