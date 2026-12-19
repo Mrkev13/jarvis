@@ -123,6 +123,21 @@ def _run_reminders_job() -> None:
             pass
         tracker.failed("standa_hub_reminders")
         print("[scheduler] reminders job failed")
+    # MRK-162: stav hlídače serveru (soubor z hostu, read-only mount) → ops_alert oznámení; před doručením, ať push
+    # odejde v tomtéž cyklu. Chyba nesmí ovlivnit připomínky ani doručení.
+    try:
+        from server_watchdog import check_watchdog_status
+
+        wstats = check_watchdog_status(db)
+        db.commit()
+        if wstats["events"] or wstats["disk"] or wstats["backup"]:
+            print(f"[scheduler] server watchdog: {wstats}")
+    except Exception:  # noqa: BLE001
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        print("[scheduler] server watchdog check failed")
     # Phase E: externí doručení až po zazvonění a odděleně – jeho chyba nesmí ovlivnit připomínky.
     try:
         from delivery_service import run_delivery_cycle

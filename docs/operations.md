@@ -438,6 +438,21 @@ picks it up on its 10-minute pass.
   Unknown reasons become a generic „Nasazení se nepovedlo“. The writer on the server is a `deploy/v3` change (a PR
   into the production branch, `manual-merge`). Until it is installed, the file simply does not exist.
 
+### Server watchdog notifications (MRK-162)
+
+- On the host, `deploy/v3/lib/watchdog-v3.py` (production branch, systemd timer every minute) repairs the Wi-Fi by
+  itself (after 5 min offline: `networkctl reconfigure` with Wi-Fi power save off, then `netplan apply`, max. 6 steps)
+  and writes `WATCHDOG_STATUS_FILE` (default `/data/backups/ops/watchdog-status.json`, same mounted directory as the
+  updater status; no compose change). Format, no secrets: `{"at", "network", "hub", "disk_percent", "backup",
+  "events": [{"id": "net-<epoch>"|"hub-<epoch>", "kind": "network_restored"|"hub_restored", "at", "down_minutes",
+  "fixed_by"}]}`.
+- The minute reminders job (`backend/server_watchdog.py`, before external delivery) turns it into `ops_alert`
+  notifications (bell + Web Push via `OPS_ALERT_PUSH`): every event once (`watchdog:<id>`, e.g. „Server byl offline –
+  Síť serveru nefungovala 12 min – pomohlo obnovení Wi-Fi.“; the file keeps the last 10 events, so the message arrives
+  once the Hub is reachable again), disk ≥ 90 % (resolved below 85 %), local backup `failed` / `stale` / `missing`
+  (resolved by `ok`). Only allowlisted codes and numbers are read; texts are fixed. A file older than 15 min (watchdog
+  not running), invalid or missing = nothing. Install steps: `deploy/v3/README.md` → *Server watchdog (MRK-162)*.
+
 ## LOCAL Windows acceptance (not performed in cloud)
 
 1. Verify isolated production DB/config/media/backup/log paths and ACLs; SYSTEM can
