@@ -2,6 +2,7 @@
 //! Bez závislosti na Windows ani Tauri – testuje se `cargo test -p agent-core` i na Linuxu.
 
 pub mod agent;
+pub mod chat;
 pub mod client;
 pub mod config;
 pub mod desk;

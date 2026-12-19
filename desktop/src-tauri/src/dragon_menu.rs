@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{lock, open_hub_now, roaming, show_window, Shared};
+use crate::{chat_window, lock, open_hub_now, roaming, show_window, Shared};
 
 /// Položky rychlého menu mají předponu, aby je nezpracoval i handler menu v liště.
 const POPUP: &str = "pop_";
@@ -20,6 +20,8 @@ pub enum Action {
     Hide,
     Hub,
     Settings,
+    /// MRK-204: okno chatu u draka
+    Chat,
 }
 
 /// Id položky (z lišty nebo z rychlého menu) → akce draka.
@@ -31,6 +33,7 @@ pub fn parse(id: &str) -> Option<Action> {
         "mascot" => Action::Hide,
         "dragon_hub" => Action::Hub,
         "dragon_settings" => Action::Settings,
+        "dragon_chat" => Action::Chat,
         _ => return None,
     })
 }
@@ -47,6 +50,9 @@ pub fn run(app: &AppHandle, action: Action) {
             let _ = open_hub_now(app, &shared);
         }
         Action::Settings => show_window(app),
+        Action::Chat => {
+            let _ = chat_window::open(app);
+        }
     }
 }
 
@@ -91,6 +97,13 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         None::<&str>,
     )?;
     let hide = MenuItem::with_id(app, id("mascot"), "Skrýt draka", true, None::<&str>)?;
+    let chat = MenuItem::with_id(
+        app,
+        id("dragon_chat"),
+        "Napsat Jarvisovi…",
+        true,
+        None::<&str>,
+    )?;
     let hub = MenuItem::with_id(app, id("dragon_hub"), "Otevřít Hub", true, None::<&str>)?;
     let settings = MenuItem::with_id(
         app,
@@ -102,7 +115,9 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&home, &anchor, &through, &hide, &sep, &hub, &settings],
+        &[
+            &chat, &sep, &home, &anchor, &through, &hide, &sep, &hub, &settings,
+        ],
     )?;
     w.popup_menu(&menu)
 }
@@ -120,6 +135,7 @@ mod tests {
             ("mascot", Action::Hide),
             ("dragon_hub", Action::Hub),
             ("dragon_settings", Action::Settings),
+            ("dragon_chat", Action::Chat),
         ] {
             assert_eq!(parse(id), Some(action));
             assert_eq!(parse(&format!("{POPUP}{id}")), Some(action));
