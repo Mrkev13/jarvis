@@ -244,7 +244,17 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let _ = tracker.poll(hub, now);
+    if tracker.poll(hub, now).is_ok() {
+        // MRK-203: vyřízeno jinde (telefon, Hub) → bublina s tlačítky u draka zmizí
+        let mut st = lock(&shared.state);
+        if st
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.fresh(now) && tracker.resolved_elsewhere(n))
+        {
+            st.notice = None;
+        }
+    }
     let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
     let Some(notice) = tracker.next(free, now) else {
         return;
@@ -454,12 +464,13 @@ fn dragon_tick(shared: &Shared, app: &AppHandle, visible: bool) {
         shared.with_history(|h| due = h.take_milestone(&today));
         if let Some(m) = due {
             let mut st = lock(&shared.state);
-            st.notice = Some(Notice {
-                id: m.id,
-                text: m.text,
-                tone: Tone::Joy,
-                at: now,
-            });
+            st.notice = Some(Notice::plain(
+                m.id,
+                m.text,
+                Tone::Joy,
+                now,
+                agent_core::events::SHOW_SECONDS,
+            ));
             st.milestone_rev = st.milestone_rev.wrapping_add(1);
         }
     }
@@ -732,6 +743,54 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     view.reactor = reactor;
     view.power = power;
     view
+}
+
+/// MRK-203: „Hotovo“ / „Odložit“ z bubliny draka. Okno pošle jen akci a id volby; položku (`ref`) bere agent
+/// z právě ukázané bubliny, takže okno nemůže vyřídit nic jiného. Zápis dělá Hub (audit); výsledek – i chybu
+/// nebo offline – drak řekne v bublině.
+#[tauri::command]
+async fn notice_action(
+    shared: State<'_, Arc<Shared>>,
+    action: String,
+    option: Option<String>,
+) -> Result<(), String> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let reference = {
+        let mut st = lock(&shared.state);
+        let Some(n) = st.notice.as_mut().filter(|n| n.fresh(now)) else {
+            return Err("Bublina už zmizela.".into());
+        };
+        let Some(a) = n
+            .actions
+            .as_ref()
+            .filter(|a| a.allows(&action, option.as_deref()))
+        else {
+            return Err("Tohle tlačítko bublina nenabízí.".into());
+        };
+        let reference = a.reference.clone();
+        // bez tlačítek, dokud Hub neodpoví – druhé kliknutí nic neodešle
+        *n = Notice::plain(n.id.clone(), "Moment…".into(), Tone::Calm, now, 30);
+        reference
+    };
+    let hub_url = lock(&shared.config).hub_url.clone();
+    let result = match load_token() {
+        Some(token) if !hub_url.is_empty() => tauri::async_runtime::spawn_blocking(move || {
+            use agent_core::events::ActApi;
+            HttpHub::new(&hub_url, &token).act(&reference, &action, option.as_deref())
+        })
+        .await
+        .unwrap_or_else(|e| Err(agent_core::client::ApiError::Network(e.to_string()))),
+        _ => Err(agent_core::client::ApiError::Network("nespárováno".into())),
+    };
+    let done = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(now);
+    lock(&shared.state).notice = Some(agent_core::events::action_reply(result, done));
+    Ok(())
 }
 
 /// MRK-191: postavička hlásí interakci (klik, hlazení) nebo předvedenou animaci. Jen pevné druhy a názvy klipů –
@@ -1197,6 +1256,7 @@ fn main() {
             set_auto_update,
             check_update_now,
             dragon_record,
+            notice_action,
             reset_dragon_history,
             set_dragon,
             set_dragon_look,

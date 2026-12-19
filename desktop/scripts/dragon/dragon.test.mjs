@@ -796,3 +796,34 @@ test("výkon: volby velikosti a režimu v okně nastavení souhlasí s agentem (
   assert.deepEqual(modes, agentModes);
   assert.deepEqual(Object.keys(behavior.POWER_MODES), agentModes);
 });
+
+// MRK-203: tlačítka bubliny (ui/bubble-actions.js) a jejich napojení na agenta
+const bubbleActions = await import("../../ui/bubble-actions.js");
+
+test("bublina nabízí jen tlačítka, která poslal agent; Odložit rozbalí volby z Hubu (MRK-203)", () => {
+  const { buttonsFor, actionsKey } = bubbleActions;
+  const snooze = [{ id: "15m", label: "+15 min" }, { id: "tomorrow", label: "Zítra 8:00" }];
+  assert.deepEqual(buttonsFor(null, false), []);
+  assert.deepEqual(buttonsFor({ done: true, snooze }, false).map((b) => [b.label, b.action]),
+    [["Hotovo", "done"], ["Odložit", "expand"]]);
+  assert.deepEqual(buttonsFor({ done: true, snooze }, true).map((b) => [b.action, b.option]),
+    [["snooze", "15m"], ["snooze", "tomorrow"], ["back", null]]);
+  assert.deepEqual(buttonsFor({ done: true, snooze: [] }, true).map((b) => b.action), ["done"], "úkol se neodkládá");
+  assert.deepEqual(buttonsFor({ done: false, snooze: [{ id: "", label: "x" }] }, false), []);
+  assert.equal(actionsKey({ done: true, snooze }), actionsKey({ done: true, snooze }));
+  assert.notEqual(actionsKey(null), actionsKey({ done: true, snooze: [] }));
+});
+
+test("okno postavičky má místo pro tlačítka a agent zná příkaz notice_action (MRK-203)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const readFileSync = (url) => readFile(url, "utf8");
+  const html = await readFileSync(new URL("../../ui/mascot.html", import.meta.url));
+  assert.match(html, /id="bubble-actions"/);
+  assert.match(html, /src="bubble-actions\.js"/);
+  const main = await readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url));
+  assert.match(main, /fn notice_action\(/);
+  assert.match(main, /^\s+notice_action,$/m);
+  const js = await readFileSync(new URL("../../ui/bubble-actions.js", import.meta.url));
+  assert.match(js, /invoke\("notice_action", \{ action: b\.action, option: b\.option \}\)/,
+    "okno posílá jen akci a volbu – odkaz na položku drží agent");
+});

@@ -69,6 +69,11 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - **Ranní pozdrav:** jednou denně (první zapnutí od 5:00) ukáže na 40 s bublinu s přehledem dne z Hubu, třeba
   „Dobré ráno. Dnes: 08:00 Matematika a 2 další.“ Skládá ho Hub z Dneška, bez AI. Zdraví, jen když je postavička
   zapnutá.
+- **Hotovo / Odložit z bubliny (MRK-203):** u připomínky nebo školního úkolu, na který drak upozorňuje, má bublina
+  tlačítka. **Hotovo** připomínku odškrtne (úkol splní), **Odložit** nabídne stejné volby jako Dnešek (+15 min,
+  +1 h, +3 h, zítra 8:00). Zapisuje Hub se svým auditem (v Aktivitě zdroj „drak na PC“), oznámení na telefonu se
+  tím zavře. Bublina s tlačítky drží 60 s; když položku mezitím vyřídíš na telefonu nebo v Hubu, u draka do minuty
+  zmizí. Když Hub nejde, drak řekne „nic se neuložilo“ – nic se tiše neztratí. Finance v bublinách nikdy nejsou.
 - **Ve hře** a v jiné aplikaci přes celou obrazovku se sama schová – jen na monitoru, kde celá obrazovka běží
   (MRK-196: monitor okna v popředí); na ostatních monitorech zůstává. V režimu prezentace, nebo když monitor nejde
   zjistit, se schová všude (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.

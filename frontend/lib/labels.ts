@@ -70,6 +70,7 @@ const SOURCE_LABELS: Record<string, string> = {
   quick_add: "Rychlé přidání",
   today: "Dnes",
   push: "oznámení",
+  desktop: "drak na PC",
   ai: "AI",
   scheduler: "plánovač",
   system: "systém",
