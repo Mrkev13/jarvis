@@ -188,21 +188,25 @@ function error(root) {
 
 /** Sleep: lehne si jako sfinga – trup k zemi, přední tlapy natažené vpřed, hlava položená na nich, křídla pevně
  *  složená, ocas stočený kolem těla; pomalý hluboký dech. Funkce sdílí i přechody usínání/probouzení. */
-export const SLEEP_POSE = { body: 0.72, lift: -0.12, slide: -0.3, arms: -1.25, neck: 1.1, head: -1.45, tail: 0.1, curl: 0.035 };
+export const SLEEP_POSE = {
+  body: 0.72, lift: -0.17, slide: -0.3, arms: -1.08, neck: 1.2, neckYaw: -0.3, head: -1.78, headYaw: -0.5, headRoll: 0.25,
+  tail: 0.1, curl: 0.035, wingRoll: 0.1, wingHand: 0.1, wingDroop: 0.25,
+};
 const sleepBr = (p) => Math.sin(p * TAU * 2); // 5 s na nádech
 const SLEEP = {
   body: () => [SLEEP_POSE.body, 0, 0],
   lift: (p) => SLEEP_POSE.lift + 0.008 * sleepBr(p),
   arms: () => SLEEP_POSE.arms,
   slide: () => SLEEP_POSE.slide,
-  neck: (p) => [SLEEP_POSE.neck + 0.015 * sleepBr(p), -0.08, 0],
-  head: (p) => [SLEEP_POSE.head + 0.01 * sleepBr(p), -0.2, 0.12],
+  neck: (p) => [SLEEP_POSE.neck + 0.015 * sleepBr(p), SLEEP_POSE.neckYaw, 0],
+  head: (p) => [SLEEP_POSE.head + 0.01 * sleepBr(p), SLEEP_POSE.headYaw, SLEEP_POSE.headRoll],
   // ocas se ke špičce stáčí víc – obtočí se kolem těla
   tail: (p, i) => [0, SLEEP_POSE.tail + SLEEP_POSE.curl * i + 0.008 * Math.sin(p * TAU - i * 0.4), 0],
   chest: (p) => breathScale(sleepBr(p), 1.4),
   core: (p) => pulse(0.9 + 0.08 * sleepBr(p)),
   // trup je nakloněný vpřed – křídla se o stejný úhel sklopí, aby dál ležela podél zad
-  wings: (p) => ({ ...WING_POSES.folded, roll: WING_POSES.folded.roll - 0.06, hand: WING_POSES.folded.hand - 0.15, lift: WING_POSES.folded.lift - SLEEP_POSE.body + 0.012 * sleepBr(p) }),
+  // MRK-199: křídla volně spuštěná podél boků (spodní hrana odkloněná od těla, ruka povolená)
+  wings: (p) => ({ ...WING_POSES.folded, roll: WING_POSES.folded.roll + SLEEP_POSE.wingRoll, hand: WING_POSES.folded.hand + SLEEP_POSE.wingHand, lift: WING_POSES.folded.lift - SLEEP_POSE.body - SLEEP_POSE.wingDroop + 0.012 * sleepBr(p) }),
 };
 
 function sleep(root) {
