@@ -7,7 +7,11 @@
 </head>
 <body>
   <!-- MRK-17, MRK-175: postavička Jarvise na ploše. Klik = otevřít Hub (chat), přetažení = přesun. -->
-  <p class="bubble" id="bubble" role="status" aria-live="polite" hidden></p>
+  <!-- MRK-203: bublina = text + případná tlačítka (Hotovo / Odložit) u termínu z Hubu -->
+  <div class="bubble" id="bubble" hidden>
+    <p class="bubble-text" id="bubble-text" role="status" aria-live="polite"></p>
+    <div class="bubble-actions" id="bubble-actions" role="group" aria-label="Vyřídit" hidden></div>
+  </div>
   <button class="jarvis" id="jarvis" type="button" data-mood="idle" aria-label="Jarvis – otevřít Hub">
     <canvas class="model" id="jarvis3d" aria-hidden="true"></canvas>
     <!-- MRK-199: obrys jen kolem pevné siluety (alfa ≥ 0,6) – měkký stín pod drakem a záře reaktoru ho nedostanou -->
@@ -33,6 +37,7 @@
     </svg>
   </button>
   <script src="mascot.js"></script>
+  <script type="module" src="bubble-actions.js"></script>
   <!-- MRK-175: 3D postavička; bez WebGL zůstává SVG výše -->
   <script type="module" src="mascot3d.js"></script>
   <!-- MRK-198: průhledné části okna pouští kliknutí do okna pod drakem -->

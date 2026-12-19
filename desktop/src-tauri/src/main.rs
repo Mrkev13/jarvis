@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod dragon_menu;
+mod perf_monitor;
 mod roaming;
 mod system;
 
@@ -77,6 +78,8 @@ struct Shared {
     shortcut_error: Mutex<Option<String>>,
     /// postavička je právě vidět (`sync_mascot`; nouzové skrytí ho volá hned, ne až za sekundu)
     shown: Mutex<Option<bool>>,
+    /// MRK-205: průběžné měření výkonu draka
+    perf: Mutex<perf_monitor::PerfState>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -241,7 +244,17 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let _ = tracker.poll(hub, now);
+    if tracker.poll(hub, now).is_ok() {
+        // MRK-203: vyřízeno jinde (telefon, Hub) → bublina s tlačítky u draka zmizí
+        let mut st = lock(&shared.state);
+        if st
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.fresh(now) && tracker.resolved_elsewhere(n))
+        {
+            st.notice = None;
+        }
+    }
     let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
     let Some(notice) = tracker.next(free, now) else {
         return;
@@ -451,12 +464,13 @@ fn dragon_tick(shared: &Shared, app: &AppHandle, visible: bool) {
         shared.with_history(|h| due = h.take_milestone(&today));
         if let Some(m) = due {
             let mut st = lock(&shared.state);
-            st.notice = Some(Notice {
-                id: m.id,
-                text: m.text,
-                tone: Tone::Joy,
-                at: now,
-            });
+            st.notice = Some(Notice::plain(
+                m.id,
+                m.text,
+                Tone::Joy,
+                now,
+                agent_core::events::SHOW_SECONDS,
+            ));
             st.milestone_rev = st.milestone_rev.wrapping_add(1);
         }
     }
@@ -594,6 +608,7 @@ struct View {
     /// MRK-188: pohyb draka a ruční ovládání
     mascot_roam: bool,
     mascot_windows: bool,
+    mascot_dodge: bool,
     mascot_anchored: bool,
     mascot_click_through: bool,
     shortcut_home: String,
@@ -601,6 +616,9 @@ struct View {
     shortcut_error: Option<String>,
     /// MRK-199
     mascot_reactor: String,
+    /// MRK-205
+    mascot_size: u16,
+    mascot_power: String,
 }
 
 #[tauri::command]
@@ -623,12 +641,15 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         dragon: cfg.dragon_history.summary(&system::local_date()),
         mascot_roam: cfg.mascot_roam,
         mascot_windows: cfg.mascot_windows,
+        mascot_dodge: cfg.mascot_dodge,
         mascot_anchored: cfg.mascot_anchored,
         mascot_click_through: cfg.mascot_click_through,
         shortcut_home: cfg.shortcut_home.clone(),
         shortcut_hide: cfg.shortcut_hide.clone(),
         shortcut_error: lock(&shared.shortcut_error).clone(),
         mascot_reactor: cfg.mascot_reactor.clone(),
+        mascot_size: cfg.mascot_size,
+        mascot_power: cfg.mascot_power.clone(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -710,9 +731,9 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor) = {
+    let (paused, reactor, power) = {
         let c = lock(&shared.config);
-        (c.paused, c.mascot_reactor.clone())
+        (c.paused, c.mascot_reactor.clone(), c.mascot_power.clone())
     };
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -720,7 +741,58 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         .unwrap_or(0);
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
     view.reactor = reactor;
+    view.power = power;
     view
+}
+
+/// MRK-203: „Hotovo“ / „Odložit“ z bubliny draka. Okno pošle identitu ukázané bubliny, akci a id volby; položku
+/// (`ref`) bere agent z bubliny jen tehdy, když je to pořád ta samá (`events::claim_action`), takže okno nemůže
+/// vyřídit nic jiného ani novější bublinu. Zápis dělá Hub (audit); výsledek – i chybu nebo offline – drak řekne.
+#[tauri::command]
+async fn notice_action(
+    shared: State<'_, Arc<Shared>>,
+    notice: String,
+    action: String,
+    option: Option<String>,
+) -> Result<(), String> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let reference = agent_core::events::claim_action(
+        &mut lock(&shared.state).notice,
+        &notice,
+        &action,
+        option.as_deref(),
+        now,
+    )?;
+    let hub_url = lock(&shared.config).hub_url.clone();
+    let token = load_token().filter(|_| !hub_url.is_empty());
+    let reply = match token {
+        Some(token) => {
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                use agent_core::events::ActApi;
+                HttpHub::new(&hub_url, &token).act(&reference, &action, option.as_deref())
+            })
+            .await
+            .unwrap_or_else(|e| Err(agent_core::client::ApiError::Network(e.to_string())));
+            let done = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(now);
+            agent_core::events::action_reply(result, done)
+        }
+        // nespárováno: nic se neodeslalo – to jde říct jistě
+        None => Notice::plain(
+            format!("reply:{now}"),
+            "Nejsem spárovaný s Hubem, nic se neuložilo.".into(),
+            Tone::Alert,
+            now,
+            agent_core::events::REPLY_SECONDS,
+        ),
+    };
+    lock(&shared.state).notice = Some(reply);
+    Ok(())
 }
 
 /// MRK-191: postavička hlásí interakci (klik, hlazení) nebo předvedenou animaci. Jen pevné druhy a názvy klipů –
@@ -807,6 +879,28 @@ fn set_dragon_look(shared: State<'_, Arc<Shared>>, reactor: String) -> Result<()
         .map(|_| ())
 }
 
+/// MRK-205: velikost draka a režim výkonu z okna nastavení. Velikost se projeví hned (okno postavičky se zvětší
+/// nebo zmenší a zůstane stát na stejném místě).
+#[tauri::command]
+fn set_dragon_display(
+    app: AppHandle,
+    shared: State<'_, Arc<Shared>>,
+    size: u16,
+    power: String,
+) -> Result<(), String> {
+    let size = look::validate_size(size)?;
+    let power = look::validate_power(&power)?;
+    let old = lock(&shared.config).mascot_size;
+    shared.update_config(|c| {
+        c.mascot_size = size;
+        c.mascot_power = power;
+    })?;
+    if size != old {
+        roaming::resize_mascot(&shared, &app, true);
+    }
+    Ok(())
+}
+
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
 /// v jednotném zápisu; neplatné nebo kolizní vrátí chybu a uložené nastavení se nezmění.
 #[derive(Deserialize)]
@@ -815,6 +909,9 @@ struct DragonSettings {
     roam: bool,
     /// MRK-195: sezení na oknech
     windows: bool,
+    /// MRK-197: uhýbání (starší okno nastavení ho neposílá → vypnuto)
+    #[serde(default)]
+    dodge: bool,
     anchored: bool,
     click_through: bool,
     shortcut_home: String,
@@ -830,6 +927,7 @@ fn set_dragon(
     let DragonSettings {
         roam,
         windows,
+        dodge,
         anchored,
         click_through,
         shortcut_home,
@@ -840,6 +938,7 @@ fn set_dragon(
     shared.update_config(|c| {
         c.mascot_roam = roam;
         c.mascot_windows = windows;
+        c.mascot_dodge = dodge;
         c.mascot_anchored = anchored;
         c.mascot_click_through = click_through;
         c.shortcut_home = home.unwrap_or_default();
@@ -1122,6 +1221,7 @@ fn main() {
         shortcuts: Mutex::new(roaming::Shortcuts::default()),
         shortcut_error: Mutex::new(None),
         shown: Mutex::new(None),
+        perf: Mutex::new(perf_monitor::PerfState::default()),
     });
 
     tauri::Builder::default()
@@ -1158,18 +1258,26 @@ fn main() {
             set_auto_update,
             check_update_now,
             dragon_record,
+            notice_action,
             reset_dragon_history,
             set_dragon,
             set_dragon_look,
+            set_dragon_display,
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu
+            dragon_menu,
+            perf_monitor::mascot_perf,
+            perf_monitor::perf_report,
+            perf_monitor::perf_reset
         ])
         .setup(move |app| {
             build_tray(app.handle())?;
+            // MRK-205: velikost draka z nastavení ještě před umístěním (uložené bidýlko je pro tuhle velikost)
+            roaming::resize_mascot(&shared, app.handle(), false);
             if let Some(w) = app.get_webview_window(MASCOT) {
                 place_mascot(&w, lock(&shared.config).mascot_pos);
+                roaming::keep_on_screen(&shared, app.handle());
                 // MRK-202: položky rychlého menu draka
                 w.on_menu_event(|window, event| {
                     dragon_menu::on_popup_event(window.app_handle(), event.id().as_ref())
@@ -1208,6 +1316,10 @@ fn main() {
             thread::Builder::new()
                 .name("hover".into())
                 .spawn(move || roaming::hover_loop(s5, handle))?;
+            let s6 = shared.clone();
+            thread::Builder::new()
+                .name("perf".into())
+                .spawn(move || perf_monitor::perf_loop(s6))?;
             Ok(())
         })
         .on_window_event(|window, event| {

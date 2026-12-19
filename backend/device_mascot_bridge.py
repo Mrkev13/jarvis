@@ -17,12 +17,17 @@ Bez limitu počtu: Hub nezná, co agent už ukázal, takže limit před deduplik
 další události. Velikost drží skupiny – všechna provozní oznámení i všechna čerstvá M-ka jsou vždy jedna událost
 (nové id jen když přibude novější záznam) – a zbytek je omezený dnem (termíny v 15min okně, jeden návyk, jedny hry).
 
+MRK-203: termín, který jde vyřídit (připomínka, školní úkol), nese `ref` („reminder:5“), `actions` („done“, u
+připomínky i „snooze“) a volby odložení (stejné jako na Dnešku). Agent pak volá `POST /device/agent/events/act`
+(`device_mascot_actions`) – zápis jde přes stávající služby s auditem. Vyřízené jinde (telefon, Hub) z kanálu samo
+zmizí a agent bublinu zavře.
+
 Finance sem nejdou (MRK-60): Dnešek Finance nepřidává a jiný zdroj se tu nečte. Text nese jen časy, názvy a počty.
 Importy jsou líné (registr importuje integrace modulů → cyklus).
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 SOON_MINUTES = 15
 URGENT_MINUTES = 5
@@ -34,6 +39,9 @@ OPS_SEVERITIES = ("warning", "important", "critical")
 MAX_TEXT = 110  # bublina postavičky (desktop BUBBLE_MAX)
 
 # priorita: vyšší vyhrává, když čeká víc událostí najednou
+# MRK-203: co jde z bubliny vyřídit (typ položky Dneška → akce)
+ACTIONS = {"reminder": ("done", "snooze"), "assignment": ("done",)}
+
 PRIORITY = {"ops": 90, "urgent": 80, "soon": 60, "mastery": 50, "habits": 40, "games": 30, "habits_done": 20}
 
 
@@ -52,8 +60,22 @@ def _minutes_until(hhmm: str, now_hhmm: str) -> int:
     return (h * 60 + m) - (nh * 60 + nm)
 
 
+def _with_actions(event: dict, item: dict, day: date) -> dict:
+    """MRK-203: připne k termínu odkaz a akce (jen u typů z `ACTIONS` se správným id „typ:číslo“)."""
+    kind, _, raw = str(item.get("id") or "").partition(":")
+    actions = ACTIONS.get(item.get("type"))
+    if not actions or kind != item.get("type") or not raw.isdigit():
+        return event
+    event = {**event, "ref": f"{kind}:{raw}", "actions": list(actions)}
+    if "snooze" in actions:
+        from today_service import snooze_options
+        event["snooze"] = [{"id": o["id"], "label": o["label"]} for o in snooze_options(day)]
+    return event
+
+
 def _deadlines(today: dict) -> list[dict]:
     out = []
+    day = date.fromisoformat(today["date"])
     now = today.get("now_local") or "00:00"
     for it in today.get("timeline", []):
         if it.get("type") not in TIMED_TYPES or not it.get("time") or not it.get("title"):
@@ -67,8 +89,8 @@ def _deadlines(today: dict) -> list[dict]:
         stage = URGENT_MINUTES if urgent else SOON_MINUTES
         title = it["title"].strip()
         text = f"Teď: {title}" if left == 0 else f"{'Už v' if urgent else 'V'} {it['time']}: {title}"
-        out.append(_event("urgent" if urgent else "soon", f"soon:{it['id']}:{today['date']}:{it['time']}:{stage}",
-                          "warning" if urgent else "idle", text))
+        out.append(_with_actions(_event("urgent" if urgent else "soon", f"soon:{it['id']}:{today['date']}:{it['time']}:{stage}",
+                                        "warning" if urgent else "idle", text), it, day))
     return out
 
 
@@ -161,7 +183,7 @@ def _game_minutes(db, now_utc: datetime) -> int:
 
 
 def events(db, now_utc: datetime | None = None) -> dict:
-    """{date: pražské datum, events: [{id, kind, mood, text, priority}]}."""
+    """{date: pražské datum, events: [{id, kind, mood, text, priority, (ref, actions, snooze)}]}."""
     import today_service
     from module_registry import current_access
     from time_utils import now_local, utc_now

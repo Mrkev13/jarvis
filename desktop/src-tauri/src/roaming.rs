@@ -17,7 +17,7 @@ use agent_core::mascot::{self, Mood};
 use agent_core::roam::{Drives, Frame, Geometry, Phase, Reason, Rect, RoamInput, RoamStep};
 use agent_core::shortcuts;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::{load_token, lock, sync_mascot, system, Shared, MASCOT};
@@ -26,6 +26,8 @@ const FRAME: Duration = Duration::from_millis(33);
 const IDLE_TICK: Duration = Duration::from_secs(1);
 /// Událost pro postavičku (mascot.js → mascot3d.js): fáze pohybu a směr.
 const ROAM_EVENT: &str = "jarvis-roam";
+/// MRK-197: uživatel pracuje = vstup z klávesnice / myši za posledních tolik s
+const DODGE_ACTIVE_SECS: u64 = 15;
 
 /// Zkratky, které jsou právě zaregistrované (handler podle nich pozná akci).
 #[derive(Default)]
@@ -82,6 +84,17 @@ pub fn covered_by_fullscreen(app: &AppHandle) -> bool {
         Some(r) => fs.hides(r),
         None => fs != Fullscreen::None,
     }
+}
+
+/// MRK-197: kurzor na postavičce nebo kousek od ní (`HOVER_MARGIN`).
+fn cursor_near(app: &AppHandle, w: &WebviewWindow) -> bool {
+    let (Ok(c), Some(r)) = (app.cursor_position(), mascot_rect(w)) else {
+        return true; // nejasné → raději neuhýbat
+    };
+    c.x >= f64::from(r.x) - HOVER_MARGIN
+        && c.y >= f64::from(r.y) - HOVER_MARGIN
+        && c.x <= f64::from(r.x + r.w) + HOVER_MARGIN
+        && c.y <= f64::from(r.y + r.h) + HOVER_MARGIN
 }
 
 /// MRK-196: všechny připojené monitory – pracovní plochy a DPI (jeden levný dotaz na systém).
@@ -172,7 +185,10 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             let r = lock(&shared.roam);
             (r.wants_windows(now), r.seat_window())
         };
-        let windows = if may && windows && lock(&shared.config).mascot_windows {
+        // MRK-197: seznam oken chodí bez ohledu na volbu „sedat na okna“ (ta jen povoluje sezení, `seats`) – řadič
+        // ho potřebuje i k uhnutí, aby nezakryl ovládání jiného okna
+        let seats = lock(&shared.config).mascot_windows;
+        let windows = if may && windows {
             system::top_windows()
         } else {
             Vec::new()
@@ -191,6 +207,17 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
                 },
                 event: st.notice.as_ref().map(|n| n.at),
             }
+        };
+        // MRK-197: okno, se kterým uživatel pracuje – jen se zapnutým uhýbáním, když je aktivní a myš není u draka
+        // (přiblížení kurzoru ani pohlazení nesmí vyvolat útěk)
+        let obstacle = if may
+            && lock(&shared.config).mascot_dodge
+            && system::idle_seconds() < DODGE_ACTIVE_SECS
+            && !cursor_near(&app, &w)
+        {
+            drives.foreground.and_then(system::window_rect)
+        } else {
+            None
         };
         let monitors = monitors(&w);
         // MRK-196: na monitor s celou obrazovkou drak neletí (zjišťuje se jen mezi výlety a když tam letí)
@@ -213,6 +240,8 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             drives,
             monitors,
             avoid,
+            obstacle,
+            seats,
         };
         let (step, reason) = {
             let mut r = lock(&shared.roam);
@@ -238,6 +267,50 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
                 last_phase = None;
             }
         }
+    }
+}
+
+/// MRK-205: velikost okna postavičky podle nastavené velikosti draka. `keep_feet`: drak zůstane stát na stejném
+/// místě (střed spodní hrany se nehne, výsledek se posune dovnitř plochy a uloží jako bidýlko); při startu
+/// (`false`) jen změní velikost – umístění pak udělá `place_mascot` z uloženého bidýlka.
+pub fn resize_mascot(shared: &Shared, app: &AppHandle, keep_feet: bool) {
+    let Some(w) = app.get_webview_window(MASCOT) else {
+        return;
+    };
+    if keep_feet && lock(&shared.roam).busy() {
+        go_home(shared, app); // rozběhnutý výlet má plán pro starou velikost
+    }
+    let (lw, lh) = agent_core::look::window_size(lock(&shared.config).mascot_size);
+    let before = (w.outer_position(), w.outer_size());
+    if w.set_size(LogicalSize::new(lw, lh)).is_err() || !keep_feet {
+        return;
+    }
+    let (Ok(pos), Ok(old)) = before else {
+        return;
+    };
+    let (Ok(new), Some(g)) = (w.outer_size(), geometry(&w)) else {
+        return;
+    };
+    let x = pos.x + (old.width as i32 - new.width as i32) / 2;
+    let y = pos.y + old.height as i32 - new.height as i32;
+    let home = g.clamp((x, y));
+    let _ = w.set_position(PhysicalPosition::new(home.0, home.1));
+    let _ = shared.update_config(|c| c.mascot_pos = Some(home));
+}
+
+/// MRK-205: po startu celé okno na pracovní plochu – uložené bidýlko může být z doby, kdy byl drak menší (jinak
+/// by přečníval pod hlavní panel). Posunutou polohu uloží jako bidýlko.
+pub fn keep_on_screen(shared: &Shared, app: &AppHandle) {
+    let Some(w) = app.get_webview_window(MASCOT) else {
+        return;
+    };
+    let (Ok(pos), Some(g)) = (w.outer_position(), geometry(&w)) else {
+        return;
+    };
+    let home = g.clamp((pos.x, pos.y));
+    if home != (pos.x, pos.y) {
+        let _ = w.set_position(PhysicalPosition::new(home.0, home.1));
+        let _ = shared.update_config(|c| c.mascot_pos = Some(home));
     }
 }
 

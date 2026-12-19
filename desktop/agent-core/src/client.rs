@@ -188,6 +188,25 @@ impl crate::events::EventsApi for HttpHub {
     }
 }
 
+/// MRK-203: „Hotovo“ / „Odložit“ z bubliny – Hub provede akci přes své služby (audit) a vrátí krátký text.
+impl crate::events::ActApi for HttpHub {
+    fn act(&self, reference: &str, action: &str, option: Option<&str>) -> Result<String, ApiError> {
+        let resp = self
+            .agent
+            .post(&format!("{}/device/agent/events/act", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(serde_json::json!({"ref": reference, "action": action, "option": option}))
+            .map_err(map_err)?;
+        let v: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        Ok(v.get("text")
+            .and_then(|t| t.as_str())
+            .unwrap_or_default()
+            .to_string())
+    }
+}
+
 impl GreetingApi for HttpHub {
     fn greeting(&self) -> Result<Greeting, ApiError> {
         let resp = self

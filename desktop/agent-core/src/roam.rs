@@ -57,6 +57,14 @@ const TIRED_FATIGUE: u8 = 70;
 const TIRED_COOLDOWN: f64 = 30.0 * 60.0;
 /// Událost: blíž k uživateli = do střední části spodního okraje; když už je blíž než tohle (px × DPI), neletí.
 const EVENT_NEAR: f64 = 260.0;
+/// MRK-197: jak dlouho (s) musí drak zakrývat okno, se kterým uživatel pracuje, než uhne
+const DODGE_DELAY: f64 = 6.0;
+/// MRK-197: nejdřív za kolik s smí uhnout znovu
+const DODGE_COOLDOWN: f64 = 120.0;
+/// MRK-197: od jaké části své plochy (0–1) drak okno „zakrývá“ (roh okna pod křídlem nevadí)
+const DODGE_OVERLAP: f64 = 0.15;
+/// MRK-197: do jaké vzdálenosti (px při 100 %) uhne pěšky, dál přeletí
+const DODGE_WALK: f64 = 420.0;
 /// MRK-196: posezení na sousedním monitoru (s)
 const CROSS_REST: (f64, f64) = (20.0, 60.0);
 /// MRK-196: jak dlouho musí okno stát na místě mimo připojené plochy, než ho drak zachrání (s). Ruční přetažení
@@ -93,6 +101,16 @@ impl Geometry {
     pub fn clamp(&self, (x, y): (i32, i32)) -> (i32, i32) {
         let (x0, x1, y0, y1) = self.bounds();
         (x.clamp(x0, x1), y.clamp(y0, y1))
+    }
+
+    /// MRK-205: velikost draka vůči základnímu oknu 170 px (DPI × velikost z nastavení) – rychlost chůze se jí
+    /// přizpůsobí, aby tlapy po ploše neklouzaly.
+    pub(crate) fn body(&self) -> f64 {
+        if self.size.0 > 0 {
+            f64::from(self.size.0) / 170.0
+        } else {
+            self.scale
+        }
     }
 
     /// Výchozí bidýlko: vpravo dole nad hlavním panelem.
@@ -136,6 +154,8 @@ pub enum Reason {
     Event,
     /// návrat domů na bidýlko
     Home,
+    /// MRK-197: uhýbá z okna, se kterým uživatel pracuje (nové místo se stane bidýlkem)
+    Dodge,
 }
 
 /// MRK-201: co drak ví o svém okolí a stavu (jen geometrie a stav agenta, žádný obsah oken).
@@ -392,7 +412,7 @@ fn leg(kind: LegKind, from: (i32, i32), to: (i32, i32), start: f64, g: &Geometry
             from,
             to,
             start,
-            duration: dist / (WALK_SPEED * g.scale),
+            duration: dist / (WALK_SPEED * g.body()),
             arc: 0.0,
         },
         LegKind::Fly => {
@@ -517,6 +537,50 @@ fn ground_spot(x: i32, g: &Geometry, windows: &[WinInfo]) -> Option<(i32, i32)> 
             .filter(|cx| (x0..=x1).contains(cx))
             .map(|cx| (cx, y1))
             .find(|p| !covers_controls(*p, g, windows))
+    })
+}
+
+fn overlap(a: Rect, b: Rect) -> i64 {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    if w <= 0 || h <= 0 {
+        0
+    } else {
+        i64::from(w) * i64::from(h)
+    }
+}
+
+fn body_at(pos: (i32, i32), g: &Geometry) -> Rect {
+    Rect {
+        x: pos.0,
+        y: pos.1,
+        w: g.size.0,
+        h: g.size.1,
+    }
+}
+
+/// MRK-197: zakrývá drak na `pos` podstatnou část okna `win`?
+pub fn blocks(pos: (i32, i32), g: &Geometry, win: Rect) -> bool {
+    let body = body_at(pos, g);
+    overlap(body, win) as f64 >= DODGE_OVERLAP * f64::from(body.w) * f64::from(body.h)
+}
+
+/// MRK-197: nejbližší místo na zemi, kde drak okno `win` vůbec nezakrývá ani nesedí na ovládání jiných oken.
+/// `None`, když takové místo na ploše není (okno přes celou plochu) – pak drak zůstane, kde je.
+pub fn dodge_spot(
+    pos: (i32, i32),
+    g: &Geometry,
+    win: Rect,
+    windows: &[WinInfo],
+) -> Option<(i32, i32)> {
+    let (x0, x1, _, y1) = g.bounds();
+    let step = (20.0 * g.scale).round().max(1.0) as i32;
+    (1..=(x1 - x0) / step + 1).find_map(|k| {
+        [pos.0 - k * step, pos.0 + k * step]
+            .into_iter()
+            .filter(|cx| (x0..=x1).contains(cx))
+            .map(|cx| (cx, y1))
+            .find(|p| overlap(body_at(*p, g), win) == 0 && !covers_controls(*p, g, windows))
     })
 }
 
@@ -735,6 +799,12 @@ pub struct RoamInput {
     pub monitors: Vec<Monitor>,
     /// MRK-196: monitor, na kterém něco běží přes celou obrazovku – drak tam neletí (na ostatních žije dál)
     pub avoid: Option<Rect>,
+    /// MRK-197: okno, se kterým uživatel právě pracuje. Aplikace ho dodá jen se zapnutým uhýbáním, když je
+    /// uživatel aktivní a kurzor není na drakovi (přiblížení myši / pohlazení nikdy nevyvolá útěk).
+    pub obstacle: Option<Rect>,
+    /// MRK-197: smí si drak sednout na okno (volba „sedat na okna“)? Seznam oken (`windows`) chodí i bez ní –
+    /// slouží i k tomu, aby drak při uhýbání a dalších cestách nezakryl ovládání jiného okna.
+    pub seats: bool,
 }
 
 /// Výsledek kroku: posunout okno a/nebo změnit klip modelu.
@@ -774,6 +844,9 @@ pub struct Roamer {
     /// MRK-196: měřítko DPI monitoru v minulém kroku – při přechodu na monitor s jiným DPI Windows okno samo
     /// přepočítá a posune, to není ruční přesun
     last_scale: Option<f64>,
+    /// MRK-197: od kdy drak zakrývá okno, se kterým uživatel pracuje, a kdy naposledy uhnul
+    blocking_since: Option<f64>,
+    last_dodge: Option<f64>,
     /// MRK-196: poslední pozice okna, jak ji drak viděl, a od kdy se nehýbe (záchrana jen u stojícího okna)
     still_at: Option<((i32, i32), f64)>,
 }
@@ -796,6 +869,8 @@ impl Roamer {
             still_at: None,
             event_pending: None,
             last_scale: None,
+            blocking_since: None,
+            last_dodge: None,
         }
     }
 
@@ -886,6 +961,37 @@ impl Roamer {
         Some(Reason::Boredom)
     }
 
+    /// MRK-197: uhnout? Drak zakrývá okno, se kterým uživatel pracuje, déle než `DODGE_DELAY` (a od posledního
+    /// uhnutí uběhl cooldown) → přejde / přeletí na nejbližší volné místo a zůstane tam (nové bidýlko).
+    fn dodge(&mut self, start: (i32, i32), inp: &RoamInput) -> Option<Trip> {
+        let g = &inp.geometry;
+        let Some(win) = inp.obstacle.filter(|w| blocks(start, g, *w)) else {
+            self.blocking_since = None;
+            return None;
+        };
+        let since = *self.blocking_since.get_or_insert(inp.now);
+        if inp.now - since < DODGE_DELAY
+            || self
+                .last_dodge
+                .is_some_and(|t| inp.now - t < DODGE_COOLDOWN)
+        {
+            return None;
+        }
+        self.blocking_since = None;
+        self.last_dodge = Some(inp.now);
+        let spot = dodge_spot(start, g, win, &inp.windows)?;
+        let dist = f64::from(spot.0 - start.0).hypot(f64::from(spot.1 - start.1));
+        let kind = if g.on_ground(start) && dist <= DODGE_WALK * g.scale {
+            LegKind::Walk
+        } else {
+            LegKind::Fly
+        };
+        Some(Trip {
+            legs: vec![leg(kind, start, spot, 0.0, g)],
+        })
+        .filter(|t| t.inside(g))
+    }
+
     /// MRK-201: výlet podle důvodu – výběr místa a způsobu cesty.
     fn plan_for(&mut self, reason: Reason, start: (i32, i32), inp: &RoamInput) -> Option<Trip> {
         let g = &inp.geometry;
@@ -924,7 +1030,7 @@ impl Roamer {
                 let rest = self.rng.range(20.0, 40.0);
                 plan_visit(start, spot, rest, true, g)
             }
-            Reason::Home => None,
+            Reason::Home | Reason::Dodge => None,
         };
         trip.filter(|t| t.inside(g))
     }
@@ -935,9 +1041,15 @@ impl Roamer {
     }
 
     /// MRK-195: chce teď seznam oken? Jen když je čas vyrazit – aplikace okna neprochází průběžně.
+    ///
+    /// MRK-197: i když drak zakrývá okno, se kterým uživatel pracuje (`blocking_since`) – uhnutí přijde nejdřív po
+    /// `DODGE_DELAY`, takže v kroku, kdy uhýbá, už seznam má a nezakryje ovládání jiného okna.
     pub fn wants_windows(&self, now: f64) -> bool {
         self.trip.is_none()
-            && (self.boredom_due(now) || self.curiosity_due(now) || self.event_due(now))
+            && (self.blocking_since.is_some()
+                || self.boredom_due(now)
+                || self.curiosity_due(now)
+                || self.event_due(now))
     }
 
     /// MRK-195: okno, jehož polohu má aplikace v každém kroku dodat (`RoamInput::seat_rect`).
@@ -990,7 +1102,8 @@ impl Roamer {
         inp: &RoamInput,
         only: Option<u64>,
     ) -> Option<Trip> {
-        if inp.windows.is_empty()
+        if !inp.seats
+            || inp.windows.is_empty()
             || (only.is_none() && self.rng.unit() >= window_chance(&inp.personality))
         {
             return None;
@@ -1163,10 +1276,15 @@ impl Roamer {
             let _ = self.decide(inp);
             return RoamStep::Still;
         }
-        let Some(reason) = self.decide(inp) else {
+        // MRK-197: překáží-li, uhnout má přednost před výletem
+        let planned = match self.dodge(start, inp) {
+            Some(trip) => Some((Reason::Dodge, Some(trip))),
+            None => self.decide(inp).map(|r| (r, None)),
+        };
+        let Some((reason, trip)) = planned else {
             return RoamStep::Still;
         };
-        match self.plan_for(reason, start, inp) {
+        match trip.or_else(|| self.plan_for(reason, start, inp)) {
             Some(trip) => {
                 let frame = trip.sample(0.0);
                 self.last_set = Some(frame.pos);
@@ -1215,6 +1333,8 @@ mod tests {
             drives: Drives::default(),
             monitors: Vec::new(),
             avoid: None,
+            obstacle: None,
+            seats: true,
         }
     }
 
@@ -2315,6 +2435,211 @@ mod tests {
                 pos: perch,
                 grabbed: false
             }
+        );
+    }
+
+    // ---------- MRK-197: uhnutí, když překáží ----------
+
+    /// Okno uživatele přes pravou dolní část plochy (drak na výchozím bidýlku ho zakrývá).
+    fn work_window() -> Rect {
+        Rect {
+            x: 1500,
+            y: 300,
+            w: 420,
+            h: 732,
+        }
+    }
+
+    fn blocked_input(now: f64, perch: (i32, i32)) -> RoamInput {
+        let mut inp = input(now, perch);
+        inp.obstacle = Some(work_window());
+        inp
+    }
+
+    #[test]
+    fn dragon_dodges_window_it_covers_after_delay_and_stays_there() {
+        let perch = geo().default_perch();
+        let mut r = Roamer::new(5);
+        // prvních pár sekund nic (uživatel jen přepnul okno)
+        for k in 0..12 {
+            assert_eq!(
+                r.step(&blocked_input(k as f64 * 0.5, perch)),
+                RoamStep::Still
+            );
+        }
+        let RoamStep::Move(f) = r.step(&blocked_input(6.0, perch)) else {
+            panic!("po prodlevě uhne");
+        };
+        assert_eq!(r.reason(6.0), Some(Reason::Dodge));
+        assert_eq!(f.dir, -1, "uhne na bližší volnou stranu");
+        // dojde na nejbližší místo, kde okno vůbec nezakrývá, a zůstane tam (žádný návrat)
+        let mut pos = f.pos;
+        let mut t = 6.0;
+        let end = loop {
+            t += 1.0 / 30.0;
+            let mut inp = blocked_input(t, pos);
+            inp.perch = Some(perch);
+            match r.step(&inp) {
+                RoamStep::Move(f) => {
+                    assert_ne!(f.phase, Phase::Fly, "kousek vedle jde pěšky");
+                    pos = f.pos;
+                }
+                RoamStep::Stop { pos, grabbed } => {
+                    assert!(!grabbed);
+                    break pos;
+                }
+                RoamStep::Still => panic!("uhnutí skončilo bez zastavení"),
+            }
+        };
+        assert_eq!(end.1, perch.1);
+        assert!(
+            end.0 + 170 <= 1500 && end.0 + 170 > 1500 - 20,
+            "těsně vedle okna: {end:?}"
+        );
+        assert!(!blocks(end, &geo(), work_window()));
+    }
+
+    #[test]
+    fn dodge_gets_window_list_like_the_app_loop_and_spares_other_controls() {
+        // Codex P2 (#216): aplikace dodá seznam oken, jen když o něj řadič řekne (wants_windows) – uhnutí ho
+        // potřebuje, aby nezakrylo ovládání dalšího okna
+        let perch = geo().default_perch();
+        let other = win(2, 1300, 800, 200, 232);
+        let all = vec![other];
+        let mut r = Roamer::new(5);
+        assert!(!r.wants_windows(0.0), "bez překážky seznam netřeba");
+        let mut pos = perch;
+        let mut t = 0.0;
+        let end = loop {
+            let mut inp = blocked_input(t, pos);
+            inp.perch = Some(perch);
+            inp.seats = false; // sezení na oknech vypnuté – na uhnutí nemá vliv
+            if r.wants_windows(t) {
+                inp.windows = all.clone();
+            }
+            match r.step(&inp) {
+                RoamStep::Move(f) => pos = f.pos,
+                RoamStep::Stop { pos, .. } => break pos,
+                RoamStep::Still => assert!(t < 30.0, "uhnutí nepřišlo"),
+            }
+            t += 1.0 / 30.0;
+        };
+        assert!(!blocks(end, &geo(), work_window()));
+        assert!(
+            !covers_controls(end, &geo(), &all),
+            "nezakryje ovládání okna vedle: {end:?}"
+        );
+    }
+
+    #[test]
+    fn window_list_without_seat_option_never_seats() {
+        let perch = geo().default_perch();
+        let mut r = Roamer::new(1);
+        let mut inp = input(0.0, perch);
+        inp.windows = vec![win(1, 400, 500, 800, 400)];
+        inp.personality.curiosity = 100;
+        inp.seats = false;
+        assert!((0..50).all(|_| r.plan_window(perch, &inp, Some(1)).is_none()));
+        inp.seats = true;
+        assert!(r.plan_window(perch, &inp, Some(1)).is_some());
+    }
+
+    #[test]
+    fn no_dodge_without_obstacle_small_overlap_or_within_cooldown() {
+        let perch = geo().default_perch();
+        // bez okna (vypnuté uhýbání / kurzor na drakovi / uživatel neaktivní) nic
+        let mut r = Roamer::new(5);
+        for k in 0..40 {
+            assert_eq!(r.step(&input(k as f64 * 0.5, perch)), RoamStep::Still);
+        }
+        // okno zakrývá jen roh draka → nevadí
+        let corner = Rect {
+            x: perch.0 + 150,
+            y: perch.1 - 300,
+            w: 400,
+            h: 320,
+        };
+        assert!(!blocks(perch, &geo(), corner));
+        // přerušení (kurzor na drakovi) prodlevu nuluje
+        let mut r = Roamer::new(5);
+        for k in 0..10 {
+            r.step(&blocked_input(k as f64 * 0.5, perch));
+        }
+        assert_eq!(r.step(&input(5.0, perch)), RoamStep::Still);
+        assert_eq!(r.step(&blocked_input(6.0, perch)), RoamStep::Still);
+        assert_eq!(r.step(&blocked_input(11.5, perch)), RoamStep::Still);
+        assert!(matches!(
+            r.step(&blocked_input(12.0, perch)),
+            RoamStep::Move(_)
+        ));
+        // cooldown: po uhnutí (a přetažení zpátky) dvě minuty nic
+        r.go_home(Some(perch), &geo(), &[]);
+        for k in 0..200 {
+            let t = 13.0 + k as f64 * 0.5;
+            assert_eq!(r.step(&blocked_input(t, perch)), RoamStep::Still, "t = {t}");
+        }
+    }
+
+    #[test]
+    fn maximized_window_or_anchored_dragon_does_not_dodge() {
+        let perch = geo().default_perch();
+        // okno přes celou plochu → není kam uhnout, drak zůstane
+        let mut r = Roamer::new(5);
+        for k in 0..30 {
+            let mut inp = input(k as f64 * 0.5, perch);
+            inp.obstacle = Some(geo().area);
+            assert_eq!(r.step(&inp), RoamStep::Still);
+        }
+        // nesmí sám vyrazit (ukotveno, bublina, omezený pohyb) → neuhýbá
+        let mut r = Roamer::new(5);
+        for k in 0..30 {
+            let mut inp = blocked_input(k as f64 * 0.5, perch);
+            inp.may_start = false;
+            assert_eq!(r.step(&inp), RoamStep::Still);
+        }
+    }
+
+    #[test]
+    fn far_dodge_flies() {
+        // okno přes skoro celou šířku, volno jen vlevo
+        let perch = geo().default_perch();
+        let wide = Rect {
+            x: 200,
+            y: 300,
+            w: 1720,
+            h: 732,
+        };
+        let mut r = Roamer::new(5);
+        r.step(&{
+            let mut i = input(0.0, perch);
+            i.obstacle = Some(wide);
+            i
+        });
+        let mut inp = input(6.0, perch);
+        inp.obstacle = Some(wide);
+        let RoamStep::Move(f) = r.step(&inp) else {
+            panic!();
+        };
+        assert_eq!(f.phase, Phase::TakeOff);
+        let (trip, _) = r.trip.clone().unwrap();
+        assert_eq!(trip.legs.len(), 1);
+        assert!(trip.legs[0].to.0 + 170 <= 200);
+    }
+
+    #[test]
+    fn bigger_dragon_walks_faster_so_paws_do_not_slip() {
+        // MRK-205: okno 120 % (204 px) – chůze o 20 % rychlejší než při 100 %, let beze změny
+        let g = geo();
+        let big = Geometry {
+            size: (204, 300),
+            ..g
+        };
+        let w100 = leg(LegKind::Walk, (100, 782), (520, 782), 0.0, &g).duration;
+        let w120 = leg(LegKind::Walk, (100, 782), (520, 782), 0.0, &big).duration;
+        assert!((w100 / w120 - 1.2).abs() < 1e-9, "{w100} / {w120}");
+        assert_eq!(
+            leg(LegKind::Fly, (100, 782), (520, 782), 0.0, &g).duration,
+            leg(LegKind::Fly, (100, 782), (520, 782), 0.0, &big).duration
         );
     }
 }
