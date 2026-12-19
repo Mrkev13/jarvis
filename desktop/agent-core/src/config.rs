@@ -77,6 +77,9 @@ pub struct AgentConfig {
     /// MRK-195: při procházce si drak občas sedne na horní okraj okna jiné aplikace (výchozí zapnuto)
     #[serde(default = "default_true")]
     pub mascot_windows: bool,
+    /// MRK-197: drak uhne, když delší dobu zakrývá okno, se kterým pracuješ (výchozí vypnuto)
+    #[serde(default)]
+    pub mascot_dodge: bool,
     /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
     #[serde(default)]
     pub mascot_anchored: bool,
@@ -133,6 +136,7 @@ impl Default for AgentConfig {
             dragon_history: DragonHistory::default(),
             mascot_roam: true,
             mascot_windows: true,
+            mascot_dodge: false,
             mascot_anchored: false,
             mascot_click_through: false,
             shortcut_home: default_shortcut_home(),

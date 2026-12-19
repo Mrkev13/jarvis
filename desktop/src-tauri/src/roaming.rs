@@ -26,6 +26,8 @@ const FRAME: Duration = Duration::from_millis(33);
 const IDLE_TICK: Duration = Duration::from_secs(1);
 /// Událost pro postavičku (mascot.js → mascot3d.js): fáze pohybu a směr.
 const ROAM_EVENT: &str = "jarvis-roam";
+/// MRK-197: uživatel pracuje = vstup z klávesnice / myši za posledních tolik s
+const DODGE_ACTIVE_SECS: u64 = 15;
 
 /// Zkratky, které jsou právě zaregistrované (handler podle nich pozná akci).
 #[derive(Default)]
@@ -82,6 +84,17 @@ pub fn covered_by_fullscreen(app: &AppHandle) -> bool {
         Some(r) => fs.hides(r),
         None => fs != Fullscreen::None,
     }
+}
+
+/// MRK-197: kurzor na postavičce nebo kousek od ní (`HOVER_MARGIN`).
+fn cursor_near(app: &AppHandle, w: &WebviewWindow) -> bool {
+    let (Ok(c), Some(r)) = (app.cursor_position(), mascot_rect(w)) else {
+        return true; // nejasné → raději neuhýbat
+    };
+    c.x >= f64::from(r.x) - HOVER_MARGIN
+        && c.y >= f64::from(r.y) - HOVER_MARGIN
+        && c.x <= f64::from(r.x + r.w) + HOVER_MARGIN
+        && c.y <= f64::from(r.y + r.h) + HOVER_MARGIN
 }
 
 /// MRK-196: všechny připojené monitory – pracovní plochy a DPI (jeden levný dotaz na systém).
@@ -192,6 +205,17 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
                 event: st.notice.as_ref().map(|n| n.at),
             }
         };
+        // MRK-197: okno, se kterým uživatel pracuje – jen se zapnutým uhýbáním, když je aktivní a myš není u draka
+        // (přiblížení kurzoru ani pohlazení nesmí vyvolat útěk)
+        let obstacle = if may
+            && lock(&shared.config).mascot_dodge
+            && system::idle_seconds() < DODGE_ACTIVE_SECS
+            && !cursor_near(&app, &w)
+        {
+            drives.foreground.and_then(system::window_rect)
+        } else {
+            None
+        };
         let monitors = monitors(&w);
         // MRK-196: na monitor s celou obrazovkou drak neletí (zjišťuje se jen mezi výlety a když tam letí)
         if may || (busy && avoid_at.is_none_or(|t| t.elapsed() >= IDLE_TICK)) {
@@ -213,6 +237,7 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             drives,
             monitors,
             avoid,
+            obstacle,
         };
         let (step, reason) = {
             let mut r = lock(&shared.roam);
