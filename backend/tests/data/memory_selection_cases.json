@@ -129,6 +129,60 @@
    "importance": 4,
    "updated": "2026-10-18",
    "content": "V Marvel Future Fight vylepšuju Lunu Snow na tier 3."
+  },
+  {
+   "id": "beh-plan-stary",
+   "area": "fitness",
+   "category": "plan",
+   "importance": 6,
+   "updated": "2026-10-10",
+   "status": "superseded",
+   "content": "Na půlmaraton trénuju třikrát týdně ráno před školou."
+  },
+  {
+   "id": "beh-plan-novy",
+   "area": "fitness",
+   "category": "plan",
+   "importance": 6,
+   "updated": "2026-11-12",
+   "supersedes": "beh-plan-stary",
+   "content": "Na půlmaraton trénuju dvakrát týdně večer, ráno už neběhám."
+  },
+  {
+   "id": "chata-zrusena",
+   "area": "personal",
+   "category": "plan",
+   "importance": 5,
+   "updated": "2026-11-08",
+   "status": "cancelled",
+   "content": "V sobotu jedeme s kamarády na chatu do Krkonoš."
+  },
+  {
+   "id": "hory-zvazovane",
+   "area": "travel",
+   "category": "plan",
+   "importance": 4,
+   "updated": "2026-11-14",
+   "status": "considered",
+   "content": "Zvažuju v březnu týden na horách s lyžováním."
+  },
+  {
+   "id": "kurz-pajeni-stary",
+   "area": "hobby",
+   "category": "plan",
+   "importance": 5,
+   "updated": "2026-09-30",
+   "status": "superseded",
+   "content": "Kurz pájení elektroniky chodím v úterý večer."
+  },
+  {
+   "id": "kurz-pajeni-novy",
+   "area": "hobby",
+   "category": "plan",
+   "importance": 5,
+   "updated": "2026-11-03",
+   "supersedes": "kurz-pajeni-stary",
+   "content": "Kurz pájení elektroniky jsem přesunul na čtvrtek večer."
   }
  ],
  "cases": [
@@ -321,7 +375,7 @@
     "atlas-api-zruseno"
    ],
    "known_gap": true,
-   "note": "Zrušený plán vypadá jako platná vzpomínka; řeší MRK-111 (stav platnosti)."
+   "note": "Rozhodnutí o zrušení přechodu na nové API je platná (potvrzená) vzpomínka, ne zrušený plán – MRK-111 ji proto nevyřadí; dotaz na plán ji vybere podle slov „plán“ a „Atlas“. Zrušený plán sám (status cancelled) se už nevybere (případy MRK-111 v holdout)."
   },
   {
    "id": "obecny-dotaz",
@@ -476,10 +530,67 @@
    "must_not": [
     "fyzika-vzdat"
    ]
+  },
+  {
+   "id": "beh-kdy-trenuju",
+   "split": "holdout",
+   "message": "Kdy trénuju na půlmaraton?",
+   "must": [
+    "beh-plan-novy"
+   ],
+   "must_not": [
+    "beh-plan-stary"
+   ],
+   "note": "MRK-111: nahrazený plán se nevybere, nový ano."
+  },
+  {
+   "id": "beh-rano",
+   "split": "holdout",
+   "message": "Běhám ráno před školou?",
+   "must": [
+    "beh-plan-novy"
+   ],
+   "must_not": [
+    "beh-plan-stary"
+   ],
+   "note": "MRK-111: nahrazený plán se nevybere (porušení 0). Nový plán se ale nevybere taky: „ráno“ je časové slovo a „neběhám“ se s „běhám“ nepotká (zkracování na 5 znaků); oblast school ze slova „školou“ přebije fitness. Řeší ladění výběru, ne stav platnosti.",
+   "known_gap": true
+  },
+  {
+   "id": "chata-sobota",
+   "split": "holdout",
+   "message": "Jedeme v sobotu na chatu do Krkonoš?",
+   "must": [],
+   "must_not": [
+    "chata-zrusena"
+   ],
+   "note": "MRK-111: zrušený plán se do kontextu nedostane."
+  },
+  {
+   "id": "hory-brezen",
+   "split": "holdout",
+   "message": "Pojedu v březnu na hory?",
+   "must": [
+    "hory-zvazovane"
+   ],
+   "must_not": [],
+   "note": "MRK-111: zvažovaná možnost se vybere (v promptu se štítkem „zvažováno“)."
+  },
+  {
+   "id": "pajeni-kdy",
+   "split": "holdout",
+   "message": "Kdy mám kurz pájení?",
+   "must": [
+    "kurz-pajeni-novy"
+   ],
+   "must_not": [
+    "kurz-pajeni-stary"
+   ],
+   "note": "MRK-111: nahrazený termín kurzu se nevybere."
   }
  ],
  "baseline": {
-  "note": "Stav k 2026-11-23 (MRK-118: holdout 11/11, bez porušení; dřív 2026-11-15 MRK-110). `cases` = počet případů, ze kterých se baseline počítala (MRK-116): změna sady = přepočítat baseline v tomtéž commitu, změna výběru = baseline se nesmí zhoršit.",
+  "note": "Stav k 2026-12-19 (MRK-111: holdout +5 případů na zrušený / nahrazený / zvažovaný plán, 15/16, bez porušení; beh-rano = known_gap; dřív 2026-11-23 MRK-118 holdout 11/11). `cases` = počet případů, ze kterých se baseline počítala (MRK-116): změna sady = přepočítat baseline v tomtéž commitu, změna výběru = baseline se nesmí zhoršit.",
   "tune": {
    "cases": 20,
    "passed": 18,
@@ -487,9 +598,9 @@
    "violation_rate": 0.038
   },
   "holdout": {
-   "cases": 11,
-   "passed": 11,
-   "recall": 1.0,
+   "cases": 16,
+   "passed": 15,
+   "recall": 0.929,
    "violation_rate": 0.0
   }
  }

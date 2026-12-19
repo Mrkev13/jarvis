@@ -422,6 +422,7 @@ class MemoryRequest(BaseModel):
     active: bool = True
     kind: str | None = None  # MRK-84: fact | temporary | decision
     expires_at: datetime | None = None  # naive UTC; temporary vyžaduje
+    status: str | None = None  # MRK-111: considered | confirmed | cancelled (výchozí confirmed)
 
 
 class MemoryUpdateRequest(BaseModel):
@@ -430,6 +431,7 @@ class MemoryUpdateRequest(BaseModel):
     content: str | None = None
     importance: int | None = None
     active: bool | None = None
+    status: str | None = None  # MRK-111: ruční změna stavu (considered | confirmed | cancelled), s auditem
 
 
 class ConversationCreateRequest(BaseModel):
@@ -1961,21 +1963,8 @@ def memories_list(
             Memory.id.desc(),
         ).all()
 
-        return [
-            {
-                "id": it.id,
-                "area": it.area,
-                "category": it.category,
-                "content": it.content,
-                "importance": it.importance,
-                "active": it.active,
-                "kind": it.kind or "fact",
-                "expires_at": it.expires_at.isoformat() if it.expires_at else None,
-                "created_at": it.created_at.isoformat() if it.created_at else None,
-                "updated_at": it.updated_at.isoformat() if it.updated_at else None,
-            }
-            for it in items
-        ]
+        import memory_service
+        return memory_service.public_dicts(db, items)  # MRK-111: + stav, zdroj, nahrazená / nahrazující
     finally:
         db.close()
 
@@ -1996,6 +1985,8 @@ def add_memory(request: MemoryRequest):
             active=request.active,
             kind=request.kind,
             expires_at=expires,
+            status=request.status,
+            source="manual",
         )
     except memory_service.MemoryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -3083,6 +3074,13 @@ def update_memory(item_id: int, request: MemoryUpdateRequest):
             item.importance = max(1, min(10, int(request.importance)))
         if request.active is not None:
             item.active = bool(request.active)
+        if request.status is not None:
+            import memory_service
+            try:  # MRK-111: událost + Aktivita ve stejné transakci jako zbytek úpravy
+                memory_service.set_status(db, item, request.status, user_context="manual")
+            except memory_service.MemoryError as exc:
+                db.rollback()
+                raise HTTPException(status_code=422, detail=str(exc)) from None
 
         changed_fields = []
         for f in ["area", "category", "content", "importance", "active"]:
@@ -3121,6 +3119,7 @@ def update_memory(item_id: int, request: MemoryUpdateRequest):
             "content": item.content,
             "importance": item.importance,
             "active": item.active,
+            "memory_status": item.status,  # "status" = výsledek volání (ok)
             "created_at": item.created_at.isoformat() if item.created_at else None,
             "updated_at": item.updated_at.isoformat() if item.updated_at else None,
         }
