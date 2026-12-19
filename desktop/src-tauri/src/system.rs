@@ -106,6 +106,16 @@ pub fn fullscreen_busy() -> bool {
     platform::fullscreen_busy()
 }
 
+/// MRK-195: okna na ploše odshora podle z-order (jen geometrie, žádný obsah ani titulky); bez oken Jarvise.
+pub fn top_windows() -> Vec<agent_core::roam::WinInfo> {
+    platform::top_windows()
+}
+
+/// MRK-195: poloha jednoho okna; `None` = zavřené, minimalizované nebo skryté.
+pub fn window_rect(id: u64) -> Option<agent_core::roam::Rect> {
+    platform::window_rect(id)
+}
+
 /// MRK-191: dnešní místní datum `YYYY-MM-DD` (první spuštění a výročí draka).
 pub fn local_date() -> String {
     platform::local_date()
@@ -283,6 +293,124 @@ mod platform {
             )
     }
 
+    // ---------- MRK-195: geometrie oken pro sezení draka ----------
+
+    use agent_core::roam::{Rect, WinInfo};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+
+    fn hwnd_of(id: u64) -> HWND {
+        id as usize as HWND
+    }
+
+    /// Okno schované přes DWM (jiná virtuální plocha, uspaná UWP aplikace) – není vidět, i když je „visible“.
+    fn cloaked(hwnd: HWND) -> bool {
+        use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        let mut c: u32 = 0;
+        // SAFETY: atribut je u32, předáváme jeho velikost
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                &mut c as *mut u32 as *mut core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        hr == 0 && c != 0
+    }
+
+    /// Viditelný obdélník okna (bez neviditelného okraje pro změnu velikosti), fyzické pixely.
+    fn bounds(hwnd: HWND) -> Option<Rect> {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        // SAFETY: obě funkce jen vyplní předanou strukturu RECT
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                &mut r as *mut RECT as *mut core::ffi::c_void,
+                std::mem::size_of::<RECT>() as u32,
+            )
+        };
+        if hr != 0 && unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+            return None;
+        }
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        (w > 0 && h > 0).then_some(Rect {
+            x: r.left,
+            y: r.top,
+            w,
+            h,
+        })
+    }
+
+    /// Okno je vidět: viditelné, ne minimalizované, ne schované přes DWM.
+    fn shown(hwnd: HWND) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible};
+        // SAFETY: dotazy na stav okna; neplatný HWND vrátí 0
+        let visible =
+            unsafe { IsWindow(hwnd) != 0 && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 };
+        visible && !cloaked(hwnd)
+    }
+
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, GWL_EXSTYLE,
+            GW_OWNER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        };
+        // SAFETY: lparam je &mut Vec<WinInfo> z top_windows, platný po celou dobu EnumWindows
+        let out = unsafe { &mut *(lparam as *mut Vec<WinInfo>) };
+        if !shown(hwnd) {
+            return 1;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == unsafe { GetCurrentProcessId() } {
+            return 1; // vlastní okna (postavička, nastavení) – ani sedátko, ani překážka
+        }
+        let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        if ex & WS_EX_TRANSPARENT != 0 {
+            return 1; // průhledné překryvy (overlaye) nic nezakrývají
+        }
+        let Some(rect) = bounds(hwnd) else {
+            return 1;
+        };
+        // titulek se nečte, jen se zjistí, že nějaký má (běžné okno aplikace)
+        let seatable = ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == 0
+            && unsafe { GetWindow(hwnd, GW_OWNER) }.is_null()
+            && unsafe { GetWindowTextLengthW(hwnd) } > 0;
+        out.push(WinInfo {
+            id: hwnd as usize as u64,
+            rect,
+            seatable,
+        });
+        // stovky oken nejsou potřeba – sedátko se hledá jen mezi horními
+        if out.len() >= 64 {
+            0
+        } else {
+            1
+        }
+    }
+
+    pub fn top_windows() -> Vec<WinInfo> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::EnumWindows;
+        let mut out: Vec<WinInfo> = Vec::new();
+        // SAFETY: callback dostane ukazatel na `out`, který žije déle než volání EnumWindows
+        unsafe { EnumWindows(Some(collect), &mut out as *mut Vec<WinInfo> as LPARAM) };
+        out
+    }
+
+    pub fn window_rect(id: u64) -> Option<Rect> {
+        let hwnd = hwnd_of(id);
+        if !shown(hwnd) {
+            return None;
+        }
+        bounds(hwnd)
+    }
+
     pub fn open_url(url: &str) -> Result<(), String> {
         Command::new("rundll32.exe")
             .args(["url.dll,FileProtocolHandler", url])
@@ -387,5 +515,13 @@ mod platform {
 
     pub fn open_url(_url: &str) -> Result<(), String> {
         Err("otevření prohlížeče umí jen Windows".into())
+    }
+
+    pub fn top_windows() -> Vec<agent_core::roam::WinInfo> {
+        Vec::new()
+    }
+
+    pub fn window_rect(_id: u64) -> Option<agent_core::roam::Rect> {
+        None
     }
 }
