@@ -74,6 +74,9 @@ pub struct AgentConfig {
     /// MRK-188: drak se sám prochází / přeletí z bidýlka (výchozí zapnuto; četnost podle osobnosti)
     #[serde(default = "default_true")]
     pub mascot_roam: bool,
+    /// MRK-195: při procházce si drak občas sedne na horní okraj okna jiné aplikace (výchozí zapnuto)
+    #[serde(default = "default_true")]
+    pub mascot_windows: bool,
     /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
     #[serde(default)]
     pub mascot_anchored: bool,
@@ -119,6 +122,7 @@ impl Default for AgentConfig {
             seen_events: Vec::new(),
             dragon_history: DragonHistory::default(),
             mascot_roam: true,
+            mascot_windows: true,
             mascot_anchored: false,
             mascot_click_through: false,
             shortcut_home: default_shortcut_home(),

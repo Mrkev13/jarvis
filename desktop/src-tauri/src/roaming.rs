@@ -116,14 +116,27 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
         let visible = shared.mascot_shown();
         // dražší kontroly (výraz, celá obrazovka) jen mezi výlety, kdy se rozhoduje o dalším
         let may = !busy && visible && may_start(&shared, now_unix);
+        let now = started.elapsed().as_secs_f64();
+        // MRK-195: okna se procházejí jen těsně před výletem (ne průběžně); během sezení jen poloha jednoho okna
+        let (windows, seat) = {
+            let r = lock(&shared.roam);
+            (r.wants_windows(now), r.seat_window())
+        };
+        let windows = if may && windows && lock(&shared.config).mascot_windows {
+            system::top_windows()
+        } else {
+            Vec::new()
+        };
         let input = RoamInput {
-            now: started.elapsed().as_secs_f64(),
+            now,
             pos: (pos.x, pos.y),
             perch: lock(&shared.config).mascot_pos,
             geometry: g,
             visible,
             may_start: may,
             personality: lock(&shared.state).personality,
+            windows,
+            seat_rect: seat.and_then(system::window_rect),
         };
         let step = lock(&shared.roam).step(&input);
         match step {

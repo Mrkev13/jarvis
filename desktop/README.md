@@ -75,7 +75,7 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   postavičce.
 - Omezený pohyb (Windows: Nastavení → Usnadnění → Efekty animace) vypne vznášení a mrkání.
 
-### Pohyb po ploše (MRK-188, část 1)
+### Pohyb po ploše (MRK-188)
 
 - **Bidýlko** je místo, kam draka přetáhneš (výchozí vpravo dole nad hlavním panelem). Občas se z něj sám
   projde po horní hraně hlavního panelu nebo přeletí kousek dál, chvíli tam posedí a vrátí se.
@@ -88,6 +88,9 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   uprostřed letu. Bidýlko na odpojeném monitoru se nahradí nejbližším bezpečným místem na dostupné ploše.
 - **Nouzové skrytí:** menu v liště nebo zkratka (výchozí `Ctrl+Alt+Shift+J`) draka hned schová, stejná zkratka ho
   vrátí.
+- **Rychlé menu** (MRK-202): pravé tlačítko na drakovi (nebo klávesa Menu / Shift+F10, když má drak fokus) –
+  zpět na bidýlko, ukotvit, průchozí pro myš, skrýt draka, otevřít Hub, nastavení draka. Stejné akce jako v liště.
+  V plně průchozím režimu drak pravé tlačítko nedostane, menu je pak jen v liště.
 - **Ukotvení** (menu v liště, okno) dočasně vypne procházky. **Průchozí pro myš** (menu v liště, okno): drak
   nezachytává klik ani tažení, kliky jdou do okna pod ním. Zpátky jde jen z lišty nebo okna.
 - **Průchozí kliknutí** (MRK-198): průhledné části okna postavičky kliky nezachytávají – jdou do okna pod ní.
@@ -96,9 +99,13 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   jinak 5× za s). Bez WebGL je drakem celé tlačítko. Nad průhlednými místy drak nevidí kurzor (nesleduje ho hlavou).
 - Zkratky nastavíš v okně (prázdné = vypnuto). Potřebují Ctrl, Alt nebo Win. Když zkratku používá jiná aplikace,
   okno to napíše.
-- Drak nečte obsah oken ani obrazovky – jen rozměry pracovní plochy monitoru. Během cesty se okno posouvá 30×
-  za sekundu, mezi cestami se nic nepočítá. Sezení na oknech, více monitorů a automatické uhýbání přijdou
-  v dalších částech.
+- **Sezení na oknech** (MRK-195, v okně jde vypnout): na procházce si drak občas (podle zvědavosti) přeletí na
+  horní okraj okna jiné aplikace, 20–60 s tam posedí a vrátí se. Vybírá jen běžná okna s místem nad sebou, jejichž
+  hranu nezakrývá jiné okno – ne maximalizovaná, celoobrazovková, minimalizovaná, nástrojová ani okna Jarvise.
+  Když okno pohneš, minimalizuješ nebo zavřeš, drak hned (i z letu) přeletí zpátky na bidýlko.
+- Drak nečte obsah oken ani obrazovky, ani titulky – jen rozměry pracovní plochy a obdélníky oken. Seznam oken se
+  zjistí jen těsně před výletem; během sezení se 30× za sekundu ověřuje poloha jednoho okna. Mezi cestami se nic
+  nepočítá. Více monitorů a automatické uhýbání přijdou v dalších částech.
 
 ## Napájení
 

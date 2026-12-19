@@ -5,6 +5,7 @@
 //! Token zařízení je jen ve Správci pověření Windows, nastavení v %APPDATA%.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dragon_menu;
 mod roaming;
 mod system;
 
@@ -30,7 +31,7 @@ use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
 use agent_core::roam::Roamer;
 use agent_core::shortcuts;
 use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
@@ -590,6 +591,7 @@ struct View {
     dragon: HistorySummary,
     /// MRK-188: pohyb draka a ruční ovládání
     mascot_roam: bool,
+    mascot_windows: bool,
     mascot_anchored: bool,
     mascot_click_through: bool,
     shortcut_home: String,
@@ -616,6 +618,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         update_status: lock(&shared.update_status).clone(),
         dragon: cfg.dragon_history.summary(&system::local_date()),
         mascot_roam: cfg.mascot_roam,
+        mascot_windows: cfg.mascot_windows,
         mascot_anchored: cfg.mascot_anchored,
         mascot_click_through: cfg.mascot_click_through,
         shortcut_home: cfg.shortcut_home.clone(),
@@ -750,10 +753,15 @@ fn reset_dragon_history(shared: State<'_, Arc<Shared>>) -> Result<(), String> {
 /// MRK-17: klik na postavičku – chat s Jarvisem v Hubu ve výchozím prohlížeči; bez adresy otevře nastavení.
 #[tauri::command]
 fn open_hub(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    open_hub_now(&app, &shared)
+}
+
+/// Chat Hubu v prohlížeči; bez nastavené adresy Hubu okno aplikace (MRK-202: i z rychlého menu draka).
+fn open_hub_now(app: &AppHandle, shared: &Shared) -> Result<(), String> {
     match lock(&shared.config).web_url() {
         Some(url) => system::open_url(&format!("{url}/ai")),
         None => {
-            show_window(&app);
+            show_window(app);
             Ok(())
         }
     }
@@ -782,20 +790,37 @@ fn set_mascot(
 
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
 /// v jednotném zápisu; neplatné nebo kolizní vrátí chybu a uložené nastavení se nezmění.
-#[tauri::command]
-fn set_dragon(
-    app: AppHandle,
-    shared: State<'_, Arc<Shared>>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DragonSettings {
     roam: bool,
+    /// MRK-195: sezení na oknech
+    windows: bool,
     anchored: bool,
     click_through: bool,
     shortcut_home: String,
     shortcut_hide: String,
+}
+
+#[tauri::command]
+fn set_dragon(
+    app: AppHandle,
+    shared: State<'_, Arc<Shared>>,
+    settings: DragonSettings,
 ) -> Result<(), String> {
+    let DragonSettings {
+        roam,
+        windows,
+        anchored,
+        click_through,
+        shortcut_home,
+        shortcut_hide,
+    } = settings;
     let (home, hide) = shortcuts::validate_pair(&shortcut_home, &shortcut_hide)?;
     let was_anchored = lock(&shared.config).mascot_anchored;
     shared.update_config(|c| {
         c.mascot_roam = roam;
+        c.mascot_windows = windows;
         c.mascot_anchored = anchored;
         c.mascot_click_through = click_through;
         c.shortcut_home = home.unwrap_or_default();
@@ -808,6 +833,15 @@ fn set_dragon(
     let res = roaming::register_shortcuts(&shared, &app);
     *lock(&shared.shortcut_error) = res.clone().err();
     res
+}
+
+/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
+#[tauri::command]
+fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let w = app
+        .get_webview_window(MASCOT)
+        .ok_or_else(|| "postavička není".to_string())?;
+    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
 }
 
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
@@ -992,12 +1026,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     lock(&shared.timer).cancel();
                     lock(&shared.state).pending_power = None;
                 }
-                // nouzové skrytí / obnovení: hned, i uprostřed přeletu
-                "mascot" => roaming::toggle_hidden(&shared, app),
-                "dragon_home" => roaming::go_home(&shared, app),
-                "dragon_anchor" => roaming::toggle_anchor(&shared, app),
-                "dragon_through" => roaming::toggle_click_through(&shared, app),
                 "quit" => app.exit(0),
+                // ovládání draka sdílí s rychlým menu (MRK-202); položky rychlého menu mají vlastní handler
+                id if !id.starts_with("pop_") => {
+                    if let Some(action) = dragon_menu::parse(id) {
+                        dragon_menu::run(app, action);
+                    }
+                }
                 _ => {}
             }
         })
@@ -1108,12 +1143,17 @@ fn main() {
             set_dragon,
             dragon_home,
             set_reduced_motion,
-            set_hit_mask
+            set_hit_mask,
+            dragon_menu
         ])
         .setup(move |app| {
             build_tray(app.handle())?;
             if let Some(w) = app.get_webview_window(MASCOT) {
                 place_mascot(&w, lock(&shared.config).mascot_pos);
+                // MRK-202: položky rychlého menu draka
+                w.on_menu_event(|window, event| {
+                    dragon_menu::on_popup_event(window.app_handle(), event.id().as_ref())
+                });
             }
             // MRK-188: průchozí režim a globální zkratky (konflikt s jinou aplikací ukáže okno nastavení)
             roaming::apply_click_through(&shared, app.handle());
