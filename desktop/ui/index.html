@@ -75,6 +75,20 @@
         <p class="muted" id="web-url-info"></p>
         <button type="submit" class="ghost">Uložit adresu</button>
       </form>
+      <!-- MRK-188: pohyb draka po ploše a ruční ovládání -->
+      <h3>Pohyb po ploše</h3>
+      <label class="check"><input type="checkbox" id="dragon-roam"> Drak se občas sám projde nebo přeletí a vrátí se</label>
+      <label class="check"><input type="checkbox" id="dragon-anchored"> Ukotvit na bidýlku (dočasně žádné procházky)</label>
+      <label class="check"><input type="checkbox" id="dragon-through"> Průchozí pro myš (drak nejde kliknout ani přetáhnout)</label>
+      <p class="muted">Bidýlko je místo, kam drak přetáhneš. Jak často chodí, řídí samostatnost a hravost v osobnosti Jarvise
+        v Hubu. Ve hře, při omezeném pohybu ve Windows a když nejsi u PC zůstává na místě.</p>
+      <form id="dragon-keys-form">
+        <label>Zkratka: zpět na bidýlko (prázdné = vypnuto)<input id="shortcut-home" autocomplete="off" placeholder="Ctrl+Alt+Shift+H"></label>
+        <label>Zkratka: skrýt / zobrazit draka (prázdné = vypnuto)<input id="shortcut-hide" autocomplete="off" placeholder="Ctrl+Alt+Shift+J"></label>
+        <p class="muted" id="shortcut-info">Zkratky fungují kdekoli ve Windows, i bez otevřeného okna. Potřebují Ctrl, Alt nebo Win.</p>
+        <button type="submit" class="ghost">Uložit zkratky</button>
+        <button type="button" class="ghost" id="dragon-home">Zpět na bidýlko</button>
+      </form>
     </section>
 
     <!-- MRK-191: historie interakcí s drakem – jen počty, nic z obrazovky ani klávesnice -->

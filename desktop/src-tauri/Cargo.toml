@@ -15,6 +15,8 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 # MRK-174: automatické aktualizace (podepsané instalátory z GitHub Releases)
 tauri-plugin-updater = "2"
+# MRK-188: globální zkratky „zpět na bidýlko“ a nouzové skrytí draka (fungují i bez otevřeného okna)
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # token zařízení ve Správci pověření Windows (na jiných OS jen pro překlad / vývoj)

@@ -71,6 +71,28 @@ pub struct AgentConfig {
     /// Poškozená data se načtou jako prázdná historie – zbytek nastavení zůstane.
     #[serde(default, deserialize_with = "crate::history::lenient")]
     pub dragon_history: DragonHistory,
+    /// MRK-188: drak se sám prochází / přeletí z bidýlka (výchozí zapnuto; četnost podle osobnosti)
+    #[serde(default = "default_true")]
+    pub mascot_roam: bool,
+    /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
+    #[serde(default)]
+    pub mascot_anchored: bool,
+    /// MRK-188: plně průchozí režim – postavička nezachytává myš (nejde kliknout ani přetáhnout)
+    #[serde(default)]
+    pub mascot_click_through: bool,
+    /// MRK-188: globální zkratky (prázdné = vypnuto). Chybějící klíč = výchozí zkratka.
+    #[serde(default = "default_shortcut_home")]
+    pub shortcut_home: String,
+    #[serde(default = "default_shortcut_hide")]
+    pub shortcut_hide: String,
+}
+
+fn default_shortcut_home() -> String {
+    crate::shortcuts::DEFAULT_HOME.into()
+}
+
+fn default_shortcut_hide() -> String {
+    crate::shortcuts::DEFAULT_HIDE.into()
 }
 
 fn default_true() -> bool {
@@ -96,6 +118,11 @@ impl Default for AgentConfig {
             personality: None,
             seen_events: Vec::new(),
             dragon_history: DragonHistory::default(),
+            mascot_roam: true,
+            mascot_anchored: false,
+            mascot_click_through: false,
+            shortcut_home: default_shortcut_home(),
+            shortcut_hide: default_shortcut_hide(),
         }
     }
 }

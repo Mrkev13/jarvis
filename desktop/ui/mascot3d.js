@@ -23,6 +23,7 @@ import {
   pointerGesture,
   previewVariant,
   remember,
+  roamFacing,
   startCelebration,
   trackPointer,
   variantGap,
@@ -171,13 +172,19 @@ async function build(renderer) {
     return clip ? once(clip) : null;
   };
   const special = { enter: oneShot("Sleep_Enter"), exit: oneShot("Sleep_Exit"), click: oneShot("React_Click") };
+  // MRK-188: pohyb po ploše – chůze a let ve smyčce, vzlet a přistání jednorázově; starší GLB bez nich = jen otočení
+  const loopOf = (name) => {
+    const clip = gltf.animations.find((c) => c.name === name);
+    return clip ? mixer.clipAction(clip) : null;
+  };
+  const moves = { walk: loopOf("Move_Walk"), fly: loopOf("Move_Fly"), takeOff: oneShot("Move_TakeOff"), land: oneShot("Move_Land") };
 
   // kamera: drak celý v záběru ve všech postojích (spánek vleže sahá dál dopředu) i v průběhu každé akce
   // (zavrtění ocasem, otřepání, reakce na klik), nad hlavou místo na ukazatele – viz dragon-fit.js
   const box = new THREE.Box3();
   const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
   const idleHead = new THREE.Vector3(); // ukazatele (tečky, vykřičník) nad hlavou sedícího draka
-  const played = [...Object.values(actions), ...variants, ...Object.values(special).filter(Boolean)];
+  const played = [...Object.values(actions), ...variants, ...Object.values(special).filter(Boolean), ...Object.values(moves).filter(Boolean)];
   const points = collectFitPoints(THREE, {
     scene, mixer, model: pivot, actions: played,
     onPose: (action, t) => {
@@ -237,7 +244,7 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, variants, special, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -302,7 +309,10 @@ async function start() {
   let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
   let pendingEyes = null; // usínání: oči se zavřou (a objeví „z“) až v půlce ulehání
   let sleepK = 0; // 0 = vzhůru, 1 = spí (tlumené světlo, hlava nesleduje kurzor) – plynule
-  const all = () => [...Object.values(s.actions), ...s.variants, ...Object.values(s.special).filter(Boolean)];
+  let roaming = false; // MRK-188: drak právě jde / letí (okno posouvá agent), výraz mění jen oči a světla
+  let yawTarget = s.pivot.rotation.y; // natočení podle směru cesty
+  const all = () => [...Object.values(s.actions), ...s.variants, ...Object.values(s.special).filter(Boolean), ...Object.values(s.moves).filter(Boolean)];
+  const isMove = (a) => Object.values(s.moves).includes(a);
   const scheduleVariant = (t, extra = 0) => {
     // samostatnost: jak často drak něco udělá sám; v noci, s únavou a bez uživatele u PC méně často
     nextVariant = t + extra + variantGap(traits) * lifeGapFactor(life);
@@ -328,19 +338,21 @@ async function start() {
   };
   const exprOf = (m) => (m === "success" ? "happy" : m === "sleep" ? "closed" : "open");
   // jednorázový klip prolnutý z toho, co právě běží; končí přesně v póze `after` v čase 0
-  const playOnce = (action, after, t, fadeIn) => {
+  const playOnce = (action, after, t, fadeIn, fadeOut = VARIANT_FADE) => {
     action.reset().setEffectiveWeight(1).play();
     if (current && current !== action) action.crossFadeFrom(current, fadeIn, false);
     current = action;
-    once = { end: t + action.getClip().duration - VARIANT_FADE, after };
+    once = { end: t + action.getClip().duration - fadeOut, after, fadeOut };
   };
   const finishOnce = (t, instant) => {
     const a = current;
     const next = once.after;
+    const fadeOut = once.fadeOut;
     once = null;
     current = next;
     next.reset().setEffectiveWeight(1).play();
     if (instant) a.stop();
+    else if (isMove(a) || isMove(next)) next.crossFadeFrom(a, fadeOut, false);
     else next.crossFadeFrom(a, next === s.actions.idle || next === s.actions.sleep ? VARIANT_FADE : FADE, false);
     if (mood === "idle") scheduleVariant(t);
   };
@@ -354,6 +366,17 @@ async function start() {
     moodSince = t;
     target.setHex(MOOD_COLORS[m]);
     pendingEyes = null;
+    if (roaming && !instant) {
+      // během cesty se postoj nemění (jde / letí dál); výraz ukážou oči, světla a ukazatele, postoj po dosednutí
+      queued = null;
+      setEyes(exprOf(m));
+      s.dots.visible = m === "thinking";
+      s.bang.visible = m === "warning";
+      s.zzz.visible = false;
+      // přistání právě běží: dosednout rovnou do postoje nového výrazu (review #199)
+      if (once && current === s.moves.land) once.after = s.actions[m] || s.actions.idle;
+      return;
+    }
     const next = s.actions[m];
     once = null;
     endMix();
@@ -448,7 +471,7 @@ async function start() {
         playMix(byName(name), t);
       }
     }
-    const busy = pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix;
+    const busy = roaming || pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix;
     const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
@@ -458,8 +481,10 @@ async function start() {
 
     s.head.quaternion.copy(s.rest.headQ); // klip ji přepíše; bez stopy pro hlavu se natočení nesmí sčítat
     // únava a noc: klidové pohyby líněji; výrazy a reakce na klik běží vždy plnou rychlostí
-    s.mixer.timeScale = mood === "idle" && !once ? lifeSpeed(life) : 1;
+    s.mixer.timeScale = mood === "idle" && !once && !roaming ? lifeSpeed(life) : 1;
     s.mixer.update(dt);
+    // MRK-188: otočení podle směru cesty (plynule, ~0,3 s)
+    s.pivot.rotation.y += (yawTarget - s.pivot.rotation.y) * (force ? 1 : 1 - Math.exp(-dt * 8));
 
     // světla podle výrazu: plynulý přechod barvy, ve spánku tlumené, při přemýšlení pulz
     color.lerp(target, force ? 1 : 0.12);
@@ -576,7 +601,7 @@ async function start() {
   // klik (mascot.js): krátká zvědavá reakce, pak zpět do postoje výrazu; ve spánku a při omezeném pohybu nic
   jarvis.addEventListener("jarvis-poke", () => {
     const busyOnce = once && (current === s.special.enter || current === s.special.exit);
-    if (reduceMotion.matches || !current || !s.special.click || mood === "sleep" || busyOnce || document.hidden) return;
+    if (reduceMotion.matches || !current || !s.special.click || mood === "sleep" || busyOnce || roaming || document.hidden) return;
     const t = performance.now() / 1000;
     endMix();
     playOnce(s.special.click, s.actions[mood], t, 0.15);
@@ -586,6 +611,64 @@ async function start() {
       if (name) queued = { name, at: once.end + 0.4 };
     }
     run();
+  });
+  // MRK-188: pohyb po ploše (agent → mascot.js → jarvis-roam): { phase: rest|walk|take_off|fly|land, dir: -1|0|1 }.
+  // Okno posouvá agent; tady jen klip a natočení. Při omezeném pohybu agent nikam nechodí – jen „zpět“ (rest).
+  jarvis.addEventListener("jarvis-roam", (e) => {
+    const phase = e.detail?.phase;
+    const t = performance.now() / 1000;
+    yawTarget = roamFacing(e.detail?.dir, s.pivot.rotation.y, VIEW_YAW, phase);
+    jarvis.dataset.roam = phase || "rest";
+    const m = s.moves;
+    const loopTo = (action) => {
+      if (!action) return;
+      endMix();
+      once = null;
+      queued = null;
+      const prev = current;
+      current = action;
+      if (prev !== action) {
+        action.reset().setEffectiveWeight(1).play();
+        if (prev) action.crossFadeFrom(prev, 0.25, false);
+      }
+    };
+    if (phase === "walk") {
+      roaming = true;
+      loopTo(m.walk);
+    } else if (phase === "fly") {
+      roaming = true;
+      if (current !== m.takeOff) loopTo(m.fly);
+    } else if (phase === "take_off") {
+      roaming = true;
+      endMix();
+      queued = null;
+      if (m.takeOff && m.fly) playOnce(m.takeOff, m.fly, t, 0.2, 0.12);
+    } else if (phase === "land") {
+      roaming = true;
+      endMix();
+      if (m.land) playOnce(m.land, s.actions[moodOf()] || s.actions.idle, t, 0.12, 0.25);
+    } else if (roaming) {
+      // dosedl (nebo „zpět na bidýlko“ uprostřed cesty): do postoje aktuálního výrazu
+      roaming = false;
+      const next = s.actions[mood] || s.actions.idle;
+      if (once && current === m.land) {
+        once.after = next; // výraz se mohl změnit během přistání
+        return run();
+      }
+      once = null;
+      // výraz (mood) hlídal applyMood i během cesty – stačí prolnout do jeho postoje; i po dohraném přistání,
+      // pokud se výraz změnil mezi dosednutím a koncem cesty (postoj by jinak zůstal starý)
+      if (current !== next) {
+        const prev = current;
+        current = next;
+        next.reset().setEffectiveWeight(1).play();
+        next.crossFadeFrom(prev, 0.3, false);
+        s.zzz.visible = mood === "sleep";
+        if (mood === "idle") scheduleVariant(t, VARIANT_SETTLE);
+      }
+    }
+    if (reduceMotion.matches) update();
+    else run();
   });
   // milník (MRK-191, mascot.js → jarvis-milestone): radostná reakce a vzácné oklepání; ve spánku a při omezeném pohybu nic
   // výraz se tu nekontroluje: mascot.js už zapsal novou náladu (milník = „success“), smyčka ji teprve převezme

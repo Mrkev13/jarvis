@@ -76,5 +76,15 @@ jarvis.addEventListener("keydown", (e) => {
   }
 });
 
+// MRK-188: pohyb po ploše – fáze z agenta (chůze, vzlet, let, přistání, klid) předá 3D drakovi
+tauri.event
+  .listen("jarvis-roam", (e) => jarvis.dispatchEvent(new CustomEvent("jarvis-roam", { detail: e.payload })))
+  .catch(() => {});
+// omezený pohyb ve Windows (Usnadnění → Efekty animace) = drak sám nikam nechodí
+const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+const reportMotion = () => invoke("set_reduced_motion", { reduced: reduce.matches }).catch(() => {});
+reduce.addEventListener("change", reportMotion);
+reportMotion();
+
 refresh();
 setInterval(refresh, 1500);

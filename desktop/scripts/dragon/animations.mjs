@@ -427,6 +427,69 @@ function reactClick(root) {
   });
 }
 
+// ——— Pohyb po ploše (MRK-188): chůze a let ve smyčce, vzlet a přistání jako přechody Idle ↔ Fly. Okno postavičky
+// posouvá agent (agent-core/src/roam.rs); klip jen předvádí pohyb na místě. Vzlet a přistání trvají stejně jako
+// TAKEOFF / LANDING v roam.rs. Křídla nejvýš v póze „half“ (jako Warning), aby drak zůstal v záběru kamery. ———
+
+const flap = (p) => Math.sin(p * TAU); // jeden mávnutí za smyčku letu
+const FLY = {
+  body: () => [0.12, 0, 0],
+  lift: (p) => 0.11 + 0.018 * flap(p - 0.2),
+  arms: () => -0.45,
+  neck: (p) => [-0.12, 0, 0.01 * flap(p)],
+  head: (p) => [0.08 + 0.02 * flap(p - 0.1), 0, 0],
+  jaw: () => 0.02,
+  tail: (p, i) => [-0.03, (0.02 + i * 0.008) * Math.sin(p * TAU - i * 0.5), 0],
+  chest: (p) => breathScale(flap(p), 0.6),
+  core: (p) => pulse(1.08 + 0.06 * flap(p)),
+  wings: (p) => wingPose("folded", "half", 0.62 + 0.38 * flap(p)),
+};
+
+/** Chůze: trup lehce v předklonu, přední tlapy střídavě vykračují, tělo se pohupuje, ocas se vlní do kroku. */
+function moveWalk(root) {
+  const st = (p, ph = 0) => Math.sin(p * TAU * 2 + ph); // dva kroky za smyčku
+  return makeClip(root, "Move_Walk", 1.2, {
+    ...posture({
+      body: (p) => [0.07, 0, 0.035 * st(p)],
+      lift: (p) => 0.012 * st(p, Math.PI / 2) ** 2,
+      neck: (p) => [-0.06, 0.05 * st(p, 0.5), 0],
+      head: (p) => [0.06, -0.05 * st(p, 0.5), 0],
+      tail: (p, i) => [0, (0.05 + i * 0.012) * st(p, -i * 0.6), 0],
+      core: (p) => pulse(1 + 0.05 * st(p)),
+      extra: {
+        Arm_L: (p) => [-0.07 + 0.32 * st(p), 0, 0],
+        Arm_R: (p) => [-0.07 - 0.32 * st(p), 0, 0],
+      },
+    }),
+    wings: (p) => wingPose("folded", "folded", 0, 0.03 * st(p)),
+  });
+}
+
+/** Let: trup se vznáší výš, tlapy přitažené, křídla mávají (do pózy „half“), ocas vlaje za tělem. */
+function moveFly(root) {
+  const { wings, ...rest } = FLY;
+  return makeClip(root, "Move_Fly", 0.8, { ...posture({ ...rest, plant: false }), wings });
+}
+
+/** Vzlet: přikrčí se, odrazí a roztáhne křídla – končí v póze letu (Move_Fly v čase 0). */
+function moveTakeOff(root) {
+  return transition(root, "Move_TakeOff", 0.7, IDLE, FLY, (p) => smooth((p - 0.3) / 0.6), {
+    lift: (p) => -0.05 * win(p, 0, 0.4),
+    body: (p) => [0.08 * win(p, 0, 0.4), 0, 0],
+  });
+}
+
+/** Přistání: přistane, krátce se přikrčí (doskok), složí křídla – končí v póze Idle (čas 0). */
+function moveLand(root) {
+  return transition(root, "Move_Land", 0.7, FLY, IDLE, (p) => smooth(p / 0.6), {
+    lift: (p) => -0.045 * win(p, 0.45, 1),
+    body: (p) => [0.06 * win(p, 0.45, 1), 0, 0],
+  });
+}
+
+/** Klipy pohybu po ploše podle fáze z agenta (roam.rs → Phase). */
+export const MOVES = { walk: "Move_Walk", fly: "Move_Fly", takeOff: "Move_TakeOff", land: "Move_Land" };
+
 /** Jednorázové klipy, které runtime spouští sám (ne náhodně): usínání, probouzení, reakce na klik. */
 export const ONE_SHOTS = { sleepEnter: "Sleep_Enter", sleepExit: "Sleep_Exit", click: "React_Click" };
 
@@ -439,5 +502,6 @@ export function buildClips(root) {
     idle(root), thinking(root), success(root), warning(root), error(root), sleep(root),
     idleLook(root), idleStretch(root), idleYawn(root), idleTailWag(root), idleWingCheck(root), idleShake(root),
     sleepEnter(root), sleepExit(root), reactClick(root),
+    moveWalk(root), moveFly(root), moveTakeOff(root), moveLand(root),
   ];
 }
