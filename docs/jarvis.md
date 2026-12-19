@@ -25,7 +25,13 @@ Hotové profily: Výchozí, Profesionální, Hravý, Tichý; cokoli jiného je �
 ### Pravidla
 
 - Osobnost mění **jen styl projevu**. Nikdy fakta, bezpečnost, oprávnění, potvrzování akcí ani rozhodovací
-  pravomoci AI. Do AI se zatím vůbec neposílá (napojení chatu = MRK-187).
+  pravomoci AI.
+- **Chat (MRK-187):** z profilu se do AI chatu promítne jen hravost, sarkasmus a upovídanost. `jarvis_chat_style.py`
+  je deterministicky (tři pásma: < 35 / 35–69 / ≥ 70, u sarkasmu < 25 / 25–59 / ≥ 60) převede na krátký blok STYLE
+  na konci systémového promptu (≤ 80 tokenů). Blok modelu říká, že mění jen formulaci – nikdy fakta, bezpečnost,
+  potvrzování ani oprávnění; ve varováních a chybách žádný humor ani ironie. Pravidla zápisu, dat a Financí v
+  `SYSTEM_PROMPT` zůstávají beze změny, nástroje se podle osobnosti nemění. Bez uloženého profilu nebo při chybě čtení
+  platí výchozí profil.
 - **Kritická upozornění** se nízkou upovídaností nikdy nepotlačí; při závažné chybě systému se sarkasmus nepoužije
   (MRK-186).
 - **Osobnost ≠ nálada:** osobnost je dlouhodobá (z Hubu), nálada a systémové stavy draka (idle, thinking, warning,

@@ -20,6 +20,7 @@ from text_utils import WEEKDAYS_CZ, ai_action_label, ai_action_summary
 from context_service import CurrentContext, build_current_context
 from llm_budget import estimate_fixed_overhead, estimate_tool_schema_tokens
 from llm_config import LLM_SETTINGS
+from jarvis_chat_style import chat_style_block
 from llm_usage import (
     LLMCallRecord,
     log_call,
@@ -743,7 +744,8 @@ def ask_ai(messages):
 
         now = now_local()
         date_block = current_date_block(now)
-        system_prompt = build_system_prompt(now)
+        # MRK-187: tón podle osobnosti Jarvise (jen formulace; pravidla výše mají přednost)
+        system_prompt = f"{build_system_prompt(now)}\n{chat_style_block(db)}"
         api_messages = [
             {
                 "role": "system",
