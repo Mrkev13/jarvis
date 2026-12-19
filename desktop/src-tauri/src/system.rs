@@ -106,6 +106,12 @@ pub fn fullscreen_busy() -> bool {
     platform::fullscreen_busy()
 }
 
+/// MRK-196: kde běží celá obrazovka – hra / video / aplikace přes celou obrazovku zakrývá jen monitor, na kterém
+/// je okno v popředí; prezentační režim platí všude. Postavička se schová jen na tom monitoru.
+pub fn fullscreen() -> agent_core::desk::Fullscreen {
+    platform::fullscreen()
+}
+
 /// MRK-195: okna na ploše odshora podle z-order (jen geometrie, žádný obsah ani titulky); bez oken Jarvise.
 pub fn top_windows() -> Vec<agent_core::roam::WinInfo> {
     platform::top_windows()
@@ -297,6 +303,51 @@ mod platform {
                 state,
                 QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
             )
+    }
+
+    pub fn fullscreen() -> agent_core::desk::Fullscreen {
+        use agent_core::desk::Fullscreen;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+        };
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let mut state = 0;
+        // SAFETY: funkce jen zapíše stav do předané proměnné
+        if unsafe { SHQueryUserNotificationState(&mut state) } != 0 {
+            return Fullscreen::None;
+        }
+        match state {
+            QUNS_PRESENTATION_MODE => Fullscreen::Everywhere,
+            QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN => {
+                // celá obrazovka patří oknu v popředí; když nejde zjistit jeho monitor, schovat všude
+                // SAFETY: dotazy bez vstupních ukazatelů; GetMonitorInfoW vyplní strukturu s nastaveným cbSize
+                let hwnd = unsafe { GetForegroundWindow() };
+                if hwnd.is_null() {
+                    return Fullscreen::Everywhere;
+                }
+                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) };
+                if mon.is_null() {
+                    return Fullscreen::Everywhere;
+                }
+                let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+                info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if unsafe { GetMonitorInfoW(mon, &mut info) } == 0 {
+                    return Fullscreen::Everywhere;
+                }
+                let r = info.rcMonitor;
+                Fullscreen::On(Rect {
+                    x: r.left,
+                    y: r.top,
+                    w: r.right - r.left,
+                    h: r.bottom - r.top,
+                })
+            }
+            _ => Fullscreen::None,
+        }
     }
 
     // ---------- MRK-195: geometrie oken pro sezení draka ----------
@@ -514,6 +565,10 @@ mod platform {
 
     pub fn fullscreen_busy() -> bool {
         false
+    }
+
+    pub fn fullscreen() -> agent_core::desk::Fullscreen {
+        agent_core::desk::Fullscreen::None
     }
 
     pub fn idle_seconds() -> u64 {

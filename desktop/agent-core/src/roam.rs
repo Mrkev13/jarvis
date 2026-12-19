@@ -11,6 +11,7 @@
 
 use serde::Serialize;
 
+use crate::desk::{self, Monitor};
 use crate::personality::Personality;
 
 /// Pod touhle samostatností se drak sám nehýbe (jen ruční přesun).
@@ -56,6 +57,11 @@ const TIRED_FATIGUE: u8 = 70;
 const TIRED_COOLDOWN: f64 = 30.0 * 60.0;
 /// Událost: blíž k uživateli = do střední části spodního okraje; když už je blíž než tohle (px × DPI), neletí.
 const EVENT_NEAR: f64 = 260.0;
+/// MRK-196: posezení na sousedním monitoru (s)
+const CROSS_REST: (f64, f64) = (20.0, 60.0);
+/// MRK-196: jak dlouho musí okno stát na místě mimo připojené plochy, než ho drak zachrání (s). Ruční přetažení
+/// mezi monitory nebo přes okraj plochy se hýbe, odpojený monitor ne.
+pub const RESCUE_SETTLE: f64 = 1.5;
 
 /// Pravoúhelník ve fyzických pixelech obrazovky.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +82,7 @@ pub struct Geometry {
 
 impl Geometry {
     /// Nejmenší a největší x / y levého horního rohu okna, aby celé zůstalo na pracovní ploše.
-    fn bounds(&self) -> (i32, i32, i32, i32) {
+    pub(crate) fn bounds(&self) -> (i32, i32, i32, i32) {
         let a = self.area;
         let max_x = (a.x + a.w - self.size.0).max(a.x);
         let max_y = (a.y + a.h - self.size.1).max(a.y);
@@ -631,6 +637,76 @@ pub fn plan_trip(perch: (i32, i32), g: &Geometry, p: &Personality, rng: &mut Rng
     })
 }
 
+/// MRK-196: pravděpodobnost, že se drak z nudy vydá na sousední monitor (zvědavost osobnosti).
+pub fn cross_chance(p: &Personality) -> f64 {
+    0.1 + 0.3 * f64::from(p.clamped().curiosity) / 100.0
+}
+
+/// MRK-196: let mezi dvěma monitory – oblouk se vejde pod horní okraj obou ploch, rychlost podle hustšího DPI.
+fn cross_leg(from: (i32, i32), to: (i32, i32), start: f64, a: &Geometry, b: &Geometry) -> Leg {
+    let fast = if a.scale >= b.scale { a } else { b };
+    let mut l = leg(LegKind::Fly, from, to, start, fast);
+    let top = a.area.y.max(b.area.y);
+    let headroom = f64::from(from.1.min(to.1) - top).max(0.0);
+    let dist = f64::from((to.0 - from.0).abs()).hypot(f64::from((to.1 - from.1).abs()));
+    l.arc = (90.0 * fast.scale + dist * 0.15).min(headroom);
+    l
+}
+
+/// MRK-196: každý bod výletu leží na pracovních plochách monitorů (i při přechodu přes hranici).
+pub fn trip_on_desk(trip: &Trip, g: &Geometry, monitors: &[Monitor]) -> bool {
+    let steps = (trip.duration() * 30.0).ceil().max(1.0) as usize;
+    (0..=steps).all(|i| {
+        let pos = trip.sample(trip.duration() * i as f64 / steps as f64).pos;
+        desk::covered(pos, g, monitors)
+    })
+}
+
+/// MRK-196: výlet na sousední monitor (vlevo, vpravo, nad / pod): přelet kus za hranici na „zem“ toho monitoru
+/// (velikost okna podle jeho DPI, mimo ovládání oken), posezení a návrat. `None`, když žádný soused není nebo by
+/// dráha vedla mimo plochy (mezera mezi monitory, roh, který chybí).
+pub fn plan_cross(
+    start: (i32, i32),
+    g: &Geometry,
+    monitors: &[Monitor],
+    avoid: Option<Rect>,
+    windows: &[WinInfo],
+    rng: &mut Rng,
+) -> Option<Trip> {
+    let cur = desk::monitor_of(start, g, monitors)?;
+    let near: Vec<(Monitor, i8)> = monitors
+        .iter()
+        .filter(|m| m.area != cur.area)
+        .filter(|m| avoid.is_none_or(|r| !intersects(r, m.area)))
+        .filter_map(|m| desk::side(&cur, m).map(|s| (*m, s)))
+        .collect();
+    if near.is_empty() {
+        return None;
+    }
+    let i = ((rng.unit() * near.len() as f64) as usize).min(near.len() - 1);
+    let (m, side) = near[i];
+    let gt = desk::geometry_on(&m, g);
+    let (x0, x1, _, _) = gt.bounds();
+    let k = rng.range(0.15, 0.45);
+    let reach = (f64::from(x1 - x0) * k).round() as i32;
+    let x = match side {
+        1 => x0 + reach,
+        -1 => x1 - reach,
+        _ => start.0.clamp(x0, x1),
+    };
+    let spot = ground_spot(x, &gt, windows)?;
+    let out = cross_leg(start, spot, 0.0, g, &gt);
+    let rest = Leg {
+        duration: rng.range(CROSS_REST.0, CROSS_REST.1),
+        ..leg(LegKind::Rest, spot, spot, out.duration, &gt)
+    };
+    let back = cross_leg(spot, start, rest.start + rest.duration, &gt, g);
+    let trip = Trip {
+        legs: vec![out, rest, back],
+    };
+    trip_on_desk(&trip, g, monitors).then_some(trip)
+}
+
 /// Vstup jednoho kroku pohybu.
 #[derive(Debug, Clone)]
 pub struct RoamInput {
@@ -654,6 +730,11 @@ pub struct RoamInput {
     pub seat_rect: Option<Rect>,
     /// MRK-201: únava, noc, okno v popředí a událost z Hubu – podklad pro důvod výletu
     pub drives: Drives,
+    /// MRK-196: všechny připojené monitory (pracovní plochy a DPI); prázdné = aplikace je nezná, drak zůstává
+    /// na monitoru z `geometry`
+    pub monitors: Vec<Monitor>,
+    /// MRK-196: monitor, na kterém něco běží přes celou obrazovku – drak tam neletí (na ostatních žije dál)
+    pub avoid: Option<Rect>,
 }
 
 /// Výsledek kroku: posunout okno a/nebo změnit klip modelu.
@@ -690,6 +771,11 @@ pub struct Roamer {
     /// poslední událost z Hubu, kterou drak zaznamenal, a kdy; `event_pending` = ještě na ni nereagoval
     event_seen: Option<u64>,
     event_pending: Option<f64>,
+    /// MRK-196: měřítko DPI monitoru v minulém kroku – při přechodu na monitor s jiným DPI Windows okno samo
+    /// přepočítá a posune, to není ruční přesun
+    last_scale: Option<f64>,
+    /// MRK-196: poslední pozice okna, jak ji drak viděl, a od kdy se nehýbe (záchrana jen u stojícího okna)
+    still_at: Option<((i32, i32), f64)>,
 }
 
 impl Roamer {
@@ -707,7 +793,9 @@ impl Roamer {
             last_curious: None,
             last_tired: None,
             event_seen: None,
+            still_at: None,
             event_pending: None,
+            last_scale: None,
         }
     }
 
@@ -803,10 +891,25 @@ impl Roamer {
         let g = &inp.geometry;
         let p = &inp.personality;
         let trip = match reason {
-            Reason::Boredom => self.plan_window(start, inp, None).or_else(|| {
-                plan_trip(start, g, p, &mut self.rng)
-                    .filter(|t| !covers_controls(t.legs[0].to, g, &inp.windows))
-            }),
+            Reason::Boredom => {
+                // MRK-196: občas na sousední monitor (vlastní kontrola dráhy přes víc ploch)
+                if inp.monitors.len() > 1 && self.rng.unit() < cross_chance(p) {
+                    if let Some(t) = plan_cross(
+                        start,
+                        g,
+                        &inp.monitors,
+                        inp.avoid,
+                        &inp.windows,
+                        &mut self.rng,
+                    ) {
+                        return Some(t);
+                    }
+                }
+                self.plan_window(start, inp, None).or_else(|| {
+                    plan_trip(start, g, p, &mut self.rng)
+                        .filter(|t| !covers_controls(t.legs[0].to, g, &inp.windows))
+                })
+            }
             Reason::Curiosity => {
                 let fg = self.foreground.map(|(id, _)| id)?;
                 self.plan_window(start, inp, Some(fg))
@@ -911,10 +1014,16 @@ impl Roamer {
     }
 
     /// Ruční „zpět na bidýlko“ (menu, zkratka) i nouzové skrytí: okamžitě zruší výlet bez dohrání animace.
-    /// Vrací bezpečnou pozici bidýlka na dané ploše. Další výlet až po nové pauze.
-    pub fn go_home(&mut self, perch: Option<(i32, i32)>, g: &Geometry) -> (i32, i32) {
+    /// Vrací bezpečnou pozici bidýlka na připojených monitorech (MRK-196: i když je drak zrovna na jiném monitoru
+    /// nebo bidýlko zůstalo na odpojeném). Další výlet až po nové pauze.
+    pub fn go_home(
+        &mut self,
+        perch: Option<(i32, i32)>,
+        g: &Geometry,
+        monitors: &[Monitor],
+    ) -> (i32, i32) {
         self.end_trip();
-        let home = g.clamp(perch.unwrap_or_else(|| g.default_perch()));
+        let home = desk::safe_home(perch, g, monitors);
         self.last_set = Some(home);
         home
     }
@@ -923,9 +1032,12 @@ impl Roamer {
     pub fn step(&mut self, inp: &RoamInput) -> RoamStep {
         let g = &inp.geometry;
         self.observe(inp.now, &inp.drives);
+        // MRK-196: změna DPI (přechod na jiný monitor) – Windows okno přepočítá a posune samo
+        let dpi_jump = self.last_scale.is_some_and(|s| (s - g.scale).abs() > 1e-6);
+        self.last_scale = Some(g.scale);
         if let Some((trip, started)) = self.trip.clone() {
             // ruční přesun má přednost: okno není tam, kam ho výlet naposledy poslal
-            if let Some(set) = self.last_set {
+            if let Some(set) = self.last_set.filter(|_| !dpi_jump) {
                 let moved = (inp.pos.0 - set.0).abs() > GRAB_TOLERANCE
                     || (inp.pos.1 - set.1).abs() > GRAB_TOLERANCE;
                 if moved {
@@ -939,13 +1051,38 @@ impl Roamer {
             }
             if !inp.visible {
                 // hra / celá obrazovka / skrytí: výlet končí hned, okno zpátky na bidýlko
-                let home = self.go_home(inp.perch, g);
+                let home = self.go_home(inp.perch, g, &inp.monitors);
                 return RoamStep::Stop {
                     pos: home,
                     grabbed: false,
                 };
             }
             let t = inp.now - started;
+            // MRK-196: monitor, na který výlet míří nebo kam se vrací, se odpojil nebo na něm začala celá obrazovka
+            // → hned na bezpečné místo
+            let lost = trip
+                .legs
+                .iter()
+                .filter(|l| l.start + l.duration > t)
+                .any(|l| {
+                    !desk::on_desk(l.to, g, &inp.monitors)
+                        || inp.avoid.is_some_and(|r| {
+                            let body = Rect {
+                                x: l.to.0,
+                                y: l.to.1,
+                                w: g.size.0,
+                                h: g.size.1,
+                            };
+                            desk::Fullscreen::On(r).hides(body)
+                        })
+                });
+            if lost {
+                let home = self.go_home(inp.perch, g, &inp.monitors);
+                return RoamStep::Stop {
+                    pos: home,
+                    grabbed: false,
+                };
+            }
             if let Some((seat, until)) = self.seat {
                 if t < until {
                     let there = inp
@@ -973,6 +1110,30 @@ impl Roamer {
             return RoamStep::Move(frame);
         }
 
+        // MRK-196: okno zůstalo na odpojeném monitoru (nebo ho změna rozlišení vystrčila mimo plochu) → zpět na
+        // bezpečné místo, i když drak teď nesmí sám vyrazit. Okno přes dva připojené monitory je v pořádku
+        // (`covered` = celé na sjednocení ploch) a záchrana čeká, až okno chvíli stojí: ruční přetažení přes
+        // hranici nebo okraj se hýbe a drak se uživateli nevytrhne z ruky.
+        let since = match self.still_at {
+            Some((p, t)) if p == inp.pos => t,
+            _ => {
+                self.still_at = Some((inp.pos, inp.now));
+                inp.now
+            }
+        };
+        if inp.visible
+            && !inp.monitors.is_empty()
+            && !desk::covered(inp.pos, g, &inp.monitors)
+            && inp.now - since >= RESCUE_SETTLE
+        {
+            let home = self.go_home(inp.perch, g, &inp.monitors);
+            if home != inp.pos {
+                return RoamStep::Stop {
+                    pos: home,
+                    grabbed: false,
+                };
+            }
+        }
         // mezi výlety: naplánovat další, nebo počkat
         if !inp.visible || !inp.may_start {
             if let Some(at) = self.next_trip_at {
@@ -990,7 +1151,11 @@ impl Roamer {
         if self.next_trip_at.is_none() {
             self.next_trip_at = trip_gap(&inp.personality, &mut self.rng).map(|g| inp.now + g);
         }
-        let perch = inp.perch.unwrap_or(inp.pos);
+        // bidýlko na odpojeném monitoru neplatí (aplikace uloží nové po `Stop`)
+        let perch = inp
+            .perch
+            .filter(|p| desk::on_desk(*p, g, &inp.monitors))
+            .unwrap_or(inp.pos);
         // výlet začíná tam, kde drak opravdu sedí (bidýlko je jen uložená hodnota)
         let start = g.clamp(inp.pos);
         if start != g.clamp(perch) {
@@ -1048,6 +1213,8 @@ mod tests {
             windows: Vec::new(),
             seat_rect: None,
             drives: Drives::default(),
+            monitors: Vec::new(),
+            avoid: None,
         }
     }
 
@@ -1303,7 +1470,7 @@ mod tests {
             t += 1.0 / 30.0;
         }
         assert!(r.busy());
-        assert_eq!(r.go_home(Some(perch), &g), perch);
+        assert_eq!(r.go_home(Some(perch), &g, &[]), perch);
         assert!(!r.busy());
         // po návratu nic nepokračuje – další krok jen naplánuje novou pauzu
         assert_eq!(
@@ -1320,8 +1487,11 @@ mod tests {
         let g = geo();
         let mut r = Roamer::new(1);
         // bidýlko na odpojeném monitoru vpravo → nejbližší bezpečné místo na dostupné ploše
-        assert_eq!(r.go_home(Some((3000, 900)), &g), (1920 - 170, 1032 - 250));
-        assert_eq!(r.go_home(None, &g), g.default_perch());
+        assert_eq!(
+            r.go_home(Some((3000, 900)), &g, &[]),
+            (1920 - 170, 1032 - 250)
+        );
+        assert_eq!(r.go_home(None, &g, &[]), g.default_perch());
     }
 
     #[test]
@@ -1721,7 +1891,7 @@ mod tests {
         let (trip, t0) = r.trip.clone().unwrap();
         assert_eq!(r.reason(t0 + trip.legs[2].start + 0.1), Some(Reason::Home));
         // stejné okno ho podruhé nezvedne
-        r.go_home(Some(perch), &geo());
+        r.go_home(Some(perch), &geo(), &[]);
         assert!(!r.curiosity_due(1000.0));
     }
 
@@ -1756,7 +1926,7 @@ mod tests {
             "spěchá – letí"
         );
         // stejná událost znovu nic nespustí
-        r.go_home(Some(perch), &g);
+        r.go_home(Some(perch), &g, &[]);
         assert!(!r.event_due(10_000.0));
     }
 
@@ -1805,7 +1975,7 @@ mod tests {
         // v rohu už sedí → nikam nejde
         assert_eq!(tired_spot((1920 - 170, 782), &g, &[]), None);
         // podruhé hned po sobě se už neunavuje (výlet z nudy)
-        r.go_home(Some(perch), &g);
+        r.go_home(Some(perch), &g, &[]);
         r.trip_now();
         let _ = r.step(&drives_input(10.0, perch, d));
         assert_eq!(r.reason(10.0), Some(Reason::Boredom));
@@ -1823,5 +1993,328 @@ mod tests {
         assert!(!r.curiosity_due(120.0));
         assert!(r.curiosity_due(100.0 + SETTLE));
         let _ = perch;
+    }
+
+    // ---------- MRK-196: více monitorů ----------
+
+    fn mon(x: i32, y: i32, w: i32, h: i32, scale: f64) -> Monitor {
+        Monitor {
+            area: Rect { x, y, w, h },
+            scale,
+        }
+    }
+
+    /// Hlavní monitor 1920×1032 a druhý vpravo / vlevo / nad.
+    fn desk_input(now: f64, pos: (i32, i32), perch: (i32, i32), monitors: &[Monitor]) -> RoamInput {
+        let mut inp = input(now, pos);
+        inp.perch = Some(perch);
+        inp.monitors = monitors.to_vec();
+        inp.personality.curiosity = 100;
+        // geometrie monitoru, na kterém okno je (jako `roaming::geometry`)
+        if let Some(m) = desk::monitor_of(pos, &geo(), monitors).or_else(|| {
+            monitors
+                .iter()
+                .copied()
+                .find(|m| desk::covered(pos, &geo(), &[*m]))
+        }) {
+            inp.geometry = desk::geometry_on(&m, &geo());
+        }
+        inp
+    }
+
+    /// Simulace výletu přes monitory: geometrie se mění podle monitoru pod oknem. Vrací snímky.
+    fn run_desk_trip(r: &mut Roamer, perch: (i32, i32), monitors: &[Monitor]) -> Vec<Frame> {
+        let mut pos = perch;
+        let mut frames = Vec::new();
+        let mut t = 0.0;
+        loop {
+            let mut inp = desk_input(t, pos, perch, monitors);
+            // během přechodu je pod středem okna jiný monitor
+            let centre = (pos.0 + 85, pos.1 + 125);
+            if let Some(m) = monitors.iter().find(|m| {
+                centre.0 >= m.area.x
+                    && centre.0 < m.area.x + m.area.w
+                    && centre.1 >= m.area.y
+                    && centre.1 < m.area.y + m.area.h
+            }) {
+                inp.geometry = desk::geometry_on(m, &geo());
+            }
+            match r.step(&inp) {
+                RoamStep::Move(f) => {
+                    pos = f.pos;
+                    frames.push(f);
+                }
+                RoamStep::Stop { pos: p, grabbed } => {
+                    assert!(!grabbed, "přechod mezi monitory není ruční přesun");
+                    frames.push(Frame {
+                        pos: p,
+                        phase: Phase::Rest,
+                        dir: 0,
+                    });
+                    break;
+                }
+                RoamStep::Still => {
+                    if !r.busy() && !frames.is_empty() {
+                        break;
+                    }
+                }
+            }
+            t += 1.0 / 30.0;
+            assert!(t < 600.0, "výlet nikdy neskončil");
+        }
+        frames
+    }
+
+    /// Najde semínko, se kterým drak z nudy vyrazí na sousední monitor.
+    fn cross_roamer(perch: (i32, i32), monitors: &[Monitor]) -> Roamer {
+        for seed in 1..200 {
+            let mut r = Roamer::new(seed);
+            r.trip_now();
+            let inp = desk_input(0.0, perch, perch, monitors);
+            let mut probe = r.clone();
+            if let RoamStep::Move(_) = probe.step(&inp) {
+                let (trip, _) = probe.trip.clone().unwrap();
+                let to = trip.legs[0].to;
+                if desk::monitor_of(to, &geo(), monitors).map(|m| m.area) != Some(monitors[0].area)
+                {
+                    return r;
+                }
+            }
+        }
+        panic!("žádné semínko nevyrazilo na sousední monitor");
+    }
+
+    #[test]
+    fn bored_dragon_visits_monitor_on_the_right_and_comes_back() {
+        let ms = [mon(0, 0, 1920, 1032, 1.0), mon(1920, 0, 1920, 1032, 1.0)];
+        let perch = geo().default_perch();
+        let mut r = cross_roamer(perch, &ms);
+        let frames = run_desk_trip(&mut r, perch, &ms);
+        let far = frames.iter().map(|f| f.pos.0).max().unwrap();
+        assert!(far > 1920 + 100, "doletěl kus za hranici: {far}");
+        // přistál na zemi druhého monitoru
+        let landed = frames
+            .iter()
+            .find(|f| f.pos.0 > 1920 && f.phase == Phase::Rest)
+            .expect("posezení na druhém monitoru");
+        assert_eq!(landed.pos.1, 1032 - 250);
+        // celé okno vždy na plochách, na konci zpátky na bidýlku
+        assert!(frames.iter().all(|f| desk::covered(f.pos, &geo(), &ms)));
+        assert_eq!(frames.last().unwrap().pos, perch);
+    }
+
+    #[test]
+    fn monitor_on_the_left_with_negative_coordinates_and_higher_dpi() {
+        // levý monitor 2560×1392 při 150 % je posunutý nahoru (záporné x i y)
+        let left = mon(-2560, -200, 2560, 1392, 1.5);
+        let ms = [mon(0, 0, 1920, 1032, 1.0), left];
+        let perch = (40, 1032 - 250);
+        let mut r = cross_roamer(perch, &ms);
+        let frames = run_desk_trip(&mut r, perch, &ms);
+        let landed = frames
+            .iter()
+            .find(|f| f.pos.0 < 0 && f.phase == Phase::Rest)
+            .expect("posezení na levém monitoru");
+        // okno je tam 255×375 px (150 %) a stojí na spodním okraji pracovní plochy
+        assert_eq!(landed.pos.1, -200 + 1392 - 375);
+        assert!(landed.pos.0 + 255 <= 0);
+        assert!(frames.iter().all(|f| desk::covered(f.pos, &geo(), &ms)));
+        assert_eq!(frames.last().unwrap().pos, perch);
+    }
+
+    #[test]
+    fn monitor_above_main_is_reachable() {
+        let ms = [mon(0, 0, 1920, 1032, 1.0), mon(0, -1080, 1920, 1080, 1.0)];
+        let perch = geo().default_perch();
+        let mut r = cross_roamer(perch, &ms);
+        let frames = run_desk_trip(&mut r, perch, &ms);
+        let landed = frames
+            .iter()
+            .find(|f| f.pos.1 < 0 && f.phase == Phase::Rest)
+            .expect("posezení na horním monitoru");
+        assert_eq!(landed.pos.1, -250);
+        assert!(frames.iter().all(|f| desk::covered(f.pos, &geo(), &ms)));
+    }
+
+    #[test]
+    fn no_cross_trip_over_gap_or_with_single_monitor() {
+        let perch = geo().default_perch();
+        // mezera mezi monitory → žádný soused
+        let gap = [mon(0, 0, 1920, 1032, 1.0), mon(2100, 0, 1920, 1032, 1.0)];
+        // jen jeden monitor
+        let one = [mon(0, 0, 1920, 1032, 1.0)];
+        for ms in [&gap[..], &one[..]] {
+            for seed in 1..60 {
+                let mut r = Roamer::new(seed);
+                r.trip_now();
+                if let RoamStep::Move(_) = r.step(&desk_input(0.0, perch, perch, ms)) {
+                    let (trip, _) = r.trip.clone().unwrap();
+                    assert!(
+                        trip.inside(&geo()),
+                        "semínko {seed}: výlet mimo hlavní monitor"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dpi_change_while_crossing_is_not_a_manual_move() {
+        let right = mon(1920, 0, 2560, 1392, 1.5);
+        let ms = [mon(0, 0, 1920, 1032, 1.0), right];
+        let perch = geo().default_perch();
+        let mut r = cross_roamer(perch, &ms);
+        let RoamStep::Move(f) = r.step(&desk_input(0.0, perch, perch, &ms)) else {
+            panic!();
+        };
+        // Windows při přechodu přepočítá velikost a okno posune o desítky px – drak letí dál
+        let mut inp = desk_input(0.1, (f.pos.0 + 40, f.pos.1 - 30), perch, &ms);
+        inp.geometry = desk::geometry_on(&right, &geo());
+        assert!(matches!(r.step(&inp), RoamStep::Move(_)));
+        assert!(r.busy());
+        // stejný posun bez změny DPI je ruční přesun
+        let mut inp = desk_input(0.2, (f.pos.0 + 140, f.pos.1 - 30), perch, &ms);
+        inp.geometry = desk::geometry_on(&right, &geo());
+        assert!(matches!(r.step(&inp), RoamStep::Stop { grabbed: true, .. }));
+    }
+
+    #[test]
+    fn monitor_unplugged_mid_trip_ends_on_safe_spot() {
+        let ms = [mon(0, 0, 1920, 1032, 1.0), mon(1920, 0, 1920, 1032, 1.0)];
+        let perch = geo().default_perch();
+        let mut r = cross_roamer(perch, &ms);
+        let RoamStep::Move(f) = r.step(&desk_input(0.0, perch, perch, &ms)) else {
+            panic!();
+        };
+        // pravý monitor zmizel (cíl výletu) → hned zpátky na bidýlko na hlavním
+        let only = [ms[0]];
+        let step = r.step(&desk_input(0.1, f.pos, perch, &only));
+        assert_eq!(
+            step,
+            RoamStep::Stop {
+                pos: perch,
+                grabbed: false
+            }
+        );
+        assert!(!r.busy());
+    }
+
+    #[test]
+    fn perch_on_unplugged_monitor_moves_dragon_to_nearest_screen() {
+        // drak sedí na pravém monitoru, který se odpojil (Windows okno nepřesunul)
+        let only = [mon(0, 0, 1920, 1032, 1.0)];
+        let perch = (2500, 782);
+        let mut r = Roamer::new(3);
+        let mut inp = input(0.0, perch);
+        inp.perch = Some(perch);
+        inp.monitors = only.to_vec();
+        inp.may_start = false; // i když teď nesmí sám vyrazit
+        assert_eq!(
+            r.step(&inp),
+            RoamStep::Still,
+            "nejdřív chvíli počká, jestli to není přetahování"
+        );
+        inp.now = RESCUE_SETTLE;
+        assert_eq!(
+            r.step(&inp),
+            RoamStep::Stop {
+                pos: (1920 - 170, 782),
+                grabbed: false
+            }
+        );
+        // bidýlko z odpojeného monitoru neblokuje další výlety: start je tam, kde drak opravdu je
+        let mut inp = input(RESCUE_SETTLE + 1.0, (1750, 782));
+        inp.perch = Some(perch);
+        inp.monitors = only.to_vec();
+        r.trip_now();
+        assert!(matches!(r.step(&inp), RoamStep::Move(_)));
+    }
+
+    #[test]
+    fn manual_drag_across_monitor_border_is_not_a_rescue() {
+        // Codex P2 (#215): okno přes hranici dvou připojených monitorů (stejné DPI) není „mimo plochu“
+        let ms = [mon(0, 0, 1920, 1032, 1.0), mon(1920, 0, 1920, 1032, 1.0)];
+        let mut r = Roamer::new(5);
+        for (i, x) in [1700, 1780, 1850, 1850, 1850].into_iter().enumerate() {
+            let mut inp = input(i as f64, (x, 400));
+            inp.perch = Some((1700, 782));
+            inp.monitors = ms.to_vec();
+            inp.may_start = false;
+            assert!(
+                !matches!(r.step(&inp), RoamStep::Stop { grabbed: false, .. }),
+                "krok {i}: drak se nevrací na bidýlko"
+            );
+        }
+        // přes okraj plochy (mimo všechny monitory): dokud se hýbe, nic; až stojí, záchrana
+        let mut r = Roamer::new(6);
+        let mut out = input(0.0, (3800, 400));
+        out.monitors = ms.to_vec();
+        out.may_start = false;
+        assert_eq!(r.step(&out), RoamStep::Still);
+        out.pos = (3820, 400);
+        out.now = 1.0;
+        assert_eq!(r.step(&out), RoamStep::Still, "pořád se táhne");
+        out.now = 1.0 + RESCUE_SETTLE;
+        assert!(matches!(
+            r.step(&out),
+            RoamStep::Stop { grabbed: false, .. }
+        ));
+    }
+
+    #[test]
+    fn go_home_from_other_monitor_returns_to_perch_monitor() {
+        let left = mon(-1920, 0, 1920, 1032, 1.25);
+        let ms = [mon(0, 0, 1920, 1032, 1.0), left];
+        let perch = geo().default_perch();
+        let mut r = Roamer::new(1);
+        // drak je zrovna na levém monitoru (geometrie levého), bidýlko je na hlavním
+        let g = desk::geometry_on(&left, &geo());
+        assert_eq!(r.go_home(Some(perch), &g, &ms), perch);
+        // bez seznamu monitorů by se bidýlko „přimáčklo“ na levý monitor
+        assert_ne!(r.go_home(Some(perch), &g, &[]), perch);
+    }
+
+    #[test]
+    fn fullscreen_on_other_monitor_keeps_dragon_home_side() {
+        let right = mon(1920, 0, 1920, 1032, 1.0);
+        let ms = [mon(0, 0, 1920, 1032, 1.0), right];
+        let perch = geo().default_perch();
+        let full = Rect {
+            x: 1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        // s celou obrazovkou vpravo žádný výlet na pravý monitor (ale výlety po hlavním dál)
+        let mut trips = 0;
+        for seed in 1..80 {
+            let mut r = Roamer::new(seed);
+            r.trip_now();
+            let mut inp = desk_input(0.0, perch, perch, &ms);
+            inp.avoid = Some(full);
+            if let RoamStep::Move(_) = r.step(&inp) {
+                trips += 1;
+                let (trip, _) = r.trip.clone().unwrap();
+                assert!(
+                    trip.inside(&geo()),
+                    "semínko {seed}: výlet na monitor s celou obrazovkou"
+                );
+            }
+        }
+        assert!(trips > 0);
+        // celá obrazovka začne na monitoru, kam drak zrovna letí → hned zpátky na bidýlko
+        let mut r = cross_roamer(perch, &ms);
+        let RoamStep::Move(f) = r.step(&desk_input(0.0, perch, perch, &ms)) else {
+            panic!();
+        };
+        let mut inp = desk_input(0.1, f.pos, perch, &ms);
+        inp.avoid = Some(full);
+        assert_eq!(
+            r.step(&inp),
+            RoamStep::Stop {
+                pos: perch,
+                grabbed: false
+            }
+        );
     }
 }

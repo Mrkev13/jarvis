@@ -363,7 +363,8 @@ fn sync_mascot(shared: &Shared, app: &AppHandle) {
         let cfg = lock(&shared.config);
         (cfg.mascot_enabled, cfg.mascot_pos)
     };
-    let visible = enabled && !system::fullscreen_busy();
+    // MRK-196: celá obrazovka schová draka jen na svém monitoru
+    let visible = enabled && !roaming::covered_by_fullscreen(app);
     {
         let mut shown = lock(&shared.shown);
         if *shown != Some(visible) {
@@ -442,7 +443,7 @@ fn dragon_tick(shared: &Shared, app: &AppHandle, visible: bool) {
     let enabled = lock(&shared.config).mascot_enabled;
     if enabled
         && visible
-        && !system::fullscreen_busy()
+        && !roaming::covered_by_fullscreen(app)
         && mascot::bubble_free(&lock(&shared.state), now)
     {
         let today = system::local_date();
