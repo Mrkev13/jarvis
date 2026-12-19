@@ -85,6 +85,16 @@ pub struct AgentConfig {
     pub shortcut_home: String,
     #[serde(default = "default_shortcut_hide")]
     pub shortcut_hide: String,
+    /// MRK-199: klidová barva reaktoru a očí (název z `look::REACTOR_COLORS`; neznámá = výchozí tyrkysová)
+    #[serde(default = "crate::look::default_reactor", deserialize_with = "reactor")]
+    pub mascot_reactor: String,
+}
+
+fn reactor<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(crate::look::normalize_reactor(
+        v.as_str().unwrap_or_default(),
+    ))
 }
 
 fn default_shortcut_home() -> String {
@@ -123,6 +133,7 @@ impl Default for AgentConfig {
             mascot_click_through: false,
             shortcut_home: default_shortcut_home(),
             shortcut_hide: default_shortcut_hide(),
+            mascot_reactor: crate::look::default_reactor(),
         }
     }
 }

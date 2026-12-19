@@ -23,6 +23,7 @@ use agent_core::events::{EventTracker, Notice, Tone};
 use agent_core::greeting::GreetingTracker;
 use agent_core::history::{HistorySummary, Interaction, Spot};
 use agent_core::life::{Presence, Step};
+use agent_core::look;
 use agent_core::mascot::{self, MascotView};
 use agent_core::personality::{self, PersonalityTracker};
 use agent_core::protocol::PairRequest;
@@ -593,6 +594,8 @@ struct View {
     shortcut_home: String,
     shortcut_hide: String,
     shortcut_error: Option<String>,
+    /// MRK-199
+    mascot_reactor: String,
 }
 
 #[tauri::command]
@@ -619,6 +622,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         shortcut_home: cfg.shortcut_home.clone(),
         shortcut_hide: cfg.shortcut_hide.clone(),
         shortcut_error: lock(&shared.shortcut_error).clone(),
+        mascot_reactor: cfg.mascot_reactor.clone(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -700,12 +704,17 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let paused = lock(&shared.config).paused;
+    let (paused, reactor) = {
+        let c = lock(&shared.config);
+        (c.paused, c.mascot_reactor.clone())
+    };
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    mascot::view(&lock(&shared.state), load_token().is_some(), paused, now)
+    let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
+    view.reactor = reactor;
+    view
 }
 
 /// MRK-191: postavička hlásí interakci (klik, hlazení) nebo předvedenou animaci. Jen pevné druhy a názvy klipů –
@@ -775,6 +784,15 @@ fn set_mascot(
             c.mascot_enabled = enabled;
             c.hub_web_url = web_url;
         })
+        .map(|_| ())
+}
+
+/// MRK-199: vzhled draka z okna nastavení (barva reaktoru); postavička si ho přečte v příštím `mascot_state`.
+#[tauri::command]
+fn set_dragon_look(shared: State<'_, Arc<Shared>>, reactor: String) -> Result<(), String> {
+    let reactor = look::validate_reactor(&reactor)?;
+    shared
+        .update_config(|c| c.mascot_reactor = reactor)
         .map(|_| ())
 }
 
@@ -1096,6 +1114,7 @@ fn main() {
             dragon_record,
             reset_dragon_history,
             set_dragon,
+            set_dragon_look,
             dragon_home,
             set_reduced_motion
         ])

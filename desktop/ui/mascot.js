@@ -27,6 +27,8 @@ async function refresh() {
       jarvis.dataset.personality = JSON.stringify({ traits: v.personality || null, rev: v.personality_rev || 0 });
       jarvis.dispatchEvent(new CustomEvent("jarvis-personality"));
     }
+    // MRK-199: klidová barva reaktoru z nastavení (mascot3d.js ji čte při každém snímku)
+    if (jarvis.dataset.reactor !== (v.reactor || "cyan")) jarvis.dataset.reactor = v.reactor || "cyan";
     // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně
     const l = JSON.stringify(v.life || null);
     if (l !== lastLife) {

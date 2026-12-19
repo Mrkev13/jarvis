@@ -5,7 +5,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, buildClips } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
-import { COLORS, RIG_NODES, buildDragon } from "./model.mjs";
+import { createHash } from "node:crypto";
+import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, RIG_NODES, buildDragon } from "./model.mjs";
 
 const MOODS = ["idle", "thinking", "success", "warning", "error", "sleep"]; // agent-core/src/mascot.rs
 
@@ -14,6 +15,27 @@ test("rig má všechny ovládané uzly (hlava, oči, křídla, ocas, reaktor)", 
   for (const name of RIG_NODES) assert.ok(root.getObjectByName(name), `chybí uzel ${name}`);
   assert.equal(root.getObjectByName("Head").parent.name, "Neck");
   assert.equal(root.getObjectByName("Tail_10").parent.name, "Tail_09");
+});
+
+test("vzhled 2 nemění kostru: otisk původních 33 uzlů sedí, nové uzly jen přibyly (MRK-199)", () => {
+  const { root } = buildDragon();
+  const r = (x) => x.toFixed(5);
+  const lines = BASE_RIG_NODES.map((n) => {
+    const o = root.getObjectByName(n);
+    return [n, o.parent.name, ...o.position.toArray().map(r), ...o.quaternion.toArray().map(r), ...o.scale.toArray().map(r)].join(",");
+  });
+  assert.equal(BASE_RIG_NODES.length, 33);
+  // otisk spočítaný před MRK-199 – když se změní, klipy z MRK-178/179/188 by se musely přepočítat
+  assert.equal(createHash("sha256").update(lines.join("\n")).digest("hex"), "b30778402b21ccc87c774fab13c9f7068aa18e00a31ee65164eb7478f0a9fd01");
+  for (const name of EXPRESSION_NODES) {
+    const o = root.getObjectByName(name);
+    assert.ok(o, `chybí uzel ${name}`);
+    assert.match(o.parent.name, /^Eye_[LR]$/, `${name} visí pod okem`);
+    if (!name.endsWith("Pupil")) assert.ok(o.scale.x < 0.001, `${name} je ve výchozím stavu skrytý`);
+  }
+  for (const clip of buildClips(root)) {
+    for (const t of clip.tracks) assert.ok(!EXPRESSION_NODES.some((n) => t.name.startsWith(`${n}.`)), `klip ${clip.name} sahá na výraz ${t.name}`);
+  }
 });
 
 test("materiály podle zadání: grafit, titan, klouby, tyrkysová záře", () => {
@@ -538,4 +560,40 @@ test("pohyb po ploše: drak se natočí směrem cesty a v klidu zpět k divákov
   assert.equal(behavior.roamFacing(0, -V, V, "take_off"), -V, "vzlet na místě natočení nemění");
   assert.equal(behavior.roamFacing(-1, -V, V, "rest"), V, "v klidu zpět");
   assert.equal(behavior.roamFacing(undefined, -V, V, undefined), V, "neznámá fáze = klid");
+});
+
+test("vzhled 2: výraz očí pro každou náladu má uzly v modelu, zornice jen u otevřených očí (MRK-199)", () => {
+  const { root } = buildDragon();
+  const node = { open: "Open", happy: "Happy", closed: "Closed", focus: "Focus", wide: "Wide", stern: "Stern" };
+  for (const mood of MOODS) {
+    const expr = behavior.eyeExpr(mood);
+    for (const s of ["L", "R"]) assert.ok(root.getObjectByName(`Eye_${s}_${node[expr]}`), `${mood} → ${expr}`);
+  }
+  assert.equal(new Set(MOODS.map(behavior.eyeExpr)).size, MOODS.length, "každá nálada má vlastní oči");
+  assert.equal(behavior.eyeExpr("cokoli"), "open");
+  assert.ok(!behavior.pupilVisible("happy") && !behavior.pupilVisible("closed"));
+  assert.ok(behavior.pupilVisible("open") && behavior.pupilVisible("focus"));
+});
+
+test("vzhled 2: únava přivírá víčka jen v klidu a při přemýšlení, zornice drží v oku (MRK-199)", () => {
+  assert.equal(behavior.eyeOpenness(null, "idle"), 1);
+  const tired = { daypart: "night", fatigue: 100 };
+  assert.ok(Math.abs(behavior.eyeOpenness(tired, "idle") - 0.62) < 1e-9);
+  assert.ok(Math.abs(behavior.eyeOpenness(tired, "thinking") - 0.7) < 1e-9);
+  assert.equal(behavior.eyeOpenness(tired, "warning"), 1, "upozornění: oči dokořán i unavený");
+  assert.deepEqual(behavior.pupilOffset(null), { x: 0, y: 0 });
+  const far = behavior.pupilOffset({ x: 9, y: -9 });
+  assert.ok(far.x === 0.012 && far.y === 0.008, "mimo okno se zornice zastaví na okraji; kurzor nahoře = pohled nahoru");
+});
+
+test("vzhled 2: barvy reaktoru souhlasí s agentem, neznámá = tyrkysová (MRK-199)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rs = await readFile(new URL("../../agent-core/src/look.rs", import.meta.url), "utf8");
+  const names = JSON.parse(`[${rs.match(/REACTOR_COLORS: \[&str; \d+\] = \[([^\]]+)\]/)[1]}]`);
+  assert.deepEqual(names, Object.keys(behavior.REACTOR_COLORS));
+  assert.equal(behavior.reactorHex(undefined), COLORS.glow);
+  assert.equal(behavior.reactorHex("violet"), 0xa855f7);
+  const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
+  const opts = [...html.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
+  assert.deepEqual(opts, names, "nabídka v nastavení = povolené barvy");
 });

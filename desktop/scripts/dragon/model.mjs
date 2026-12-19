@@ -319,6 +319,13 @@ function buildHead(head, mats) {
   const arc = [];
   for (let k = 0; k <= 10; k += 1) arc.push([Math.cos(Math.PI * (k / 10)) * 0.05, Math.sin(Math.PI * (k / 10)) * 0.03 - 0.008]);
   for (let k = 10; k >= 0; k -= 1) arc.push([Math.cos(Math.PI * (k / 10)) * 0.034, Math.sin(Math.PI * (k / 10)) * 0.014 - 0.008]);
+  // MRK-199: další výrazy (jen přidané uzly – kostra a animace beze změny): soustředěný (přemýšlí), vykulený
+  // (pozor), zamračený (chyba); x roste ven od nosu, pravé oko se zrcadlí
+  const focus = smoothOutline([[-0.052, -0.002], [-0.02, 0.009], [0.03, 0.01], [0.054, 0.002], [0.022, -0.008], [-0.03, -0.009]], 24);
+  const wide = smoothOutline([[-0.05, 0.002], [-0.028, 0.031], [0.022, 0.034], [0.054, 0.008], [0.03, -0.024], [-0.026, -0.026]], 24);
+  const stern = smoothOutline([[-0.05, -0.008], [-0.02, 0.002], [0.03, 0.02], [0.057, 0.006], [0.024, -0.015], [-0.03, -0.018]], 24);
+  // zornice: tmavá svislá štěrbina před svítícím okem, posouvá se za kurzorem (mascot3d.js)
+  const slit = smoothOutline([[0, 0.022], [0.0075, 0.004], [0.006, -0.012], [0, -0.022], [-0.006, -0.012], [-0.0075, 0.004]], 18);
   for (const side of [1, -1]) {
     const L = side > 0 ? "R" : "L";
     const eye = node(`Eye_${L}`, head, [side * 0.142, 0.083, 0.2], [0, side * 0.62, side * 0.18]);
@@ -326,12 +333,17 @@ function buildHead(head, mats) {
       Open: [shapedPlate(almond, 0.01, 0.004)],
       Happy: [shapedPlate(arc, 0.01, 0.003)],
       Closed: [plate(0.1, 0.01, 0.01, 0.004).translate(0, -0.008, 0)],
+      Focus: [shapedPlate(focus, 0.01, 0.003)],
+      Wide: [shapedPlate(wide, 0.01, 0.004)],
+      Stern: [shapedPlate(stern, 0.01, 0.004)],
     };
     for (const [name, geos] of Object.entries(variants)) {
       const v = node(`Eye_${L}_${name}`, eye, [0, 0, 0.004]);
       attachLocal(v, mats.glow, geos.map((g) => (side < 0 ? mirrorX(g) : g)), "glow");
       if (name !== "Open") v.scale.setScalar(0.0001); // výchozí: otevřené oči
     }
+    const pupil = node(`Eye_${L}_Pupil`, eye, [side * 0.006, 0.001, 0.016]);
+    attachLocal(pupil, mats.joint, [shapedPlate(slit, 0.004, 0.0015)], "joint");
   }
 }
 
@@ -448,10 +460,16 @@ function buildTail(root, mats) {
   }
 }
 
-/** Všechny uzly, které animace smí ovládat (kontrolováno v testu). */
-export const RIG_NODES = [
+/** Kostra z MRK-178 – na ní stojí všechny klipy; MRK-199 ji nesmí změnit (otisk v testu). */
+export const BASE_RIG_NODES = [
   "Body", "Chest", "Reactor", "Reactor_Core", "Reactor_Ring", "Neck", "Head", "Jaw", "Eye_L", "Eye_R",
   "Eye_L_Open", "Eye_L_Happy", "Eye_L_Closed", "Eye_R_Open", "Eye_R_Happy", "Eye_R_Closed",
   "Wing_L", "Wing_R", "Wing_L_Hand", "Wing_R_Hand", "Arm_L", "Arm_R", "Hips",
   ...TAIL.len.map((_, i) => `Tail_${String(i + 1).padStart(2, "0")}`),
 ];
+
+/** MRK-199: přidané výrazy očí a zornice (jen přepínání / posun v mascot3d.js, klipy na ně nesahají). */
+export const EXPRESSION_NODES = ["L", "R"].flatMap((s) => ["Focus", "Wide", "Stern", "Pupil"].map((n) => `Eye_${s}_${n}`));
+
+/** Všechny uzly, které animace a postavička smí ovládat (kontrolováno v testu). */
+export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES];

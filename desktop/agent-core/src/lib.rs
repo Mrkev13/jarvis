@@ -8,6 +8,7 @@ pub mod events;
 pub mod greeting;
 pub mod history;
 pub mod life;
+pub mod look;
 pub mod mascot;
 pub mod personality;
 pub mod protocol;
