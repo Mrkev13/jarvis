@@ -885,6 +885,9 @@ def ask_ai(messages):
             exc.pending_actions = list(all_pending_actions)
         raise
     finally:
+        # MRK-85: nejdřív uvolnit transakci chatu (close = rollback necommitnutého, např. UPDATE bez commitu
+        # v _check_pending_expired) – jinak drží zámek SQLite a oddělený zápis metriky níž by čekal/selhal.
+        db.close()
         log_request_summary(
             call_log, tool_rounds, _elapsed_ms(request_started),
             planner_actions_removed=planner_actions_removed, planner_nudged=planner_nudged,
@@ -899,7 +902,6 @@ def ask_ai(messages):
         # MRK-85: jen čísla do ai_call_metrics (Diagnostika); vlastní session, chyba zápisu chat neovlivní
         record_ai_metric(SessionLocal, call_log, tool_rounds, _elapsed_ms(request_started),
                          tool_route.reason if tool_route is not None else None, failed=request_failed)
-        db.close()
 
 
 def execute_confirm_action(action_id: str):

@@ -121,3 +121,23 @@ def test_ask_ai_records_success_and_failure(Session):
     assert got[0].prompt_tokens == 900 and got[0].completion_tokens == 400 and got[1].api_errors == 1
     dumped = json.dumps([{c.name: str(getattr(r, c.name)) for c in AiCallMetric.__table__.columns} for r in got])
     assert SECRET not in dumped and "bad request" not in dumped
+
+
+def test_ask_ai_records_metric_on_file_sqlite_with_separate_connections(tmp_path):
+    """Regrese (review #196): souborová SQLite, každá session vlastní spojení. Otevřená transakce chatu (UPDATE
+    v _check_pending_expired bez commitu) nesmí zablokovat oddělený zápis metriky – dřív busy timeout → 0 řádků."""
+    from fakes import FakeGroq, completion
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'hub.db'}",
+                           connect_args={"check_same_thread": False, "timeout": 0.2})
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    fake = FakeGroq((200, completion("Fotosyntéza je…")))
+    try:
+        with patch.object(ai, "SessionLocal", Session), patch.object(tools, "SessionLocal", Session), \
+                patch.object(ai, "_build_context_safely", lambda db, message: None), \
+                patch.object(ai, "client", fake.client()), patch("time.sleep", lambda s: None):
+            ai.ask_ai([{"role": "user", "content": "vysvětli mi, jak funguje fotosyntéza"}])
+        assert [(r.failed, r.llm_calls) for r in rows(Session)] == [(False, 1)]
+    finally:
+        engine.dispose()
