@@ -824,6 +824,7 @@ test("okno postavičky má místo pro tlačítka a agent zná příkaz notice_ac
   assert.match(main, /fn notice_action\(/);
   assert.match(main, /^\s+notice_action,$/m);
   const js = await readFileSync(new URL("../../ui/bubble-actions.js", import.meta.url));
-  assert.match(js, /invoke\("notice_action", \{ action: b\.action, option: b\.option \}\)/,
-    "okno posílá jen akci a volbu – odkaz na položku drží agent");
+  assert.match(js, /invoke\("notice_action", \{ notice: current\?\.notice \?\? "", action: b\.action, option: b\.option \}\)/,
+    "okno posílá jen identitu bubliny, akci a volbu – odkaz na položku drží agent");
+  assert.match(main, /agent_core::events::claim_action\(/, "kliknutí se ověří proti ukázané bublině");
 });

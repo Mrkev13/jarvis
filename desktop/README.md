@@ -73,7 +73,10 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   tlačítka. **Hotovo** připomínku odškrtne (úkol splní), **Odložit** nabídne stejné volby jako Dnešek (+15 min,
   +1 h, +3 h, zítra 8:00). Zapisuje Hub se svým auditem (v Aktivitě zdroj „drak na PC“), oznámení na telefonu se
   tím zavře. Bublina s tlačítky drží 60 s; když položku mezitím vyřídíš na telefonu nebo v Hubu, u draka do minuty
-  zmizí. Když Hub nejde, drak řekne „nic se neuložilo“ – nic se tiše neztratí. Finance v bublinách nikdy nejsou.
+  zmizí. Když Hub akci odmítne, drak řekne proč („nic se neuložilo“); když neodpoví (výpadek, timeout), řekne, že
+  neví, jestli se to uložilo, a pošle tě to ověřit do Hubu – nic se tiše neztratí ani se omylem neodloží dvakrát.
+  Tlačítko patří ke konkrétní bublině: když ji mezitím vystřídá jiná, starší kliknutí se neprovede. Finance
+  v bublinách nikdy nejsou.
 - **Ve hře** a v jiné aplikaci přes celou obrazovku se sama schová – jen na monitoru, kde celá obrazovka běží
   (MRK-196: monitor okna v popředí); na ostatních monitorech zůstává. V režimu prezentace, nebo když monitor nejde
   zjistit, se schová všude (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
