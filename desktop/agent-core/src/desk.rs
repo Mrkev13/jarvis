@@ -13,6 +13,37 @@ pub struct Monitor {
     pub scale: f64,
 }
 
+/// MRK-196: co běží přes celou obrazovku. Hra / video / aplikace na celé obrazovce zakrývá jen svůj monitor;
+/// prezentační režim (nebo když nejde zjistit, kde je) platí všude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fullscreen {
+    #[default]
+    None,
+    Everywhere,
+    /// celý obdélník monitoru (včetně hlavního panelu), na kterém celá obrazovka běží
+    On(Rect),
+}
+
+impl Fullscreen {
+    /// Má se postavička v okně `window` schovat? Na monitoru s celou obrazovkou ano (rozhoduje střed okna),
+    /// na ostatních monitorech zůstává.
+    pub fn hides(&self, window: Rect) -> bool {
+        match self {
+            Fullscreen::None => false,
+            Fullscreen::Everywhere => true,
+            Fullscreen::On(r) => contains(*r, (window.x + window.w / 2, window.y + window.h / 2)),
+        }
+    }
+
+    /// Monitor, kam drak nesmí (výlety na sousední monitor, cíl rozběhnutého výletu).
+    pub fn avoid(&self) -> Option<Rect> {
+        match self {
+            Fullscreen::On(r) => Some(*r),
+            _ => None,
+        }
+    }
+}
+
 /// Odchylka (px), se kterou pozice ještě „sedí“ na monitoru – zaokrouhlení velikosti okna při přepočtu DPI.
 const FIT: i32 = 4;
 /// Monitory, jejichž hrany jsou od sebe nejvýš tolik px, na sebe navazují.
@@ -188,6 +219,32 @@ mod tests {
         assert!(covered((100, 100), &b, &ms));
         // úplně mimo
         assert!(!covered((5000, 100), &b, &ms));
+    }
+
+    #[test]
+    fn fullscreen_hides_dragon_only_on_its_monitor() {
+        let right = Rect {
+            x: 1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let on_main = Rect {
+            x: 1700,
+            y: 780,
+            w: 170,
+            h: 250,
+        };
+        let on_right = Rect { x: 2500, ..on_main };
+        // video přes celou obrazovku na pravém monitoru
+        let fs = Fullscreen::On(right);
+        assert!(!fs.hides(on_main));
+        assert!(fs.hides(on_right));
+        assert_eq!(fs.avoid(), Some(right));
+        // prezentace platí všude, nic = nikde
+        assert!(Fullscreen::Everywhere.hides(on_main));
+        assert_eq!(Fullscreen::Everywhere.avoid(), None);
+        assert!(!Fullscreen::None.hides(on_right));
     }
 
     #[test]

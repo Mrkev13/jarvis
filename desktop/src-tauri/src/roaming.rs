@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_core::desk::Monitor;
+use agent_core::desk::{Fullscreen, Monitor};
 use agent_core::hitmask;
 use agent_core::life::Daypart;
 use agent_core::mascot::{self, Mood};
@@ -63,6 +63,27 @@ pub fn geometry(w: &WebviewWindow) -> Option<Geometry> {
     })
 }
 
+/// Obdélník okna postavičky (fyzické px).
+pub fn mascot_rect(w: &WebviewWindow) -> Option<Rect> {
+    let (pos, size) = (w.outer_position().ok()?, w.outer_size().ok()?);
+    Some(Rect {
+        x: pos.x,
+        y: pos.y,
+        w: size.width as i32,
+        h: size.height as i32,
+    })
+}
+
+/// MRK-196: schová postavičku celá obrazovka? Jen když běží na monitoru, kde postavička je (nebo prezentace);
+/// video / hra přes celou obrazovku na jiném monitoru draka nechá být.
+pub fn covered_by_fullscreen(app: &AppHandle) -> bool {
+    let fs = system::fullscreen();
+    match app.get_webview_window(MASCOT).and_then(|w| mascot_rect(&w)) {
+        Some(r) => fs.hides(r),
+        None => fs != Fullscreen::None,
+    }
+}
+
 /// MRK-196: všechny připojené monitory – pracovní plochy a DPI (jeden levný dotaz na systém).
 pub fn monitors(w: &WebviewWindow) -> Vec<Monitor> {
     w.available_monitors()
@@ -109,7 +130,7 @@ fn emit_rest(app: &AppHandle) {
 
 /// Smí drak teď sám vyrazit? Pohyb zapnutý, neukotveno, bez omezeného pohybu, klidný výraz bez bubliny,
 /// uživatel je u PC a nic neběží přes celou obrazovku.
-fn may_start(shared: &Shared, now_unix: u64) -> bool {
+fn may_start(shared: &Shared, app: &AppHandle, now_unix: u64) -> bool {
     let (roam, anchored, paused) = {
         let cfg = lock(&shared.config);
         (cfg.mascot_roam, cfg.mascot_anchored, cfg.paused)
@@ -119,12 +140,15 @@ fn may_start(shared: &Shared, now_unix: u64) -> bool {
     }
     let st = lock(&shared.state);
     let calm = mascot::view(&st, load_token().is_some(), paused, now_unix).mood == Mood::Idle;
-    calm && mascot::bubble_free(&st, now_unix) && !st.life.away && !system::fullscreen_busy()
+    calm && mascot::bubble_free(&st, now_unix) && !st.life.away && !covered_by_fullscreen(app)
 }
 
 pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
     let started = Instant::now();
     let mut last_phase: Option<(Phase, i8, Option<Reason>)> = None;
+    // MRK-196: monitor s celou obrazovkou – během výletu stačí jednou za sekundu
+    let mut avoid: Option<Rect> = None;
+    let mut avoid_at: Option<Instant> = None;
     loop {
         let busy = lock(&shared.roam).busy();
         thread::sleep(if busy { FRAME } else { IDLE_TICK });
@@ -141,7 +165,7 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
         // skrytí kvůli hře / celé obrazovce hlídá power smyčka jednou za sekundu (sync_mascot)
         let visible = shared.mascot_shown();
         // dražší kontroly (výraz, celá obrazovka) jen mezi výlety, kdy se rozhoduje o dalším
-        let may = !busy && visible && may_start(&shared, now_unix);
+        let may = !busy && visible && may_start(&shared, &app, now_unix);
         let now = started.elapsed().as_secs_f64();
         // MRK-195: okna se procházejí jen těsně před výletem (ne průběžně); během sezení jen poloha jednoho okna
         let (windows, seat) = {
@@ -169,6 +193,13 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             }
         };
         let monitors = monitors(&w);
+        // MRK-196: na monitor s celou obrazovkou drak neletí (zjišťuje se jen mezi výlety a když tam letí)
+        if may || (busy && avoid_at.is_none_or(|t| t.elapsed() >= IDLE_TICK)) {
+            avoid = system::fullscreen().avoid();
+            avoid_at = Some(Instant::now());
+        } else if !busy {
+            avoid = None;
+        }
         let input = RoamInput {
             now,
             pos: (pos.x, pos.y),
@@ -181,6 +212,7 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             seat_rect: seat.and_then(system::window_rect),
             drives,
             monitors,
+            avoid,
         };
         let (step, reason) = {
             let mut r = lock(&shared.roam);
