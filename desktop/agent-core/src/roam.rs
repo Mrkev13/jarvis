@@ -486,6 +486,11 @@ impl Roamer {
             }
             return RoamStep::Still;
         }
+        // profil se může změnit i během čekání: pod limitem samostatnosti naplánovaný výlet zrušit
+        if inp.personality.autonomy < MIN_AUTONOMY {
+            self.next_trip_at = None;
+            return RoamStep::Still;
+        }
         let Some(at) = self.next_trip_at else {
             self.next_trip_at = trip_gap(&inp.personality, &mut self.rng).map(|g| inp.now + g);
             return RoamStep::Still;
@@ -712,6 +717,24 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    #[test]
+    fn lowering_autonomy_while_waiting_cancels_planned_trip() {
+        // review #199: termín naplánovaný s výchozím profilem nesmí po stažení samostatnosti pod limit vyrazit
+        let perch = geo().default_perch();
+        let mut r = Roamer::new(42);
+        assert_eq!(r.step(&input(0.0, perch)), RoamStep::Still, "naplánuje");
+        let mut calm = input(10_000.0, perch);
+        calm.personality.autonomy = 0;
+        assert_eq!(r.step(&calm), RoamStep::Still, "pod limitem nikam");
+        assert!(!r.busy());
+        // po vrácení samostatnosti se termín plánuje znovu, neodejde hned
+        assert_eq!(r.step(&input(10_001.0, perch)), RoamStep::Still);
+        assert!(matches!(
+            r.step(&input(100_000.0, perch)),
+            RoamStep::Move(_)
+        ));
     }
 
     #[test]

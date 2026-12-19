@@ -373,6 +373,8 @@ async function start() {
       s.dots.visible = m === "thinking";
       s.bang.visible = m === "warning";
       s.zzz.visible = false;
+      // přistání právě běží: dosednout rovnou do postoje nového výrazu (review #199)
+      if (once && current === s.moves.land) once.after = s.actions[m] || s.actions.idle;
       return;
     }
     const next = s.actions[m];
@@ -648,12 +650,16 @@ async function start() {
     } else if (roaming) {
       // dosedl (nebo „zpět na bidýlko“ uprostřed cesty): do postoje aktuálního výrazu
       roaming = false;
-      if (once && current === m.land) return run();
+      const next = s.actions[mood] || s.actions.idle;
+      if (once && current === m.land) {
+        once.after = next; // výraz se mohl změnit během přistání
+        return run();
+      }
       once = null;
-      if (isMove(current)) {
-        // výraz (mood) hlídal applyMood i během cesty – stačí prolnout do jeho postoje
+      // výraz (mood) hlídal applyMood i během cesty – stačí prolnout do jeho postoje; i po dohraném přistání,
+      // pokud se výraz změnil mezi dosednutím a koncem cesty (postoj by jinak zůstal starý)
+      if (current !== next) {
         const prev = current;
-        const next = s.actions[mood] || s.actions.idle;
         current = next;
         next.reset().setEffectiveWeight(1).play();
         next.crossFadeFrom(prev, 0.3, false);
