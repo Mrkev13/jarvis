@@ -112,6 +112,8 @@ function renderMascot(v) {
   $("web-url-info").textContent = v.hub_web_url ? `Klik na Jarvise otevře ${v.hub_web_url}/ai` : "Adresa se doplní po spárování.";
   // MRK-188: pohyb po ploše a zkratky
   $("dragon-roam").checked = v.mascot_roam;
+  $("dragon-windows").checked = v.mascot_windows;
+  $("dragon-windows").disabled = !v.mascot_roam;
   $("dragon-anchored").checked = v.mascot_anchored;
   $("dragon-through").checked = v.mascot_click_through;
   if (!keysTouched) {
@@ -127,11 +129,14 @@ function renderMascot(v) {
 let keysTouched = false;
 const saveDragon = (msg) =>
   act(() => invoke("set_dragon", {
-    roam: $("dragon-roam").checked,
-    anchored: $("dragon-anchored").checked,
-    clickThrough: $("dragon-through").checked,
-    shortcutHome: $("shortcut-home").value,
-    shortcutHide: $("shortcut-hide").value,
+    settings: {
+      roam: $("dragon-roam").checked,
+      windows: $("dragon-windows").checked,
+      anchored: $("dragon-anchored").checked,
+      clickThrough: $("dragon-through").checked,
+      shortcutHome: $("shortcut-home").value,
+      shortcutHide: $("shortcut-hide").value,
+    },
   }), msg);
 
 // MRK-191: přehled historie draka (počty z agenta, nic dalšího)
@@ -262,7 +267,7 @@ $("mascot-form").addEventListener("submit", (e) => {
   act(() => invoke("set_mascot", { enabled: $("mascot-enabled").checked, webUrl: $("web-url").value }), "Adresa uložena.")
     .then(() => { webUrlTouched = false; });
 });
-for (const id of ["dragon-roam", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
+for (const id of ["dragon-roam", "dragon-windows", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
 for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });
 $("dragon-keys-form").addEventListener("submit", (e) => {
   e.preventDefault();

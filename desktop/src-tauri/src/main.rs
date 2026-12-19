@@ -30,7 +30,7 @@ use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
 use agent_core::roam::Roamer;
 use agent_core::shortcuts;
 use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
@@ -588,6 +588,7 @@ struct View {
     dragon: HistorySummary,
     /// MRK-188: pohyb draka a ruční ovládání
     mascot_roam: bool,
+    mascot_windows: bool,
     mascot_anchored: bool,
     mascot_click_through: bool,
     shortcut_home: String,
@@ -614,6 +615,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         update_status: lock(&shared.update_status).clone(),
         dragon: cfg.dragon_history.summary(&system::local_date()),
         mascot_roam: cfg.mascot_roam,
+        mascot_windows: cfg.mascot_windows,
         mascot_anchored: cfg.mascot_anchored,
         mascot_click_through: cfg.mascot_click_through,
         shortcut_home: cfg.shortcut_home.clone(),
@@ -780,20 +782,37 @@ fn set_mascot(
 
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
 /// v jednotném zápisu; neplatné nebo kolizní vrátí chybu a uložené nastavení se nezmění.
-#[tauri::command]
-fn set_dragon(
-    app: AppHandle,
-    shared: State<'_, Arc<Shared>>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DragonSettings {
     roam: bool,
+    /// MRK-195: sezení na oknech
+    windows: bool,
     anchored: bool,
     click_through: bool,
     shortcut_home: String,
     shortcut_hide: String,
+}
+
+#[tauri::command]
+fn set_dragon(
+    app: AppHandle,
+    shared: State<'_, Arc<Shared>>,
+    settings: DragonSettings,
 ) -> Result<(), String> {
+    let DragonSettings {
+        roam,
+        windows,
+        anchored,
+        click_through,
+        shortcut_home,
+        shortcut_hide,
+    } = settings;
     let (home, hide) = shortcuts::validate_pair(&shortcut_home, &shortcut_hide)?;
     let was_anchored = lock(&shared.config).mascot_anchored;
     shared.update_config(|c| {
         c.mascot_roam = roam;
+        c.mascot_windows = windows;
         c.mascot_anchored = anchored;
         c.mascot_click_through = click_through;
         c.shortcut_home = home.unwrap_or_default();
