@@ -1,0 +1,11 @@
+[Unit]
+Description=Standa Hub - server watchdog every minute (MRK-162)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=standa-hub-watchdog.service
+
+[Install]
+WantedBy=timers.target

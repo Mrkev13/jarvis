@@ -1,0 +1,9 @@
+[Unit]
+Description=Standa Hub - server watchdog (Wi-Fi recovery, Hub/disk/backup status for the Hub) (MRK-162)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/standa-hub/watchdog-v3.py
+TimeoutStartSec=4min
+Nice=10
