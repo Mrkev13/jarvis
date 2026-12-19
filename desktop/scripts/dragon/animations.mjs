@@ -3,7 +3,7 @@
 // a jsou bezešvé: všechny periody dělí délku klipu. Přechody mezi stavy dělá runtime (prolnutí klipů v mascot3d.js),
 // mrkání, výraz očí, barvu světel a sledování kurzoru také runtime.
 import * as THREE from "three";
-import { WING_POSES, handQuat, wingQuat } from "./model.mjs";
+import { FEET, TAIL as TAIL_SHAPE, WING_POSES, handQuat, wingQuat } from "./model.mjs";
 
 const TAU = Math.PI * 2;
 const FPS = 10; // vzorků za sekundu – mezi nimi lineární interpolace / slerp, pohyby jsou pomalé
@@ -17,7 +17,7 @@ const one = () => [1, 1, 1];
  * wings: (p, strana "L"|"R") => póza křídel {yaw, lift, roll, hand} }. `p` = fáze smyčky 0..1.
  */
 function makeClip(root, name, duration, spec) {
-  const n = Math.round(duration * FPS);
+  const n = Math.round(duration * (spec.fps ?? FPS));
   const times = Array.from({ length: n + 1 }, (_, i) => (i / n) * duration);
   const phases = times.map((t) => t / duration);
   const get = (nodeName) => {
@@ -66,7 +66,7 @@ function wingPose(from, to, k, breath = 0) {
  * Společná kostra postoje: trup (náklon a výška), přední nohy kompenzují náklon trupu, aby tlapy zůstaly na zemi,
  * krk a hlava, ocas jako vlna od kořene. Všechny funkce dostanou fázi p.
  */
-function posture({ body = zero, lift = () => 0, slide = () => 0, arms = () => 0, plant = true, neck = zero, head = zero, jaw = () => 0, tail = () => [0, 0, 0], chest = one, core = one, extra = {} }) {
+function posture({ body = zero, lift = () => 0, slide = () => 0, arms = () => 0, plant = true, neck = zero, head = zero, jaw = () => 0, tail = () => [0, 0, 0], chest = one, core = one, legs = null, paws = null, extra = {} }) {
   const rot = {
     Body: (p) => body(p),
     Arm_L: (p) => [-body(p)[0] + arms(p), 0, 0],
@@ -79,6 +79,19 @@ function posture({ body = zero, lift = () => 0, slide = () => 0, arms = () => 0,
   TAIL.forEach((name, i) => {
     rot[name] = (p) => tail(p, i);
   });
+  // MRK-200: přední tlapy (Paw_L/R, kloub v zápěstí) jen u klipů, které je ovládají
+  if (paws) {
+    rot.Paw_L = paws;
+    rot.Paw_R = paws;
+  }
+  // MRK-200: zadní nohy (Leg_L/R) jen u klipů, které je ovládají: [natočení v kyčli, zvednutí]
+  const legPos = {};
+  if (legs) {
+    for (const L of ["Leg_L", "Leg_R"]) {
+      rot[L] = (p) => [legs(p)[0], 0, 0];
+      legPos[L] = (p) => [0, legs(p)[1], 0];
+    }
+  }
   return {
     rot,
     // trup se zvedá/sesouvá, přední nohy to vyrovnají, aby tlapy zůstaly na zemi
@@ -86,6 +99,7 @@ function posture({ body = zero, lift = () => 0, slide = () => 0, arms = () => 0,
       Body: (p) => [0, lift(p), slide(p)],
       Arm_L: (p) => [0, plant ? -Math.min(0, lift(p)) : 0, 0],
       Arm_R: (p) => [0, plant ? -Math.min(0, lift(p)) : 0, 0],
+      ...legPos,
     },
     scale: { Chest: chest, Reactor_Core: core },
   };
@@ -189,20 +203,23 @@ function error(root) {
 /** Sleep: lehne si jako sfinga – trup k zemi, přední tlapy natažené vpřed, hlava položená na nich, křídla pevně
  *  složená, ocas stočený kolem těla; pomalý hluboký dech. Funkce sdílí i přechody usínání/probouzení. */
 export const SLEEP_POSE = {
-  body: 0.72, lift: -0.17, slide: -0.3, arms: -1.08, neck: 1.2, neckYaw: -0.3, head: -1.78, headYaw: -0.5, headRoll: 0.25,
-  tail: 0.1, curl: 0.035, wingRoll: 0.1, wingHand: 0.1, wingDroop: 0.25,
+  body: 0.75, lift: -0.15, slide: -0.3, arms: -1.1, neck: 1.2, neckYaw: -0.3, head: -1.78, headYaw: -0.5, headRoll: 0.25,
+  tail: 0.22, curl: 0.085, wingRoll: 0.1, wingHand: 0.1, wingDroop: 0.25, paw: 0,
 };
 const sleepBr = (p) => Math.sin(p * TAU * 2); // 5 s na nádech
 const SLEEP = {
   body: () => [SLEEP_POSE.body, 0, 0],
-  lift: (p) => SLEEP_POSE.lift + 0.008 * sleepBr(p),
+  lift: (p) => SLEEP_POSE.lift + 0.012 * sleepBr(p),
   arms: () => SLEEP_POSE.arms,
+  // tlapy naplocho na zemi (zápěstí vyrovná natočení nohy)
+  paws: () => [-SLEEP_POSE.arms + SLEEP_POSE.paw, 0, 0],
   slide: () => SLEEP_POSE.slide,
   neck: (p) => [SLEEP_POSE.neck + 0.015 * sleepBr(p), SLEEP_POSE.neckYaw, 0],
   head: (p) => [SLEEP_POSE.head + 0.01 * sleepBr(p), SLEEP_POSE.headYaw, SLEEP_POSE.headRoll],
   // ocas se ke špičce stáčí víc – obtočí se kolem těla
-  tail: (p, i) => [0, SLEEP_POSE.tail + SLEEP_POSE.curl * i + 0.008 * Math.sin(p * TAU - i * 0.4), 0],
-  chest: (p) => breathScale(sleepBr(p), 1.4),
+  // MRK-200: jednou za smyčku (10 s) špička ocasu ve snu cukne
+  tail: (p, i) => [0, SLEEP_POSE.tail + SLEEP_POSE.curl * i + 0.008 * Math.sin(p * TAU - i * 0.4) + (i > 5 ? 0.1 * ((i - 5) / 4) * wiggle(p, 0.58, 0.68, 1.5) : 0), 0],
+  chest: (p) => breathScale(sleepBr(p), 1.8),
   core: (p) => pulse(0.9 + 0.08 * sleepBr(p)),
   // trup je nakloněný vpřed – křídla se o stejný úhel sklopí, aby dál ležela podél zad
   // MRK-199: křídla volně spuštěná podél boků (spodní hrana odkloněná od těla, ruka povolená)
@@ -350,6 +367,8 @@ function channels(spec, p) {
     chest: spec.chest?.(p) ?? [1, 1, 1],
     core: spec.core?.(p) ?? [1, 1, 1],
     wings: spec.wings?.(p) ?? WING_POSES.folded,
+    legs: spec.legs?.(p) ?? [0, 0],
+    paws: spec.paws?.(p) ?? [0, 0, 0],
   };
 }
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -374,13 +393,16 @@ function transition(root, name, duration, from, to, k, over = {}) {
       body: (p) => add(lerp3(A.body, B.body, k(p)), o("body", p, z)),
       lift: (p) => lerp(A.lift, B.lift, k(p)) + o("lift", p, 0),
       slide: (p) => lerp(A.slide, B.slide, k(p)),
-      arms: (p) => lerp(A.arms, B.arms, k(p)),
+      arms: (p) => lerp(A.arms, B.arms, k(p)) + o("arms", p, 0),
       neck: (p) => add(lerp3(A.neck, B.neck, k(p)), o("neck", p, z)),
       head: (p) => add(lerp3(A.head, B.head, k(p)), o("head", p, z)),
       jaw: (p) => lerp(A.jaw, B.jaw, k(p)) + o("jaw", p, 0),
       tail: (p, i) => add(lerp3(A.tail[i], B.tail[i], k(p)), over.tail?.(p, i) ?? z),
       chest: (p) => lerp3(A.chest, B.chest, k(p)),
       core: (p) => lerp3(A.core, B.core, k(p)),
+      // zadní nohy jen v přechodech, které s nimi hýbou (let); jinde zůstávají v klidové póze
+      legs: from.legs || to.legs || over.legs ? (p) => add(A.legs.map((v, i) => lerp(v, B.legs[i], k(p))), over.legs?.(p) ?? [0, 0]) : null,
+      paws: from.paws || to.paws ? (p) => lerp3(A.paws, B.paws, k(p)) : null,
     }),
     wings: (p, side) => {
       const w = Object.fromEntries(["yaw", "lift", "roll", "hand"].map((key) => [key, lerp(A.wings[key], B.wings[key], k(p))]));
@@ -436,36 +458,128 @@ function reactClick(root) {
 // TAKEOFF / LANDING v roam.rs. Křídla nejvýš v póze „half“ (jako Warning), aby drak zůstal v záběru kamery. ———
 
 const flap = (p) => Math.sin(p * TAU); // jeden mávnutí za smyčku letu
+// MRK-200: v letu trup skloněný ve směru letu, hlava drží pohled vpřed, přední tlapy přitažené pod hruď, zadní
+// zastrčené dozadu, ocas natažený za tělem; křídla mávají s velkým zdvihem (rozpětí hlídá test záběru kamery).
+// MRK-200 (2. kolo): v letu ho nesou křídla – trup skoro vodorovně, krk a hlava míří vpřed, přední tlapy přitažené
+// pod hruď, zadní natažené dozadu podél ocasu, ocas narovnaný za tělem (napůl rozvine klidové stočení), křídla
+// rozevřená mezi „half“ a „spread“ a mávají s velkým zdvihem
+export const FLY_POSE = { body: 0.9, uncurl: 0.16 };
 const FLY = {
-  body: () => [0.12, 0, 0],
-  lift: (p) => 0.11 + 0.018 * flap(p - 0.2),
-  arms: () => -0.45,
-  neck: (p) => [-0.12, 0, 0.01 * flap(p)],
-  head: (p) => [0.08 + 0.02 * flap(p - 0.1), 0, 0],
+  body: (p) => [FLY_POSE.body + 0.03 * flap(p - 0.3), 0, 0],
+  lift: (p) => 0.32 + 0.03 * flap(p - 0.2),
+  arms: () => 1.4,
+  neck: (p) => [-0.62 + 0.02 * flap(p), 0, 0],
+  head: (p) => [-0.12 + 0.03 * flap(p - 0.1), 0, 0],
   jaw: () => 0.02,
-  tail: (p, i) => [-0.03, (0.02 + i * 0.008) * Math.sin(p * TAU - i * 0.5), 0],
+  tail: (p, i) => [
+    (i === 0 ? 0.9 : -0.6 * TAIL_SHAPE.rest[i][0] - 0.06) + (i > 0 ? 0.025 * Math.sin(p * TAU - i * 0.5) : 0),
+    -FLY_POSE.uncurl * TAIL_SHAPE.rest[i][1] + 0.02 * Math.sin(p * TAU - i * 0.6),
+    0,
+  ],
   chest: (p) => breathScale(flap(p), 0.6),
   core: (p) => pulse(1.08 + 0.06 * flap(p)),
-  wings: (p) => wingPose("folded", "half", 0.62 + 0.38 * flap(p)),
+  legs: () => [1.6, 0.18],
+  // MRK-200: silnější záběr dolů než nahoru; konce (ruka) se ohýbají se zpožděním za paží
+  wings: (p) => ({ yaw: 0.8, lift: -0.3 + (flap(p) > 0 ? 0.45 : 0.62) * flap(p), roll: 0.6, hand: 0.05 + 0.32 * flap(p - 0.16) }),
 };
 
-/** Chůze: trup lehce v předklonu, přední tlapy střídavě vykračují, tělo se pohupuje, ocas se vlní do kroku. */
+/**
+ * MRK-200: chůze bez klouzání. Čtyři nohy v krokovém sledu (levá zadní, levá přední, pravá zadní, pravá přední);
+ * tlapa na zemi ujíždí dozadu přesně rychlostí `WALK.speed`, ve vzduchu se zvedne a přenese dopředu. Úhel nohy
+ * (a drobný posun kloubu, aby tlapa nezajela pod zem) se dopočítá z cílové polohy tlapy – jednoduchá IK v rovině YZ.
+ * `WALK.speed` × měřítko kamery (~31 px na jednotku při natočení 3/4) = WALK_SPEED v agent-core/src/roam.rs (hlídá test).
+ */
+export const WALK = { cycle: 0.56, duty: 0.62, speed: 1.45, lift: { Arm: 0.06, Leg: 0.055 }, pitch: 0.58 };
+const WALK_PHASE = { Leg_L: 0, Arm_L: 0.25, Leg_R: 0.5, Arm_R: 0.75 };
+/**
+ * MRK-200: postoj při chůzi – drak se zvedne ze sedu na všechny čtyři: trup předkloněný kolem pánve (pitch), pánev
+ * a hrudník výš, přední tlapy došlapují před ramena, zadní pod pánev (z = posun vůči klidové poloze tlapy).
+ */
+export const WALK_STANCE = { lift: 0.06, hip: 0.06, front: 0.2, hind: -0.2 };
+const rotX = (v, a) => new THREE.Vector3(v.x, v.y * Math.cos(a) - v.z * Math.sin(a), v.y * Math.sin(a) + v.z * Math.cos(a));
+
+/** Je noha v čase p (0..1) na zemi? */
+export function walkStance(leg, p) {
+  return (((p + WALK_PHASE[leg]) % 1) + 1) % 1 < WALK.duty;
+}
+
+/** Posun tlapy vůči klidové poloze v čase p (0..1): [dy, dz]. */
+export function walkFoot(leg, p) {
+  const stride = WALK.speed * WALK.duty * WALK.cycle;
+  const base = leg.startsWith("Arm") ? WALK_STANCE.front : WALK_STANCE.hind;
+  const q = (((p + WALK_PHASE[leg]) % 1) + 1) % 1;
+  if (q < WALK.duty) return [0, base + stride / 2 - (stride * q) / WALK.duty]; // na zemi: dozadu konstantní rychlostí
+  const k = (q - WALK.duty) / (1 - WALK.duty);
+  return [WALK.lift[leg.slice(0, 3)] * Math.sin(Math.PI * k), base - stride / 2 + stride * smooth(k)]; // ve vzduchu: zvednout a přenést
+}
+
 function moveWalk(root) {
-  const st = (p, ph = 0) => Math.sin(p * TAU * 2 + ph); // dva kroky za smyčku
-  return makeClip(root, "Move_Walk", 1.2, {
-    ...posture({
-      body: (p) => [0.07, 0, 0.035 * st(p)],
-      lift: (p) => 0.012 * st(p, Math.PI / 2) ** 2,
-      neck: (p) => [-0.06, 0.05 * st(p, 0.5), 0],
-      head: (p) => [0.06, -0.05 * st(p, 0.5), 0],
-      tail: (p, i) => [0, (0.05 + i * 0.012) * st(p, -i * 0.6), 0],
-      core: (p) => pulse(1 + 0.05 * st(p)),
-      extra: {
-        Arm_L: (p) => [-0.07 + 0.32 * st(p), 0, 0],
-        Arm_R: (p) => [-0.07 - 0.32 * st(p), 0, 0],
-      },
-    }),
-    wings: (p) => wingPose("folded", "folded", 0, 0.03 * st(p)),
+  // dva došlapy za půl cyklu: trup při každém klesne (váha) a zase se zvedne
+  const bob = (p) => -0.014 * (0.5 + 0.5 * Math.cos(p * TAU * 4));
+  // přenos váhy: ramena a pánev se houpou ze strany na stranu, trup se lehce stáčí za krokem
+  const roll = (p) => 0.045 * Math.sin(p * TAU + 0.6);
+  const yaw = (p) => 0.05 * Math.sin(p * TAU - 0.9);
+  const pitch = (p) => WALK.pitch + 0.02 * Math.cos(p * TAU * 2);
+  const hipLift = (p) => WALK_STANCE.hip + 0.6 * bob(p + 0.06);
+  const body = root.getObjectByName("Body");
+  const bodyMatrix = (p) => new THREE.Matrix4().compose(
+    body.position.clone().add(new THREE.Vector3(0, WALK_STANCE.lift + bob(p), 0)),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch(p), yaw(p), roll(p))),
+    new THREE.Vector3(1, 1, 1),
+  );
+  const solve = (nodeName, p) => {
+    const n = root.getObjectByName(nodeName);
+    const onBody = nodeName.startsWith("Arm");
+    const restPivot = n.getWorldPosition(new THREE.Vector3());
+    // přední noha: tlapa drží rovinu (kloub v zápěstí), takže se míří zápěstím – chodidlo je od něj stále stejně
+    const end = onBody ? root.getObjectByName(`Paw_${nodeName.slice(-1)}`).getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(...FEET[nodeName]);
+    const d0 = end.clone().sub(restPivot); // kloub → zápěstí / tlapa v klidu
+    const [dy, dz] = walkFoot(nodeName, p);
+    const target = end.clone().add(new THREE.Vector3(0, dy, dz));
+    // přední noha visí na trupu (náklon, houpání), zadní na pánvi zvednuté o hipLift
+    const M = onBody ? bodyMatrix(p) : new THREE.Matrix4().makeTranslation(0, hipLift(p), 0);
+    // noha se natáčí v kloubu dopředu/dozadu (a) i do strany (b): trup se kývá, tlapa na zemi ale stojí
+    const foot = (a, b) => n.position.clone().add(d0.clone().applyEuler(new THREE.Euler(a, 0, b))).applyMatrix4(M);
+    const bisect = (f, goal, lo, hi) => {
+      for (let k = 0; k < 40; k += 1) {
+        const mid = (lo + hi) / 2;
+        if (f(mid) > goal) lo = mid;
+        else hi = mid;
+      }
+      return (lo + hi) / 2;
+    };
+    let a = 0;
+    let b = 0;
+    for (let round = 0; round < 4; round += 1) {
+      a = bisect((v) => foot(v, b).z, target.z, -1.6, 1.6); // z tlapy klesá s úhlem a (noha míří dolů)
+      b = bisect((v) => -foot(a, v).x, -target.x, -0.6, 0.6); // x tlapy roste s úhlem b
+    }
+    const err = new THREE.Vector3(0, target.y - foot(a, b).y, 0);
+    // výškové dorovnání v souřadnicích rodiče (trup je natočený)
+    const local = onBody ? err.applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(M).invert()) : err.add(new THREE.Vector3(0, hipLift(p), 0));
+    // tlapa vůči světu vodorovně: zruší natočení trupu i nohy
+    const level = new THREE.Quaternion().setFromRotationMatrix(M).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(a, 0, b))).invert();
+    return { rot: [a, 0, b], pos: local.toArray(), paw: new THREE.Euler().setFromQuaternion(level).toArray().slice(0, 3) };
+  };
+  const base = posture({
+    body: (p) => [pitch(p), yaw(p), roll(p)],
+    lift: (p) => WALK_STANCE.lift + bob(p),
+    // krk se zvedá proti předklonu, hlava drží pohled vpřed a výšku (tlumí pohupování)
+    neck: (p) => [-0.42 - bob(p) * 2, -0.5 * yaw(p), -0.4 * roll(p)],
+    head: (p) => [-0.08 + bob(p) * 2, -0.3 * yaw(p), -0.3 * roll(p)],
+    // ocas zvednutý od země a natažený dozadu, vlní se proti stáčení trupu (protipohyb), špička se zpožděním
+    tail: (p, i) => [i === 0 ? 0.7 : i < 4 ? -0.04 : -0.08, -(0.03 + i * 0.008) * Math.sin(p * TAU - 0.9 - i * 0.45), 0.02 * Math.sin(p * TAU * 2 - i * 0.4)],
+    core: (p) => pulse(1 + 0.05 * Math.sin(p * TAU * 2)),
+  });
+  for (const leg of Object.keys(WALK_PHASE)) {
+    base.rot[leg] = (p) => solve(leg, p).rot;
+    base.pos[leg] = (p) => solve(leg, p).pos;
+    if (leg.startsWith("Arm")) base.rot[`Paw_${leg.slice(-1)}`] = (p) => solve(leg, p).paw;
+  }
+  return makeClip(root, "Move_Walk", WALK.cycle, {
+    ...base,
+    fps: 60, // přechody došlap ↔ zvednutí jsou krátké; při 10 fps by tlapa na hraně kroku klouzala
+    wings: (p) => ({ ...WING_POSES.folded, lift: WING_POSES.folded.lift - 0.25 + 0.02 * Math.cos(p * TAU * 4) }),
   });
 }
 
@@ -478,16 +592,28 @@ function moveFly(root) {
 /** Vzlet: přikrčí se, odrazí a roztáhne křídla – končí v póze letu (Move_Fly v čase 0). */
 function moveTakeOff(root) {
   return transition(root, "Move_TakeOff", 0.7, IDLE, FLY, (p) => smooth((p - 0.3) / 0.6), {
-    lift: (p) => -0.05 * win(p, 0, 0.4),
-    body: (p) => [0.08 * win(p, 0, 0.4), 0, 0],
+    lift: (p) => -0.06 * win(p, 0, 0.4) + 0.03 * win(p, 0.32, 0.6),
+    body: (p) => [0.1 * win(p, 0, 0.4), 0, 0],
+    neck: (p) => [0.1 * win(p, 0, 0.38), 0, 0],
+    legs: (p) => [-0.25 * win(p, 0.05, 0.42), 0], // odraz: zadní nohy se zapřou
+    wings: (p) => ({ lift: -0.2 * win(p, 0.0, 0.35) }), // nápřah křídel před prvním mávnutím
   });
 }
 
 /** Přistání: přistane, krátce se přikrčí (doskok), složí křídla – končí v póze Idle (čas 0). */
 function moveLand(root) {
-  return transition(root, "Move_Land", 0.7, FLY, IDLE, (p) => smooth(p / 0.6), {
-    lift: (p) => -0.045 * win(p, 0.45, 1),
-    body: (p) => [0.06 * win(p, 0.45, 1), 0, 0],
+  // MRK-200: před dosednutím se trup napřímí (brzdí tělem), křídla se roztáhnou dopředu proti směru letu, přední tlapy
+  // se vysunou vpřed k zemi; při dopadu se trup propadne a pruží zpět, hlava a ocas se setrvačností dohoupnou
+  return transition(root, "Move_Land", 0.7, FLY, IDLE, (p) => smooth(p / 0.62), {
+    lift: (p) => 0.06 * win(p, 0, 0.4) - 0.05 * win(p, 0.45, 0.88, 0.22) + 0.014 * win(p, 0.8, 1, 0.4) - 0.012 * wiggle(p, 0.6, 1, 1.5),
+    // po dopadu se hrudník setrvačností zhoupne dopředu a zpět (tlumeně)
+    body: (p) => [-0.22 * win(p, 0.05, 0.5) + 0.08 * win(p, 0.45, 0.9, 0.25) + 0.05 * wiggle(p, 0.55, 1, 1.5), 0, 0],
+    arms: (p) => -0.75 * win(p, 0.08, 0.6),
+    neck: (p) => [0.12 * win(p, 0.05, 0.45) + 0.14 * win(p, 0.45, 0.85, 0.3), 0, 0],
+    head: (p) => [-0.1 * win(p, 0.5, 0.95, 0.3), 0, 0],
+    tail: (p, i) => [(i === 0 ? 0.12 : 0.015) * win(p, 0.3, 0.95, 0.3), 0, 0], // ocas při dopadu nad zemí, pak se položí
+    legs: (p) => [-0.5 * win(p, 0.1, 0.6) - 0.12 * win(p, 0.5, 0.85), 0],
+    wings: (p) => ({ yaw: -0.4 * win(p, 0.0, 0.55), lift: 0.3 * win(p, 0.0, 0.5), roll: 0.15 * win(p, 0, 0.5) }),
   });
 }
 

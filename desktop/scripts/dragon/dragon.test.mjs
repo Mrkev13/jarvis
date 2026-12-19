@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, buildClips } from "./animations.mjs";
+import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, WALK, buildClips, walkStance } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { createHash } from "node:crypto";
-import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, RIG_NODES, buildDragon } from "./model.mjs";
+import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, FEET, LEG_NODES, RIG_NODES, buildDragon } from "./model.mjs";
 
 const MOODS = ["idle", "thinking", "success", "warning", "error", "sleep"]; // agent-core/src/mascot.rs
 
@@ -55,7 +55,8 @@ test("rozpočet geometrie: malý desktopový model", () => {
   root.traverse((o) => {
     if (o.isMesh) meshes += 1;
   });
-  assert.ok(meshes < 90, `meshů (≈ draw callů): ${meshes}`);
+  // MRK-200: zadní nohy jsou samostatné uzly (+3 meshe), proto limit 96
+  assert.ok(meshes < 102, `meshů (≈ draw callů): ${meshes}`); // MRK-200: zadní nohy a tlapy jsou zvlášť (+9)
 });
 
 test("každý výraz má vlastní klip a klipy hýbou jen existujícími uzly", () => {
@@ -181,8 +182,17 @@ test("usínání a probouzení navazují na Idle a Sleep, reakce na klik na Idle
     mixer.uncacheRoot(root);
     return Object.fromEntries(out);
   };
+  // klip bez stopy pro uzel (např. tlapy v Idle) = klidová póza uzlu
+  const restRoot = buildDragon().root;
+  const restOf = (k) => {
+    const [name, prop] = k.split(".");
+    return restRoot.getObjectByName(name)[prop].toArray();
+  };
   const same = (a, b, label) => {
-    for (const [k, v] of Object.entries(a)) v.forEach((x, i) => assert.ok(Math.abs(x - b[k][i]) < 2e-3, `${label}: ${k}`));
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const [u, w] = [a[k] ?? restOf(k), b[k] ?? restOf(k)];
+      u.forEach((x, i) => assert.ok(Math.abs(x - w[i]) < 2e-3, `${label}: ${k}`));
+    }
   };
   const idle0 = pose(byName("Idle"), 0);
   const sleep0 = pose(byName("Sleep"), 0);
@@ -223,10 +233,16 @@ test("pohyb po ploše: chůze a let ve smyčce, vzlet z Idle do letu a přistán
     mixer.uncacheRoot(root);
     return out;
   };
+  // stopa, kterou druhý klip nemá (zadní nohy jen v letu – MRK-200), se porovná s klidovou pózou uzlu
+  const restOf = (k) => {
+    const [name, prop] = k.split(".");
+    return buildDragon().root.getObjectByName(name)[prop].toArray();
+  };
   const same = (a, b, label) => {
     for (const [k, v] of Object.entries(a)) {
       if (!Array.isArray(v)) continue;
-      v.forEach((x, i) => assert.ok(Math.abs(x - b[k][i]) < 2e-3, `${label}: ${k}`));
+      const ref = b[k] ?? restOf(k);
+      v.forEach((x, i) => assert.ok(Math.abs(x - ref[i]) < 2e-3, `${label}: ${k}`));
     }
   };
   for (const name of Object.values(MOVES)) assert.ok(byName(name)?.validate(), `chybí klip ${name}`);
@@ -247,10 +263,9 @@ test("pohyb po ploše: chůze a let ve smyčce, vzlet z Idle do letu a přistán
   assert.ok(fly0.body.y > idle0.body.y + 0.05, "v letu se vznáší");
   const wingY = [0, 0.25, 0.5, 0.75].map((k) => pose(fly, fly.duration * k).wing.y);
   assert.ok(Math.max(...wingY) - Math.min(...wingY) > 0.08, "křídla mávají");
-  // chůze: přední tlapy se střídavě hýbou
-  const a = pose(walk, walk.duration * 0.125).arm;
-  const b = pose(walk, walk.duration * 0.375).arm;
-  assert.ok(a.angleTo(b) > 0.3, "tlapy vykračují");
+  // chůze: přední tlapy vykračují (rozsah krokového cyklu; přesný došlap hlídá test MRK-200)
+  const arms = [0, 0.2, 0.4, 0.6, 0.8].map((k) => pose(walk, walk.duration * k).arm);
+  assert.ok(Math.max(...arms.flatMap((a) => arms.map((b) => a.angleTo(b)))) > 0.25, "tlapy vykračují");
 });
 
 test("GLB se načte zpět s uzly i klipy", async () => {
@@ -560,6 +575,12 @@ test("pohyb po ploše: drak se natočí směrem cesty a v klidu zpět k divákov
   assert.equal(behavior.roamFacing(0, -V, V, "take_off"), -V, "vzlet na místě natočení nemění");
   assert.equal(behavior.roamFacing(-1, -V, V, "rest"), V, "v klidu zpět");
   assert.equal(behavior.roamFacing(undefined, -V, V, undefined), V, "neznámá fáze = klid");
+  // MRK-200: náklon do směru letu (doleva = kladný), přistání a klid srovnají
+  assert.ok(behavior.roamBank("fly", -1) > 0.1 && behavior.roamBank("fly", 1) < -0.1, "let: náklon do směru");
+  assert.equal(behavior.roamBank("fly", -1), -behavior.roamBank("fly", 1), "zrcadlově");
+  assert.ok(Math.abs(behavior.roamBank("walk", -1)) < Math.abs(behavior.roamBank("fly", -1)), "chůze jen nepatrně");
+  for (const phase of ["land", "rest", undefined]) assert.equal(behavior.roamBank(phase, -1), 0, `${phase}: rovně`);
+  assert.equal(behavior.roamBank("fly", 0), 0, "bez směru rovně");
 });
 
 test("vzhled 2: výraz očí pro každou náladu má uzly v modelu, zornice jen u otevřených očí (MRK-199)", () => {
@@ -596,6 +617,82 @@ test("vzhled 2: barvy reaktoru souhlasí s agentem, neznámá = tyrkysová (MRK-
   const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
   const opts = [...html.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
   assert.deepEqual(opts, names, "nabídka v nastavení = povolené barvy");
+});
+
+/** Scéna jako v runtime: GLB v pivotu natočeném na 3/4, kamera z dragon-fit.js přes všechny akce. */
+async function runtimeScene() {
+  const fit = await import("../../ui/dragon-fit.js");
+  const { glb } = await exportDragonGlb();
+  const gltf = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), "");
+  const scene = new THREE.Scene();
+  const pivot = new THREE.Group();
+  pivot.rotation.y = fit.VIEW_YAW;
+  pivot.add(gltf.scene);
+  scene.add(pivot);
+  scene.updateMatrixWorld(true);
+  const rest = {}; // klidové matice uzlů (před přehráním klipu)
+  gltf.scene.traverse((o) => { if (o.name) rest[o.name] = o.matrixWorld.clone(); });
+  const mixer = new THREE.AnimationMixer(gltf.scene);
+  const all = gltf.animations.map((clip) => {
+    const a = mixer.clipAction(clip);
+    if (clip.name.startsWith("Idle_") || [...Object.values(ONE_SHOTS), MOVES.takeOff, MOVES.land].includes(clip.name)) {
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+    }
+    return a;
+  });
+  const box = new THREE.Box3();
+  const points = fit.collectFitPoints(THREE, { scene, mixer, model: pivot, actions: all,
+    onPose: (_a, t) => { if (t === 0) box.union(new THREE.Box3().setFromObject(pivot)); } });
+  const camera = new THREE.PerspectiveCamera(fit.CAMERA_FOV, 1, 0.1, 50);
+  fit.fitCamera(THREE, camera, points, { center: box.getCenter(new THREE.Vector3()), dist: box.getSize(new THREE.Vector3()).length() * 2,
+    dir: new THREE.Vector3(...fit.CAMERA_DIR).normalize() });
+  return { fit, gltf, scene, pivot, mixer, all, camera, rest };
+}
+
+test("chůze: všechny čtyři nohy kráčí a tlapa na zemi stojí – délka kroku sedí s rychlostí okna (MRK-200)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rs = await readFile(new URL("../../agent-core/src/roam.rs", import.meta.url), "utf8");
+  const walkSpeedPx = Number(rs.match(/const WALK_SPEED: f64 = ([\d.]+);/)[1]);
+  const { gltf, scene, pivot, mixer, all, camera, rest } = await runtimeScene();
+  const walk = all.find((a) => a.getClip().name === MOVES.walk);
+  const canvasPx = 160; // mascot.css: .jarvis.has-3d
+  const T = WALK.cycle;
+  const N = 168;
+  for (const leg of ["Arm_L", "Arm_R", ...LEG_NODES]) {
+    // přední noha: chodidlo nese tlapa (kloub v zápěstí)
+    const node = gltf.scene.getObjectByName(leg.startsWith("Arm") ? `Paw_${leg.slice(-1)}` : leg);
+    // opěrný bod tlapy v souřadnicích nohy (z klidové pózy) → sleduje se s animací
+    const local = new THREE.Vector3(...FEET[leg]).applyMatrix4(pivot.matrixWorld).applyMatrix4(rest[node.name].clone().invert());
+    const samples = [];
+    for (let i = 0; i <= N; i += 1) {
+      const t = (i / N) * T * 0.999;
+      mixer.stopAllAction();
+      walk.reset().play();
+      mixer.setTime(t);
+      scene.updateMatrixWorld(true);
+      const w = local.clone().applyMatrix4(node.matrixWorld);
+      const inModel = w.clone().applyMatrix4(pivot.matrixWorld.clone().invert());
+      const ndc = w.clone().project(camera);
+      samples.push({ t, x: (ndc.x * canvasPx) / 2, y: inModel.y, z: inModel.z, onGround: [-0.03, 0, 0.03].every((d) => walkStance(leg, t / T + d)) }); // okraj = jeden klíč klipu kolem přechodu
+    }
+    const zs = samples.map((s) => s.z);
+    assert.ok(Math.max(...zs) - Math.min(...zs) > 0.2, `${leg}: noha musí kráčet (rozsah ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)})`);
+    const lifted = Math.max(...samples.map((s) => s.y)) - FEET[leg][1];
+    assert.ok(lifted > 0.03, `${leg}: ve vzduchu se tlapa zvedne (${lifted.toFixed(3)})`);
+    const speeds = [];
+    for (let i = 1; i < samples.length; i += 1) {
+      const [a, b] = [samples[i - 1], samples[i]];
+      if (!a.onGround || !b.onGround) continue;
+      assert.ok(Math.abs(b.y - FEET[leg][1]) < 0.012, `${leg}: na zemi tlapa nezajede pod zem ani nevisí (${b.y.toFixed(3)})`);
+      speeds.push((b.x - a.x) / (b.t - a.t));
+    }
+    const mean = speeds.reduce((x, y) => x + y, 0) / speeds.length;
+    console.log(`${leg}: tlapa na zemi ${mean.toFixed(1)} px/s v okně (okno ${walkSpeedPx} px/s)`);
+    // okno jede doprava rychlostí walkSpeedPx → tlapa na zemi se v okně posouvá doleva stejně rychle (vůči ploše stojí)
+    assert.ok(Math.abs(mean + walkSpeedPx) < walkSpeedPx * 0.12, `${leg}: tlapa klouže – ${mean.toFixed(1)} px/s v okně, okno ${walkSpeedPx} px/s`);
+    for (const v of speeds) assert.ok(Math.abs(v + walkSpeedPx) < walkSpeedPx * 0.35, `${leg}: nerovnoměrný došlap ${v.toFixed(1)} px/s`);
+  }
 });
 
 // MRK-198: maska „kde je drak“ pro průchozí kliknutí (ui/hit-mask.js)

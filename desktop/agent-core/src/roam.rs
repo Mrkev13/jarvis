@@ -19,8 +19,9 @@ pub const MIN_AUTONOMY: u8 = 15;
 pub const GRAB_TOLERANCE: i32 = 3;
 /// Bidýlko je „na zemi“ (u spodního okraje pracovní plochy), když je k němu blíž než tohle (× měřítko DPI).
 const GROUND_SNAP: f64 = 48.0;
-/// Rychlost chůze a letu v px/s při měřítku 1.
-const WALK_SPEED: f64 = 55.0;
+/// Rychlost chůze a letu v px/s při měřítku 1. Chůze musí sedět s délkou kroku klipu Move_Walk
+/// (`WALK.speed` v scripts/dragon/animations.mjs × měřítko kamery), jinak tlapy po ploše kloužou – hlídá test draka.
+const WALK_SPEED: f64 = 42.0;
 const FLY_SPEED: f64 = 320.0;
 /// Vzlet a přistání (s): okno stojí, model se odrazí / dosedne.
 pub const TAKEOFF: f64 = 0.7;

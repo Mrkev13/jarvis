@@ -94,6 +94,12 @@ function torsoSurface(y, dir = 1) {
 }
 
 const DROP = 0.12;
+const HIP = [0.22, 0.56, -0.24]; // kyčelní kloub (pravá strana; levá zrcadlově)
+/** MRK-200: opěrný bod každé nohy na zemi v klidové póze (světové souřadnice) – z něj chůze počítá došlap. */
+export const FEET = {
+  Arm_L: [-0.34, 0.015, 0.47], Arm_R: [0.34, 0.015, 0.47],
+  Leg_L: [-0.42, 0.005, 0.05], Leg_R: [0.42, 0.005, 0.05],
+};
 // MRK-199: tlapa – shora tvar s náznakem tří prstů (dřív kvádr), ležící na zemi; počátek = zadní střed chodidla
 const PAW = () => {
   const g = shapedPlate(smoothOutline([[-0.06, -0.09], [0.06, -0.09], [0.085, 0.0], [0.075, 0.07], [0.04, 0.1], [0.0, 0.085],
@@ -193,13 +199,16 @@ export function buildDragon() {
     b.titanium.push(armorBand([v3(side * 0.358, 0.72, 0.146), v3(side * 0.355, 0.6, 0.2), v3(side * 0.349, 0.47, 0.284)],
       (t) => 0.093 - 0.012 * t, { ...arc(-0.5, 2.1), thick: 0.016, side: sideDir, arcSeg: 8, segments: 6 }));
     b.glow.push(plateBetween(v3(side * 0.43, 0.68, 0.172), v3(side * 0.425, 0.55, 0.243), 0.014, 0.012, 0.005));
-    // tlapa: zaoblená (dřív kvádr), titanový kryt prstů
+    b.flush(arm, mats);
+    // tlapa: zaoblená (dřív kvádr), titanový kryt prstů; MRK-200: vlastní uzel s kloubem v zápěstí, aby mohla zůstat
+    // naplocho na zemi, i když je noha natočená (chůze, ležení)
+    const paw = node(`Paw_${L}`, arm, wr.clone().sub(sh).toArray());
     b.graphite.push(PAW().translate(side * 0.34, 0.06 + DROP, 0.47));
     b.titanium.push(shell(1, [0.07, 0.035, 0.075], 0, Math.PI * 2, 0, Math.PI * 0.45, 8).translate(side * 0.34, 0.08 + DROP, 0.47));
     for (const dx of [-0.06, 0, 0.06]) {
       b.joint.push(cone(v3(side * 0.34 + dx, 0.05 + DROP, 0.59), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
     }
-    b.flush(arm, mats);
+    b.flush(paw, mats);
   }
 
   // --- krk (o ~20 % kratší než dřív) a hlava ---
@@ -257,12 +266,14 @@ export function buildDragon() {
   for (const side of [1, -1]) buildWing(body, side, mats);
 
   // ================= Hips (stehna a zadní tlapy – stojí na zemi) =================
+  // MRK-200: každá zadní noha je vlastní uzel Leg_L/R s kloubem v kyčli (chůze); Hips zůstává jako dřív
   const hips = node("Hips", root);
-  b = bucket();
   for (const side of [1, -1]) {
     const sideDir = v3(side, 0, 0);
+    const leg = node(`Leg_${side > 0 ? "R" : "L"}`, hips, [side * HIP[0], HIP[1], HIP[2]]);
+    b = bucket();
     // tři logické segmenty: stehno (kloub v pánvi) → bérec → chodidlo; stehno je zploštělé a kryté tvarovaným plátem
-    const hip = v3(side * 0.22, 0.56, -0.24);
+    const hip = v3(side * HIP[0], HIP[1], HIP[2]);
     const knee = v3(side * 0.37, 0.36, 0.06);
     const heel = v3(side * 0.41, 0.1, -0.15);
     const thigh = [hip, v3(side * 0.33, 0.5, -0.1), knee];
@@ -280,8 +291,8 @@ export function buildDragon() {
     for (const dx of [-0.055, 0, 0.055]) {
       b.joint.push(cone(v3(side * 0.42 + dx, 0.04, 0.22), v3(dx * 0.4, -0.25, 1), 0.1, 0.022, 8));
     }
+    b.flush(leg, mats);
   }
-  b.flush(hips, mats);
 
   // trup níž (kompaktnější sed, kratší přední nohy) – tlapy výše počítají s DROP, takže stojí na zemi
   body.position.y -= DROP;
@@ -511,5 +522,10 @@ export const BASE_RIG_NODES = [
 /** MRK-199: přidané výrazy očí a zornice (jen přepínání / posun v mascot3d.js, klipy na ně nesahají). */
 export const EXPRESSION_NODES = ["L", "R"].flatMap((s) => ["Focus", "Wide", "Stern", "Pupil"].map((n) => `Eye_${s}_${n}`));
 
+/** MRK-200: zadní nohy s kloubem v kyčli (jen přidané uzly pod Hips). */
+export const LEG_NODES = ["Leg_L", "Leg_R"];
+/** MRK-200: přední tlapy s kloubem v zápěstí (pod Arm_L/R). */
+export const PAW_NODES = ["Paw_L", "Paw_R"];
+
 /** Všechny uzly, které animace a postavička smí ovládat (kontrolováno v testu). */
-export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES];
+export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES, ...LEG_NODES, ...PAW_NODES];

@@ -287,6 +287,16 @@ export function roamFacing(dir, currentYaw, viewYaw, phase) {
   return currentYaw;
 }
 
+/**
+ * MRK-200: náklon v letu – v rovině obrazovky se drak nakloní do směru letu (vršek napřed), při chůzi jen
+ * nepatrně; přistání a klid ho srovnají. Kladné = proti směru hodinových ručiček (doleva).
+ */
+export const ROAM_BANK = { fly: 0.16, take_off: 0.1, walk: 0.03 };
+export function roamBank(phase, dir) {
+  const k = ROAM_BANK[phase] || 0;
+  return dir < 0 ? k : dir > 0 ? -k : 0;
+}
+
 // ── MRK-199: vzhled 2 – výrazy očí, víčka podle únavy, barva reaktoru ──
 
 /** Výraz očí pro náladu z agenta (uzly Eye_*_<Výraz> v modelu); neznámá nálada = otevřené oči. */
