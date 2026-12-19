@@ -847,21 +847,34 @@ test("chat u draka ukazuje zprávy, karty návrhů a přemýšlení (MRK-204)", 
 });
 
 test("chat po ztracené odpovědi nic netvrdí bez důkazu – ověří historii (Codex review #220)", () => {
-  const { errorOf, lastUserIs, afterLostSend } = chatUi;
+  const { errorOf, sendMark, afterLostSend } = chatUi;
   assert.deepEqual(errorOf({ text: "Hub neodpověděl", unsure: true }), { text: "Hub neodpověděl", unsure: true });
   assert.deepEqual(errorOf("PC není spárované"), { text: "PC není spárované", unsure: false });
-  const saved = { messages: [{ role: "user", content: "ahoj" }, { role: "assistant", content: "Ahoj!" },
-    { role: "user", content: "připomeň mi babičku" }] };
-  assert.equal(lastUserIs(saved.messages, " připomeň mi babičku "), true);
-  assert.equal(lastUserIs(saved.messages, "ahoj"), false, "jen poslední uživatelská zpráva");
-  assert.equal(lastUserIs([], "x"), false);
-  const arrived = afterLostSend(saved, "připomeň mi babičku");
-  assert.deepEqual([arrived.arrived, arrived.keepText], [true, false], "uložená zpráva se znovu neposílá");
-  const missing = afterLostSend({ messages: [{ role: "user", content: "ahoj" }] }, "připomeň mi babičku");
-  assert.deepEqual([missing.arrived, missing.keepText], [false, true]);
-  const unknown = afterLostSend(null, "připomeň mi babičku");
-  assert.deepEqual([unknown.arrived, unknown.keepText], [null, true]);
-  for (const r of [arrived, unknown]) assert.doesNotMatch(r.text, /neodeslal/, "bez důkazu nikdy „neodeslalo se“");
+  const known = [{ id: 1, role: "user", content: "ahoj" }, { id: 2, role: "assistant", content: "Ahoj!" }];
+  const mark = sendMark(4, known);
+  assert.deepEqual(mark, { conversationId: 4, maxId: 2 });
+  const view = (messages, id = 4) => ({ conversation_id: id, messages });
+  // nový zápis v historii → dorazila, znovu se neposílá
+  const arrived = afterLostSend(mark, view([...known, { id: 7, role: "user", content: "připomeň mi babičku" }]),
+    " připomeň mi babičku ");
+  assert.deepEqual([arrived.arrived, arrived.keepText], [true, false]);
+  // stejný text jen ve starší zprávě (id1), nový požadavek se nezapsal → NEdorazila
+  const repeat = afterLostSend(sendMark(4, known), view(known), "ahoj");
+  assert.deepEqual([repeat.arrived, repeat.keepText], [false, true], "starší stejný text není důkaz");
+  // mezitím přišla jiná zpráva z Hubu, naše je mezi novými, ale ne poslední → dorazila
+  const between = afterLostSend(mark, view([...known, { id: 7, role: "user", content: "ahoj" },
+    { id: 8, role: "user", content: "z Hubu" }]), "ahoj");
+  assert.equal(between.arrived, true);
+  // mezi novými zprávami není → nedorazila
+  assert.equal(afterLostSend(mark, view([...known, { id: 8, role: "user", content: "z Hubu" }]), "ahoj").arrived, false);
+  // nejde rozhodnout: bez historie, jiná konverzace, bez konverzace předem, zprávy bez id
+  for (const r of [afterLostSend(mark, null, "ahoj"), afterLostSend(mark, view(known, 5), "ahoj"),
+    afterLostSend(sendMark(null, []), view(known), "ahoj"),
+    afterLostSend(sendMark(4, [{ role: "user", content: "x" }]), view(known), "ahoj"),
+    afterLostSend(mark, view([{ role: "user", content: "ahoj" }]), "ahoj")]) {
+    assert.deepEqual([r.arrived, r.keepText], [null, true]);
+    assert.doesNotMatch(r.text, /neodeslal|dorazila,/, "bez důkazu nic netvrdí");
+  }
 });
 
 test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v menu (MRK-204)", async () => {
