@@ -147,6 +147,12 @@ class RouteSelectionTestCase(unittest.TestCase):
         self.assertEqual(mutate.reason, REASON_WRITE_UNKNOWN)
         self.assertEqual(_names(mutate) & WRITE_NAMES, {"modify_records", "manage_reminder"})
 
+    def test_supersede_wording_routes_to_modify_records(self):
+        # MRK-111: „X nahrazuje Y“ = nahrazení vzpomínky přes modify_records (supersede), ne nová vzpomínka navíc
+        for msg in ("nahraď ten plán s Atlasem, teď pracuju odpoledne", "Pamatuj si, že tohle nahrazuje ten starý plán"):
+            with self.subTest(msg=msg):
+                self.assertIn("modify_records", _names(route_tools([msg])))
+
     def test_named_reminder_routes_to_manage_reminder_not_work(self):
         # Regrese (Phase D): „posuň fyzio o hodinu" bez slova „připomínka" → „hodin" = práce → dřív jen
         # work/finance read tooly + modify_records a žádný reminder tool. Název aktivní připomínky

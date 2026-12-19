@@ -75,6 +75,8 @@ declaration. Pilot types:
 | `finance.rule.created` / `.updated` / `.archived` | `modules/finance/rules` (MRK-65; create, edit, deactivate/activate, archive) | `rule_id`, `category_id`, `active`, `archived` – never the pattern |
 | `finance.transaction.category_overridden` | `modules/finance/ledger.set_category` (MRK-65; manual category set or cleared) | `transaction_id`, `category_id`, `previous_category_id`, `override` |
 | `system.module.enabled` / `.disabled` | `PUT /modules/{id}` | `module_id`, `enabled`, `previous` |
+| `system.memory.status_changed` | `memory_service.set_status` (MRK-111; manual status change on the Memory page, only when it changes) and the undo of a supersede (status restored, no Activity row of its own – the undo writes one) | `memory_id`, `status`, `previous_status` – never the content |
+| `system.memory.superseded` | `memory_service.supersede` (MRK-111; only after a confirmed `modify_records` action `supersede`; same transaction as the new memory) | `memory_id` (the old one), `superseded_by_id`, `previous_status` – never the content |
 
 **Payload rules:** a JSON object of ids, states, dates and ISO times only – at most 3 levels, 2 KB. No ORM objects,
 no datetimes (use ISO strings), no names/notes/free text, no secrets. Text for people belongs to the

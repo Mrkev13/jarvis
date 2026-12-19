@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import types
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +23,7 @@ import tools  # noqa: E402
 from database import Base  # noqa: E402
 from models import ActivityLog, AiFeedbackReport, Conversation, Message  # noqa: E402
 from module_registry import ModuleAccess  # noqa: E402
+from time_utils import now_local  # noqa: E402
 
 TRACE = {"v": 1, "route": {"reason": "areas", "areas": ["goals", "school"], "tools": ["get_goals", "get_school_exams"],
                            "write_intent": False, "routed": True},
@@ -225,9 +227,11 @@ def test_ask_ai_returns_a_trace_with_names_only():
     engine = create_engine("sqlite+pysqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)
+    tomorrow_8 = (now_local() + timedelta(days=1)).strftime("%Y-%m-%dT08:00")
     script = [
         _llm_message(tool_calls=[_call("get_reminders", {"secret_arg": "nesmí do souhrnu"})]),
-        _llm_message(tool_calls=[_call("add_reminder", {"title": "Koupit mléko", "due_local": "2026-12-19T08:00"},
+        # zítra v 8:00 podle pražského času – pevné datum by po jeho uplynutí resolver odmítl (čas v minulosti)
+        _llm_message(tool_calls=[_call("add_reminder", {"title": "Koupit mléko", "due_local": tomorrow_8},
                                        "c2")]),
         _llm_message(content="Hotovo."),
     ]

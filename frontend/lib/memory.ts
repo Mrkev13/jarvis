@@ -18,6 +18,50 @@ export function memoryQuery(f: MemoryFilters): string {
 
 export type MemoryKind = "fact" | "temporary" | "decision";
 
+/** MRK-111: stav platnosti. superseded nastaví jen potvrzené nahrazení (Jarvis), ručně ho vybrat nejde. */
+export type MemoryStatus = "considered" | "confirmed" | "cancelled" | "superseded";
+export type SettableMemoryStatus = Exclude<MemoryStatus, "superseded">;
+
+export const MEMORY_STATUS_LABELS: Record<MemoryStatus, string> = {
+  considered: "Zvažováno",
+  confirmed: "Potvrzeno",
+  cancelled: "Zrušeno",
+  superseded: "Nahrazeno",
+};
+
+export const SETTABLE_MEMORY_STATUSES: SettableMemoryStatus[] = ["confirmed", "considered", "cancelled"];
+
+export function memoryStatusLabel(status: string | null | undefined): string {
+  return MEMORY_STATUS_LABELS[(status ?? "confirmed") as MemoryStatus] ?? String(status);
+}
+
+/** Platí stav pro AI? Zrušená a nahrazená se do promptu nedostane. */
+export function isValidStatus(status: string | null | undefined): boolean {
+  return status !== "cancelled" && status !== "superseded";
+}
+
+const SOURCE_LABELS: Record<string, string> = { chat: "chat s Jarvisem", manual: "ruční zápis", import: "import" };
+
+/** „Zdroj: chat s Jarvisem · 19. 12. 2026" – bez zdroje (před MRK-111) jen datum vzniku. */
+export function memorySourceLabel(
+  source: string | null | undefined,
+  sourceAt: string | null | undefined,
+  createdAt: string | null | undefined,
+  format: (iso: string) => string,
+): string {
+  const when = sourceAt || createdAt;
+  const what = source ? SOURCE_LABELS[source] ?? source : "neznámý";
+  return when ? `Zdroj: ${what} · ${format(when)}` : `Zdroj: ${what}`;
+}
+
+export type StatusFilter = "all" | "valid" | MemoryStatus;
+
+export function matchesStatus(status: string | null | undefined, filter: StatusFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "valid") return isValidStatus(status);
+  return (status ?? "confirmed") === filter;
+}
+
 export type MemoryDraft = {
   area: string;
   category: string;
@@ -27,6 +71,8 @@ export type MemoryDraft = {
   /** MRK-117: druh a platnost (jen při přidání; `expiresLocal` = hodnota datetime-local v pražském čase). */
   kind?: MemoryKind;
   expiresLocal?: string;
+  /** MRK-111: stav (u nahrazené vzpomínky se neposílá – ručně ji změnit nejde). */
+  status?: SettableMemoryStatus;
 };
 
 export const MEMORY_KIND_LABELS: Record<MemoryKind, string> = { fact: "Fakt", temporary: "Dočasná", decision: "Rozhodnutí" };
@@ -45,6 +91,7 @@ export function memoryPayload(d: MemoryDraft): Record<string, unknown> {
     active: d.active,
   };
   if (d.kind) body.kind = d.kind;
+  if (d.status) body.status = d.status;
   // datetime-local je čas prohlížeče (Praha) → ISO s „Z"; backend ho uloží jako naive UTC
   if (d.expiresLocal && !Number.isNaN(Date.parse(d.expiresLocal))) body.expires_at = new Date(d.expiresLocal).toISOString();
   return body;
