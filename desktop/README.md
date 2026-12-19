@@ -69,8 +69,9 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - **Ranní pozdrav:** jednou denně (první zapnutí od 5:00) ukáže na 40 s bublinu s přehledem dne z Hubu, třeba
   „Dobré ráno. Dnes: 08:00 Matematika a 2 další.“ Skládá ho Hub z Dneška, bez AI. Zdraví, jen když je postavička
   zapnutá.
-- **Ve hře** a v jiné aplikaci přes celou obrazovku nebo v režimu prezentace se sama schová
-  (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
+- **Ve hře** a v jiné aplikaci přes celou obrazovku se sama schová – jen na monitoru, kde celá obrazovka běží
+  (MRK-196: monitor okna v popředí); na ostatních monitorech zůstává. V režimu prezentace, nebo když monitor nejde
+  zjistit, se schová všude (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
 - Vypnout jde v okně (**Jarvis na ploše**), z ikony v liště (**Jarvis na ploše: zobrazit / skrýt**) nebo Alt+F4 na
   postavičce.
 - Omezený pohyb (Windows: Nastavení → Usnadnění → Efekty animace) vypne vznášení a mrkání.
@@ -110,7 +111,12 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   Když okno pohneš, minimalizuješ nebo zavřeš, drak hned (i z letu) přeletí zpátky na bidýlko.
 - Drak nečte obsah oken ani obrazovky, ani titulky – jen rozměry pracovní plochy a obdélníky oken. Seznam oken se
   zjistí jen těsně před výletem; během sezení se 30× za sekundu ověřuje poloha jednoho okna. Mezi cestami se nic
-  nepočítá. Více monitorů a automatické uhýbání přijdou v dalších částech.
+  nepočítá. Automatické uhýbání přijde v další části.
+- **Více monitorů** (MRK-196): z nudy občas (podle zvědavosti) přeletí na sousední monitor – vlevo, vpravo, nad
+  nebo pod hlavním, i se zápornými souřadnicemi – posedí tam a vrátí se. Přistává podle DPI cílového monitoru;
+  přepočet okna Windows při přechodu mezi monitory s jiným DPI není ruční přesun. Letí jen tak, aby celé okno vždy
+  leželo na plochách (ne přes mezeru mezi monitory). Na monitor s hrou / videem přes celou obrazovku neletí.
+  Odpojí-li se monitor, na který letí nebo na kterém sedí, hned přejde na nejbližší bezpečné místo.
 
 ## Napájení
 

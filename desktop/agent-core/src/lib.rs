@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod client;
 pub mod config;
+pub mod desk;
 pub mod events;
 pub mod greeting;
 pub mod history;
