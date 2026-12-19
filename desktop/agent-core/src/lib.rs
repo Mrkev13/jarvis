@@ -7,6 +7,7 @@ pub mod config;
 pub mod events;
 pub mod greeting;
 pub mod history;
+pub mod hitmask;
 pub mod life;
 pub mod look;
 pub mod mascot;

@@ -71,6 +71,8 @@ struct Shared {
     /// jejich registrace pro okno
     roam: Mutex<Roamer>,
     reduced_motion: AtomicBool,
+    /// MRK-198: kde je v okně postavičky drak (a bublina) – jinde kliky propadnou do okna pod ním
+    hit_mask: Mutex<Option<agent_core::hitmask::HitMask>>,
     shortcuts: Mutex<roaming::Shortcuts>,
     shortcut_error: Mutex<Option<String>>,
     /// postavička je právě vidět (`sync_mascot`; nouzové skrytí ho volá hned, ne až za sekundu)
@@ -866,6 +868,13 @@ fn dragon_home(app: AppHandle, shared: State<'_, Arc<Shared>>) {
     roaming::go_home(&shared, &app);
 }
 
+/// MRK-198: postavička posílá masku „kde je drak“ (při změně, nejvýš 2× za s). Neplatná maska = celé okno
+/// klikatelné jako dřív.
+#[tauri::command]
+fn set_hit_mask(shared: State<'_, Arc<Shared>>, mask: agent_core::hitmask::HitMaskIn) {
+    *lock(&shared.hit_mask) = agent_core::hitmask::HitMask::parse(&mask).ok();
+}
+
 /// MRK-188: postavička hlásí omezený pohyb z Windows (prefers-reduced-motion) – pak drak sám nikam nechodí.
 #[tauri::command]
 fn set_reduced_motion(shared: State<'_, Arc<Shared>>, reduced: bool) {
@@ -1108,6 +1117,7 @@ fn main() {
                 .unwrap_or(1),
         )),
         reduced_motion: AtomicBool::new(false),
+        hit_mask: Mutex::new(None),
         shortcuts: Mutex::new(roaming::Shortcuts::default()),
         shortcut_error: Mutex::new(None),
         shown: Mutex::new(None),
@@ -1152,6 +1162,7 @@ fn main() {
             set_dragon_look,
             dragon_home,
             set_reduced_motion,
+            set_hit_mask,
             dragon_menu
         ])
         .setup(move |app| {
@@ -1192,6 +1203,10 @@ fn main() {
             thread::Builder::new()
                 .name("roam".into())
                 .spawn(move || roaming::roam_loop(s4, handle))?;
+            let (s5, handle) = (shared.clone(), app.handle().clone());
+            thread::Builder::new()
+                .name("hover".into())
+                .spawn(move || roaming::hover_loop(s5, handle))?;
             Ok(())
         })
         .on_window_event(|window, event| {
