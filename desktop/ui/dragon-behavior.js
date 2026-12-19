@@ -273,3 +273,16 @@ export function pointerGesture(track, t) {
   if (t - track.moved >= TILT_AFTER) return "tilt";
   return null;
 }
+
+// ---------- MRK-188: pohyb po ploše ----------
+
+/**
+ * Natočení draka podle cesty (agent posílá směr -1 vlevo / 1 vpravo): doleva zrcadlově (-viewYaw), doprava a
+ * v klidu výchozí 3/4 pohled. Směr 0 během cesty (vzlet na místě) natočení nemění.
+ */
+export function roamFacing(dir, currentYaw, viewYaw, phase) {
+  if (!phase || phase === "rest") return viewYaw;
+  if (dir < 0) return -viewYaw;
+  if (dir > 0) return viewYaw;
+  return currentYaw;
+}

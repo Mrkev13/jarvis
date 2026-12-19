@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CLIP_FOR_MOOD, IDLE_VARIANTS, ONE_SHOTS, buildClips } from "./animations.mjs";
+import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, buildClips } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { COLORS, RIG_NODES, buildDragon } from "./model.mjs";
 
@@ -53,7 +53,8 @@ test("každý výraz má vlastní klip a klipy hýbou jen existujícími uzly", 
 
 test("klipy jsou bezešvá smyčka (konec = začátek)", () => {
   const { root } = buildDragon();
-  const transitions = [ONE_SHOTS.sleepEnter, ONE_SHOTS.sleepExit]; // přechody končí v jiné póze, než začínají
+  // přechody končí v jiné póze, než začínají
+  const transitions = [ONE_SHOTS.sleepEnter, ONE_SHOTS.sleepExit, MOVES.takeOff, MOVES.land];
   for (const clip of buildClips(root).filter((c) => !transitions.includes(c.name))) {
     for (const track of clip.tracks) {
       const n = track.getValueSize();
@@ -175,6 +176,61 @@ test("usínání a probouzení navazují na Idle a Sleep, reakce na klik na Idle
   same(pose(click, click.duration), idle0, "klik končí v Idle");
 });
 
+test("pohyb po ploše: chůze a let ve smyčce, vzlet z Idle do letu a přistání zpět (MRK-188)", () => {
+  const { root } = buildDragon();
+  const clips = buildClips(root);
+  const byName = (n) => clips.find((c) => c.name === n);
+  const pose = (clip, t) => {
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    mixer.setTime(t);
+    root.updateMatrixWorld(true);
+    const out = Object.fromEntries(
+      clip.tracks.map((tr) => {
+        const [name, prop] = tr.name.split(".");
+        return [tr.name, root.getObjectByName(name)[prop].toArray()];
+      }),
+    );
+    out.body = root.getObjectByName("Body").getWorldPosition(new THREE.Vector3());
+    out.arm = root.getObjectByName("Arm_L").getWorldQuaternion(new THREE.Quaternion());
+    out.wing = root.getObjectByName("Wing_L_Hand").getWorldPosition(new THREE.Vector3());
+    mixer.stopAllAction();
+    mixer.uncacheRoot(root);
+    return out;
+  };
+  const same = (a, b, label) => {
+    for (const [k, v] of Object.entries(a)) {
+      if (!Array.isArray(v)) continue;
+      v.forEach((x, i) => assert.ok(Math.abs(x - b[k][i]) < 2e-3, `${label}: ${k}`));
+    }
+  };
+  for (const name of Object.values(MOVES)) assert.ok(byName(name)?.validate(), `chybí klip ${name}`);
+  const walk = byName(MOVES.walk);
+  const fly = byName(MOVES.fly);
+  const takeOff = byName(MOVES.takeOff);
+  const land = byName(MOVES.land);
+  // délky vzletu a přistání = TAKEOFF / LANDING v agent-core/src/roam.rs (okno mezitím stojí)
+  assert.equal(takeOff.duration, 0.7);
+  assert.equal(land.duration, 0.7);
+  const idle0 = pose(byName("Idle"), 0);
+  const fly0 = pose(fly, 0);
+  same(pose(takeOff, 0), idle0, "vzlet začíná v Idle");
+  same(pose(takeOff, takeOff.duration), fly0, "vzlet končí v letu");
+  same(pose(land, 0), fly0, "přistání začíná v letu");
+  same(pose(land, land.duration), idle0, "přistání končí v Idle");
+  // let: trup výš než v klidu a křídla mávají
+  assert.ok(fly0.body.y > idle0.body.y + 0.05, "v letu se vznáší");
+  const wingY = [0, 0.25, 0.5, 0.75].map((k) => pose(fly, fly.duration * k).wing.y);
+  assert.ok(Math.max(...wingY) - Math.min(...wingY) > 0.08, "křídla mávají");
+  // chůze: přední tlapy se střídavě hýbou
+  const a = pose(walk, walk.duration * 0.125).arm;
+  const b = pose(walk, walk.duration * 0.375).arm;
+  assert.ok(a.angleTo(b) > 0.3, "tlapy vykračují");
+});
+
 test("GLB se načte zpět s uzly i klipy", async () => {
   const { glb, clips } = await exportDragonGlb();
   assert.ok(glb.length < 1.5 * 1024 * 1024, `GLB má ${glb.length} B`);
@@ -202,7 +258,7 @@ test("záběr kamery drží celého draka po celou dobu každé akce (MRK-179)",
   const mixer = new THREE.AnimationMixer(gltf.scene);
   const all = gltf.animations.map((clip) => {
     const a = mixer.clipAction(clip);
-    if (clip.name.startsWith("Idle_") || Object.values(ONE_SHOTS).includes(clip.name)) {
+    if (clip.name.startsWith("Idle_") || [...Object.values(ONE_SHOTS), MOVES.takeOff, MOVES.land].includes(clip.name)) {
       a.setLoop(THREE.LoopOnce, 1);
       a.clampWhenFinished = true;
     }
@@ -219,13 +275,18 @@ test("záběr kamery drží celého draka po celou dobu každé akce (MRK-179)",
     dist: box.getSize(new THREE.Vector3()).length() * 2,
     dir: new THREE.Vector3(...fit.CAMERA_DIR).normalize(),
   });
-  // hustší vzorkování a všechny vrcholy: nic nesmí vyjet z plátna (NDC ±1)
-  for (const action of all) {
-    const dense = fit.collectFitPoints(THREE, { scene, mixer, model: pivot, actions: [action], step: 1, samples: 40 });
-    const [minX, maxX, minY, maxY] = fit.projectBounds(THREE, camera, dense);
-    const name = action.getClip().name;
-    assert.ok(minX >= -1 && maxX <= 1, `${name}: x ${minX.toFixed(3)}…${maxX.toFixed(3)} mimo plátno`);
-    assert.ok(minY >= -1 && maxY <= 1, `${name}: y ${minY.toFixed(3)}…${maxY.toFixed(3)} mimo plátno`);
+  // hustší vzorkování a všechny vrcholy: nic nesmí vyjet z plátna (NDC ±1). Klipy pohybu (MRK-188) i v zrcadlovém
+  // natočení – při cestě doleva se drak otočí na -VIEW_YAW.
+  const moving = all.filter((a) => Object.values(MOVES).includes(a.getClip().name));
+  for (const [yaw, list] of [[fit.VIEW_YAW, all], [-fit.VIEW_YAW, moving]]) {
+    pivot.rotation.y = yaw;
+    for (const action of list) {
+      const dense = fit.collectFitPoints(THREE, { scene, mixer, model: pivot, actions: [action], step: 1, samples: 40 });
+      const [minX, maxX, minY, maxY] = fit.projectBounds(THREE, camera, dense);
+      const name = `${action.getClip().name} (natočení ${yaw})`;
+      assert.ok(minX >= -1 && maxX <= 1, `${name}: x ${minX.toFixed(3)}…${maxX.toFixed(3)} mimo plátno`);
+      assert.ok(minY >= -1 && maxY <= 1, `${name}: y ${minY.toFixed(3)}…${maxY.toFixed(3)} mimo plátno`);
+    }
   }
 });
 
@@ -468,4 +529,13 @@ test("zpomalená klidová akce se dohraje celá – konec podle času klipu, ne 
   // změna rychlosti během akce nic nepřeskočí: konec je vždy až na konci klipu
   assert.deepEqual(behavior.mixStep(clip.duration - 0.001, clip.duration, 0.9, 0.5).done, false);
   assert.deepEqual(behavior.mixStep(clip.duration, clip.duration, 0.9, 0.5), { k: 0, done: true });
+});
+
+test("pohyb po ploše: drak se natočí směrem cesty a v klidu zpět k divákovi (MRK-188)", () => {
+  const V = 0.62;
+  assert.equal(behavior.roamFacing(-1, V, V, "walk"), -V, "doleva zrcadlově");
+  assert.equal(behavior.roamFacing(1, -V, V, "fly"), V, "doprava výchozí 3/4 pohled");
+  assert.equal(behavior.roamFacing(0, -V, V, "take_off"), -V, "vzlet na místě natočení nemění");
+  assert.equal(behavior.roamFacing(-1, -V, V, "rest"), V, "v klidu zpět");
+  assert.equal(behavior.roamFacing(undefined, -V, V, undefined), V, "neznámá fáze = klid");
 });

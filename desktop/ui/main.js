@@ -110,7 +110,29 @@ function renderMascot(v) {
   $("mascot-enabled").checked = v.mascot_enabled;
   if (!webUrlTouched) $("web-url").value = v.hub_web_url_setting || "";
   $("web-url-info").textContent = v.hub_web_url ? `Klik na Jarvise otevře ${v.hub_web_url}/ai` : "Adresa se doplní po spárování.";
+  // MRK-188: pohyb po ploše a zkratky
+  $("dragon-roam").checked = v.mascot_roam;
+  $("dragon-anchored").checked = v.mascot_anchored;
+  $("dragon-through").checked = v.mascot_click_through;
+  if (!keysTouched) {
+    $("shortcut-home").value = v.shortcut_home || "";
+    $("shortcut-hide").value = v.shortcut_hide || "";
+  }
+  const info = $("shortcut-info");
+  info.textContent = v.shortcut_error || "Zkratky fungují kdekoli ve Windows, i bez otevřeného okna. Potřebují Ctrl, Alt nebo Win.";
+  info.classList.toggle("bad-text", !!v.shortcut_error);
 }
+
+// MRK-188: uloží pohyb, ukotvení, průchozí režim a zkratky najednou (agent je zkontroluje a zaregistruje)
+let keysTouched = false;
+const saveDragon = (msg) =>
+  act(() => invoke("set_dragon", {
+    roam: $("dragon-roam").checked,
+    anchored: $("dragon-anchored").checked,
+    clickThrough: $("dragon-through").checked,
+    shortcutHome: $("shortcut-home").value,
+    shortcutHide: $("shortcut-hide").value,
+  }), msg);
 
 // MRK-191: přehled historie draka (počty z agenta, nic dalšího)
 const ANIMATION_LABELS = {
@@ -240,6 +262,13 @@ $("mascot-form").addEventListener("submit", (e) => {
   act(() => invoke("set_mascot", { enabled: $("mascot-enabled").checked, webUrl: $("web-url").value }), "Adresa uložena.")
     .then(() => { webUrlTouched = false; });
 });
+for (const id of ["dragon-roam", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
+for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });
+$("dragon-keys-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  saveDragon("Zkratky uloženy.").then(() => { keysTouched = false; });
+});
+$("dragon-home").addEventListener("click", () => act(() => invoke("dragon_home")));
 $("autostart").addEventListener("change", (e) => act(() => invoke("set_autostart", { enabled: e.target.checked })));
 $("auto-update").addEventListener("change", (e) => act(() => invoke("set_auto_update", { enabled: e.target.checked })));
 $("check-update").addEventListener("click", () => act(() => invoke("check_update_now")));
