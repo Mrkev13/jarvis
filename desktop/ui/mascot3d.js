@@ -358,6 +358,8 @@ async function start() {
   let petting = false; // hystereze hlazení: jedno pohlazení = jedna interakce (MRK-191)
   // historie interakcí (MRK-191): jen počty a názvy klipů; mascot.js je pošle agentovi
   const record = (kind, name) => jarvis.dispatchEvent(new CustomEvent("jarvis-record", { detail: { kind, name } }));
+  // MRK-189: podnět pro zvuk (dragon-sounds.js rozhodne, jestli a co zahrát) – synchronně se začátkem klipu
+  const cue = (name) => jarvis.dispatchEvent(new CustomEvent("jarvis-sound", { detail: { cue: name } }));
   let queued = null; // { name, at } – akce, která přijde hned (náhled po změně profilu, zavrtění po kliknutí)
   let mix = null; // klidová akce smíchaná s klidovou smyčkou: { action, base, start, end, weight }
   let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
@@ -382,6 +384,7 @@ async function start() {
     action.reset().setEffectiveWeight(0).play();
     mix = { action, base, weight: motionWeight(traits) }; // konec podle času klipu (mixStep), ne hodin
     record("anim", action.getClip().name);
+    if (action.getClip().name === "Idle_Yawn") cue("yawn");
     jarvis.dataset.action = action.getClip().name; // diagnostika a UI test: co drak právě dělá
   };
   const endMix = () => {
@@ -430,6 +433,7 @@ async function start() {
     const was = mood;
     mood = m;
     moodSince = t;
+    if (m === "success" && !instant && was) cue("success");
     target.setHex(moodHex(m));
     pendingEyes = null;
     if (roaming && !instant) {
@@ -456,11 +460,13 @@ async function start() {
     } else if (m === "sleep" && s.special.enter) {
       // usínání: zívne a lehne si, oči zavře až v půlce ulehání
       playOnce(s.special.enter, next, t, VARIANT_FADE);
+      cue("sleep");
       setEyes("open");
       pendingEyes = { at: t + s.special.enter.getClip().duration * 0.7, expr: "closed" };
     } else if (was === "sleep" && s.special.exit) {
       // probouzení: zvedne hlavu, posadí se, protáhne se – pak teprve postoj nového výrazu
       playOnce(s.special.exit, next, t, VARIANT_FADE);
+      cue("wake");
       setEyes(exprOf(m));
     } else {
       // postoj: prolnutí ze stávajícího klipu do klipu nového výrazu
@@ -574,7 +580,10 @@ async function start() {
     petK += ((gesture === "pet" ? 1 : 0) - petK) * ease;
     const pet = petEdge(petting, petK);
     petting = pet.petting;
-    if (pet.started) record("pet");
+    if (pet.started) {
+      record("pet");
+      cue("pet");
+    }
     const purr = 1 + 0.14 * petK * Math.sin(t * 7);
     const dim = mood === "idle" ? lifeGlow(life) : 1; // v noci tlumený reaktor (jen v klidu)
     const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.82 * sleepK) * dim * purr; // MRK-200: ve spánku reaktor skoro zhasne
@@ -768,11 +777,17 @@ async function start() {
       roaming = true;
       endMix();
       queued = null;
-      if (m.takeOff && m.fly) playOnce(m.takeOff, m.fly, t, 0.2, 0.12);
+      if (m.takeOff && m.fly) {
+        playOnce(m.takeOff, m.fly, t, 0.2, 0.12);
+        cue("take_off");
+      }
     } else if (phase === "land") {
       roaming = true;
       endMix();
-      if (m.land) playOnce(m.land, s.actions[moodOf()] || s.actions.idle, t, 0.12, 0.25);
+      if (m.land) {
+        playOnce(m.land, s.actions[moodOf()] || s.actions.idle, t, 0.12, 0.25);
+        cue("land");
+      }
     } else if (roaming) {
       // dosedl (nebo „zpět na bidýlko“ uprostřed cesty): do postoje aktuálního výrazu
       roaming = false;

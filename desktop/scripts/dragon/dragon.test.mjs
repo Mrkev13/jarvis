@@ -859,3 +859,71 @@ test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v
   assert.doesNotMatch(js, /innerHTML/, "text jen přes textContent");
   assert.match(js, /invoke\(cmd, \{ actionId: a\.id \}\)/);
 });
+
+// MRK-189: zvuky draka (ui/dragon-sounds.js) – pravidla a syntéza bez skutečného zvukového zařízení
+const sounds = await import("../../ui/dragon-sounds.js");
+
+test("zvuky: hrají jen zapnuté, ne v tichu, ve skrytém okně, přes sebe ani hned znovu (MRK-189)", () => {
+  const { decide, initialState } = sounds;
+  const on = { on: true, volume: 60, quiet: false };
+  const s0 = initialState();
+  assert.equal(decide(s0, "pet", 0, { ...on, on: false }, false, 0).why, "off");
+  assert.equal(decide(s0, "pet", 0, { ...on, volume: 0 }, false, 0).why, "off");
+  assert.equal(decide(s0, "pet", 0, null, false, 0).why, "off", "bez nastavení z agenta ticho");
+  assert.equal(decide(s0, "pet", 0, { ...on, quiet: true }, false, 0).why, "quiet");
+  assert.equal(decide(s0, "pet", 0, on, true, 0).why, "hidden");
+  assert.equal(decide(s0, "neznamy", 0, on, false, 0).why, "unknown");
+  const a = decide(s0, "pet", 10, on, false, 0);
+  assert.equal(a.play, true);
+  assert.equal(a.sound, "purr");
+  assert.ok(a.gain > 0 && a.gain <= 0.35, "nikdy hlasitě");
+  assert.equal(decide(a.state, "take_off", 10.5, on, false, 0).why, "overlap", "zvuky se nepřekrývají");
+  assert.equal(decide(a.state, "pet", 12, on, false, 0).why, "cooldown");
+  const b = decide(a.state, "pet", 18.5, on, false, 0);
+  assert.equal(b.play, true, "po prodlevě zase");
+  assert.notDeepEqual(b.variant, a.variant, "stejná varianta nikdy dvakrát po sobě");
+  assert.equal(decide(b.state, "take_off", 30, on, false, 0.99).sound, "wings");
+});
+
+test("zvuky: každý zvuk se postaví a spustí i zastaví (falešný Web Audio kontext, MRK-189)", () => {
+  const { synth, CUES, VARIANTS } = sounds;
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  const node = (extra = {}) => ({ connect: (n) => n, ...extra });
+  const started = [];
+  const stopped = [];
+  const playable = () => ({ start: (t) => started.push(t), stop: (t) => stopped.push(t) });
+  const ctx = {
+    currentTime: 1,
+    sampleRate: 8000,
+    createGain: () => node({ gain: param() }),
+    createOscillator: () => node({ frequency: param(), type: "", ...playable() }),
+    createBiquadFilter: () => node({ frequency: param(), Q: param(), type: "" }),
+    createBufferSource: () => node({ buffer: null, ...playable() }),
+    createBuffer: (_c, n) => ({ getChannelData: () => new Float32Array(n) }),
+  };
+  const all = new Set(Object.values(CUES).map((c) => c.sound));
+  assert.deepEqual([...all].sort(), Object.keys(VARIANTS).sort(), "každý podnět má varianty");
+  for (const sound of all) {
+    started.length = stopped.length = 0;
+    const v = VARIANTS[sound][0];
+    synth(ctx, node(), sound, v, 0.2);
+    assert.ok(started.length > 0, `${sound} hraje`);
+    assert.equal(stopped.length, started.length, `${sound} se sám zastaví`);
+    for (const t of stopped) assert.ok(t <= 1 + v.len + 0.1, `${sound} nehraje déle než varianta`);
+  }
+});
+
+test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vypnuto (MRK-189)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rt = await read("../../ui/mascot3d.js");
+  for (const cue of Object.keys(sounds.CUES)) assert.match(rt, new RegExp(`cue\\("${cue}"\\)`), cue);
+  assert.match(await read("../../ui/mascot.html"), /src="dragon-sounds\.js"/);
+  assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.sound = snd/);
+  const main = await read("../../src-tauri/src/main.rs");
+  assert.match(main, /set_dragon_sound,/);
+  const cfg = await read("../../agent-core/src/config.rs");
+  assert.match(cfg, /mascot_sound: false/, "zvuky jsou ve výchozím stavu vypnuté");
+  const js = await read("../../ui/dragon-sounds.js");
+  assert.doesNotMatch(js, /getUserMedia|fetch\(|new Audio\(/, "žádný mikrofon ani stahované soubory");
+});
