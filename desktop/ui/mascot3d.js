@@ -55,6 +55,7 @@ const SQUINT = { Idle_Yawn: [0.12, 0.78, 0.75], Sleep_Enter: [0.04, 0.46, 0.75],
 // klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
 const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
 const HEAD_TO_VIEWER = -0.32; // hlava se trochu otáčí k divákovi
+const GLIDE_SPEED = 0.4; // MRK-201: rychlost klipu letu při plachtění (pomalé, mělké mávnutí)
 
 const jarvis = document.getElementById("jarvis");
 const canvas = document.getElementById("jarvis3d");
@@ -704,6 +705,9 @@ async function start() {
     yawTarget = roamFacing(e.detail?.dir, s.pivot.rotation.y, VIEW_YAW, phase);
     bankTarget = reduceMotion.matches ? 0 : roamBank(phase, e.detail?.dir);
     jarvis.dataset.roam = phase || "rest";
+    // MRK-201: důvod cesty (nuda, zvědavost, únava, událost, domů) – jen pro styl / ladění
+    if (e.detail?.reason) jarvis.dataset.roamReason = e.detail.reason;
+    else delete jarvis.dataset.roamReason;
     const m = s.moves;
     const loopTo = (action) => {
       if (!action) return;
@@ -721,8 +725,10 @@ async function start() {
     if (phase === "walk") {
       roaming = true;
       loopTo(m.walk);
-    } else if (phase === "fly") {
+    } else if (phase === "fly" || phase === "glide") {
+      // MRK-201: plachtění = stejný klip letu zpomalený (křídla roztažená, mávne jen zlehka); rozjezd a brzdění mává
       roaming = true;
+      if (m.fly) m.fly.setEffectiveTimeScale(phase === "glide" ? GLIDE_SPEED : 1);
       if (current !== m.takeOff) loopTo(m.fly);
     } else if (phase === "take_off") {
       roaming = true;
