@@ -9,12 +9,17 @@ import type { Tone } from "./ui.ts";
 
 export type DiagnosticsWeek = { week: string; start: string; total: number; areas: Record<string, number> };
 export type DiagnosticsBackup = { started_at: string | null; status: string; size_bytes: number | null; duration_seconds: number | null };
+export type AiWindow = {
+  requests: number; llm_calls: number; errors: number; rate_limited: number; tokens: number;
+  latency_avg_ms: number | null; latency_p95_ms: number | null;
+};
 export type Diagnostics = {
   checked_at: string;
   health: Health;
   backups: DiagnosticsBackup[];
   activity: { weeks: DiagnosticsWeek[] };
   notifications: { open_ops_alerts: number };
+  ai?: { day: AiWindow; week: AiWindow };
 };
 
 export function areaName(area: string): string {
@@ -62,4 +67,24 @@ const BACKUP_STATUS: Record<string, { label: string; tone: Tone }> = {
 
 export function backupStatus(status: string): { label: string; tone: Tone } {
   return BACKUP_STATUS[status] ?? { label: "Neznámý stav", tone: "neutral" };
+}
+
+/** „1,2 s“ / „850 ms“ / „–“. */
+export function formatLatency(ms: number | null | undefined): string {
+  if (ms == null) return "–";
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toLocaleString("cs-CZ", { maximumFractionDigits: 1 })} s`;
+}
+
+/** Řádky AI chatu za 24 h a 7 dní: [{key, label, day, week, tone}] – tón podle chyb za 24 h. */
+export function aiRows(ai: { day: AiWindow; week: AiWindow }): { key: string; label: string; day: string; week: string; tone: Tone }[] {
+  const n = (v: number) => v.toLocaleString("cs-CZ");
+  return [
+    { key: "requests", label: "Dotazy", day: n(ai.day.requests), week: n(ai.week.requests), tone: "neutral" },
+    { key: "errors", label: "Chyby", day: n(ai.day.errors), week: n(ai.week.errors), tone: ai.day.errors ? "danger" : "success" },
+    { key: "rate_limited", label: "Limit Groq (429)", day: n(ai.day.rate_limited), week: n(ai.week.rate_limited), tone: ai.day.rate_limited ? "warning" : "neutral" },
+    { key: "latency", label: "Odezva průměr / p95", day: `${formatLatency(ai.day.latency_avg_ms)} / ${formatLatency(ai.day.latency_p95_ms)}`,
+      week: `${formatLatency(ai.week.latency_avg_ms)} / ${formatLatency(ai.week.latency_p95_ms)}`, tone: "neutral" },
+    { key: "tokens", label: "Tokeny", day: n(ai.day.tokens), week: n(ai.week.tokens), tone: "neutral" },
+  ];
 }

@@ -4645,6 +4645,8 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`diagnostika ${label}: 8 týdnů, 3 zálohy, 1 upozornění`,
       (await diag.locator("[data-diagnostics-week]").count()) === 8 && (await diag.locator("[data-diagnostics-backup]").count()) === 3
       && (await diag.locator('[data-diagnostics-ops="1"]').count()) === 1, diagText.slice(0, 200));
+    check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
+      && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
     check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
     await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });

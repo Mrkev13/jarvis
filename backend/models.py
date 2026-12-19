@@ -655,6 +655,27 @@ class AiFeedbackReport(Base):
 Index("ix_ai_feedback_reports_status", AiFeedbackReport.status)
 
 
+class AiCallMetric(Base):
+    """MRK-85: jeden požadavek na AI chat – jen čísla (latence, počty volání, tokeny, chyby) a kód trasy nástrojů.
+    Nikdy dotaz, odpověď, argumenty ani text chyby. Retence 30 dní (ai_metrics.prune, hodinový job)."""
+    __tablename__ = "ai_call_metrics"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    latency_ms = Column(Integer, nullable=False)
+    llm_calls = Column(Integer, nullable=False, default=0)
+    tool_rounds = Column(Integer, nullable=False, default=0)
+    prompt_tokens = Column(Integer, nullable=False, default=0)
+    completion_tokens = Column(Integer, nullable=False, default=0)
+    rate_limited = Column(Integer, nullable=False, default=0)  # počet odpovědí 429
+    api_errors = Column(Integer, nullable=False, default=0)    # počet jiných chyb API
+    failed = Column(Boolean, nullable=False, default=False)    # požadavek skončil výjimkou
+    route = Column(String(30), nullable=True)                  # kód trasy nástrojů (tool_router), ne text
+
+
+Index("ix_ai_call_metrics_created_at", AiCallMetric.created_at)
+
+
 class Notification(Base):
     __tablename__ = "notifications"
 

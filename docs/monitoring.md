@@ -63,7 +63,7 @@ prints, backup error/retention logging and startup exception paths can include
 raw exceptions. Audit/harden those call sites before collecting application
 stdout/stderr centrally; rotation does not sanitize them.
 
-## Diagnostics panel (MRK-85, shipped part 1)
+## Diagnostics panel (MRK-85)
 
 `GET /system/diagnostics` (`backend/diagnostics.py`, behind login – unlike `/health`) feeds the **Diagnostika** card
 on `/server` (Settings → *Systém → Diagnostika*). Read-only, numbers, states and times only:
@@ -73,14 +73,19 @@ on `/server` (Settings → *Systém → Diagnostika*). Read-only, numbers, state
   `duration_seconds` – never the file name or error text;
 - `activity.weeks` – Activity record counts per area for the last 8 weeks (Monday–Sunday, Europe/Prague), empty weeks
   included – never summaries or deltas. Finance appears only as a count, like every other area;
-- `notifications.open_ops_alerts` – count of open system alerts.
+- `notifications.open_ops_alerts` – count of open system alerts;
+- `ai.day` / `ai.week` – AI chat in the last 24 h / 7 days: requests, LLM calls, errors (request failed or API
+  error), 429s, tokens, latency average and p95. Source: table `ai_call_metrics` (migration `0046_ai_call_metrics`),
+  one row per chat request that called the LLM or failed, written by `ai.ask_ai` next to the existing
+  `log_request_summary` (`backend/ai_metrics.py`): numbers and the tool-route code only – never the question, answer,
+  tool arguments or error text. Own short session, no Activity row (telemetry, like `backup_logs`); a failed write
+  never affects the chat. Retention 30 days (hourly job).
 
 Access log: `backend/access_log.py` strips the query string from every `uvicorn.access` line (`GET /search?… 200`),
 so search terms, filters and tokens never reach the container log.
 
-Not yet (follow-up): persisted AI metrics (latency, errors, tokens) with retention and an „AI chyby za 24 h“ row –
-needs a migration after 0045; file logs with rotation are a deploy concern (Docker log driver options on the production
-branch).
+Not in the app: file logs with rotation – in Docker that is the log driver configuration on the production branch
+(`deploy/`), not backend code.
 
 ## Deferred integration and System panel contract
 

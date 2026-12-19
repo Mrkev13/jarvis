@@ -104,7 +104,7 @@ def test_endpoint(client, Session):
         r = c.get("/system/diagnostics")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     body = r.json()
-    assert set(body) == {"checked_at", "health", "backups", "activity", "notifications"}
+    assert set(body) == {"checked_at", "health", "backups", "activity", "notifications", "ai"}
     assert SECRET not in r.text
 
 

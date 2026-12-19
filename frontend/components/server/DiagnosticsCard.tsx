@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardHeader, EmptyState, ErrorState, LoadingState, StatusBadge } from "@/components/ui";
 import { apiJson, errorMessage } from "@/lib/api";
-import { backupStatus, formatBytes, weekAreas, weekBar, weekLabel, type Diagnostics } from "@/lib/diagnostics";
+import { aiRows, backupStatus, formatBytes, weekAreas, weekBar, weekLabel, type Diagnostics } from "@/lib/diagnostics";
 import { formatDateTime } from "@/lib/format";
 
 /**
@@ -36,7 +36,7 @@ export function DiagnosticsCard() {
       <CardHeader
         title="Diagnostika"
         icon="clipboard"
-        description="Jen čísla: kolik změn přibylo po týdnech, poslední zálohy a otevřená systémová upozornění. Žádný obsah záznamů."
+        description="Jen čísla: AI chat (dotazy, chyby, odezva), změny po týdnech, poslední zálohy a otevřená systémová upozornění. Žádný obsah záznamů ani dotazů."
       />
       {error && !data ? (
         <ErrorState message={error} onRetry={() => void load()} />
@@ -48,6 +48,32 @@ export function DiagnosticsCard() {
             Otevřená systémová upozornění:{" "}
             <StatusBadge tone={open ? "warning" : "success"}>{open ? String(open) : "žádná"}</StatusBadge>
           </p>
+
+          {data.ai ? (
+            <section aria-labelledby="diag-ai" data-diagnostics-ai="">
+              <h3 id="diag-ai" className="mb-2 text-sm font-semibold text-ink">AI chat</h3>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-ink-muted">
+                    <th scope="col" className="pb-1 font-normal"><span className="sr-only">Údaj</span></th>
+                    <th scope="col" className="pb-1 text-right font-normal">24 h</th>
+                    <th scope="col" className="pb-1 text-right font-normal">7 dní</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line-subtle">
+                  {aiRows(data.ai).map((r) => (
+                    <tr key={r.key} data-diagnostics-ai-row={r.key}>
+                      <th scope="row" className="py-1.5 text-left font-normal text-ink-2">{r.label}</th>
+                      <td className="py-1.5 text-right tabular-nums">
+                        {r.tone === "danger" || r.tone === "warning" ? <StatusBadge tone={r.tone}>{r.day}</StatusBadge> : r.day}
+                      </td>
+                      <td className="py-1.5 text-right tabular-nums text-ink-muted">{r.week}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ) : null}
 
           <section aria-labelledby="diag-weeks">
             <h3 id="diag-weeks" className="mb-2 text-sm font-semibold text-ink">Změny po týdnech</h3>

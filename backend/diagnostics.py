@@ -5,7 +5,8 @@
 - `health` – stejný bezpečný výstup jako veřejné `/health` (DB, migrace, plánovač, záloha, off-site);
 - `backups` – posledních 7 místních záloh: začátek, stav, velikost, trvání (bez názvu souboru a textu chyby);
 - `activity` – počty záznamů Aktivity po oblastech za posledních 8 týdnů (týdny po–ne v Europe/Prague);
-- `notifications` – počet otevřených systémových upozornění (`ops_alert`).
+- `notifications` – počet otevřených systémových upozornění (`ops_alert`);
+- `ai` – AI chat za 24 h a 7 dní: požadavky, volání LLM, chyby, 429, tokeny, latence průměr / p95 (`ai_metrics.py`).
 
 Nikdy žádný obsah záznamů (shrnutí, delta), dotazy, cesty, chyby ani data Financí – u Financí jen počet změn, jako
 u ostatních oblastí. Nic nezapisuje.
@@ -19,6 +20,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 import access_log
+import ai_metrics
 import database
 from models import ActivityLog, BackupLog, Notification
 from time_utils import local_week_bounds_utc, to_local, today_local, utc_now
@@ -78,6 +80,7 @@ def collect(db: Session, health: dict, now=None) -> dict:
         "backups": recent_backups(db),
         "activity": {"weeks": activity_weeks(db, today_local(now))},
         "notifications": {"open_ops_alerts": open_ops},
+        "ai": ai_metrics.summary(db, now),
     }
 
 

@@ -1593,6 +1593,8 @@ createServer(async (req, res) => {
       activity: { weeks: areas.map((a, i) => ({ week: `2026-W${String(51 - i).padStart(2, "0")}`, start: monday(i),
         total: Object.values(a).reduce((x, y) => x + y, 0), areas: a })) },
       notifications: { open_ops_alerts: 1 },
+      ai: { day: { requests: 23, llm_calls: 41, errors: 1, rate_limited: 0, tokens: 182400, latency_avg_ms: 1840, latency_p95_ms: 4200 },
+        week: { requests: 118, llm_calls: 205, errors: 3, rate_limited: 2, tokens: 951000, latency_avg_ms: 1710, latency_p95_ms: 3900 } },
     }, 150);
   }
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
