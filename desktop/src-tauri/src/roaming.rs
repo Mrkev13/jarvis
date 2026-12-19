@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use agent_core::hitmask;
 use agent_core::mascot::{self, Mood};
 use agent_core::roam::{Frame, Geometry, Phase, Rect, RoamInput, RoamStep};
 use agent_core::shortcuts;
@@ -195,6 +196,57 @@ pub fn toggle_anchor(shared: &Shared, app: &AppHandle) {
     let _ = shared.update_config(|c| c.mascot_anchored = anchored);
     if anchored {
         go_home(shared, app);
+    }
+}
+
+/// MRK-198: hlídání kurzoru pro průchozí kliknutí přes průhledné části okna. Blízko okna 25× za s, daleko
+/// od něj 5× za s; okno se přepne jen při změně (kurzor přejede na draka / z něj).
+const HOVER_NEAR: Duration = Duration::from_millis(40);
+const HOVER_FAR: Duration = Duration::from_millis(200);
+/// „Blízko okna“ = do tolika px od jeho okraje.
+const HOVER_MARGIN: f64 = 64.0;
+
+pub fn hover_loop(shared: Arc<Shared>, app: AppHandle) {
+    let mut ignoring: Option<bool> = None;
+    let mut tick = HOVER_FAR;
+    loop {
+        thread::sleep(tick);
+        tick = HOVER_FAR;
+        // plně průchozí režim řeší apply_click_through; skrytá postavička nic nepotřebuje
+        if lock(&shared.config).mascot_click_through || !shared.mascot_shown() {
+            ignoring = None;
+            continue;
+        }
+        let Some(w) = app.get_webview_window(MASCOT) else {
+            continue;
+        };
+        let (Ok(cursor), Ok(pos), Ok(size), Ok(scale)) = (
+            app.cursor_position(),
+            w.inner_position(),
+            w.inner_size(),
+            w.scale_factor(),
+        ) else {
+            continue;
+        };
+        let (x0, y0) = (f64::from(pos.x), f64::from(pos.y));
+        let near = cursor.x >= x0 - HOVER_MARGIN
+            && cursor.y >= y0 - HOVER_MARGIN
+            && cursor.x <= x0 + f64::from(size.width) + HOVER_MARGIN
+            && cursor.y <= y0 + f64::from(size.height) + HOVER_MARGIN;
+        if near {
+            tick = HOVER_NEAR;
+        }
+        let capture = hitmask::captures(
+            lock(&shared.hit_mask).as_ref(),
+            (cursor.x, cursor.y),
+            (pos.x, pos.y),
+            scale,
+        );
+        // mezitím mohl uživatel zapnout plně průchozí režim – ten má přednost
+        if ignoring != Some(!capture) && !lock(&shared.config).mascot_click_through {
+            let _ = w.set_ignore_cursor_events(!capture);
+            ignoring = Some(!capture);
+        }
     }
 }
 

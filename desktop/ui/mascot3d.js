@@ -273,6 +273,33 @@ async function start() {
     return;
   }
 
+  // MRK-198: průhlednost snímku pro průchozí kliknutí (mascot-hit.js); čte se hned po vykreslení, kdy je buffer
+  // ještě platný, a jen na vyžádání (2× za s) – žádné čtení z GPU v každém snímku
+  let alphaWanted = false;
+  let alphaBuf = null;
+  const gl = renderer.getContext();
+  const sendAlpha = () => {
+    alphaWanted = false;
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    if (!alphaBuf || alphaBuf.length !== width * height * 4) alphaBuf = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, alphaBuf);
+    jarvis.dispatchEvent(new CustomEvent("jarvis-alpha", { detail: { data: alphaBuf, width, height } }));
+  };
+  let alphaRaf = 0;
+  jarvis.addEventListener("jarvis-alpha-request", () => {
+    alphaWanted = true;
+    // smyčka stojí (omezený pohyb: jen klidné snímky na změnu výrazu) → žádný další draw by požadavek neobsloužil;
+    // vykreslit jednou aktuální scénu bez posunu animace a přečíst průhlednost
+    if (raf || timer || stillRaf || alphaRaf || document.hidden) return;
+    alphaRaf = requestAnimationFrame(() => {
+      alphaRaf = 0;
+      if (!alphaWanted) return;
+      renderer.render(s.scene, s.camera);
+      sendAlpha();
+    });
+  });
+
   const color = new THREE.Color(MOOD_COLORS.idle);
   const target = new THREE.Color(MOOD_COLORS.idle);
   const look = new THREE.Euler();
@@ -544,6 +571,7 @@ async function start() {
     });
 
     renderer.render(s.scene, s.camera);
+    if (alphaWanted) sendAlpha();
   };
   // smyčka se probouzí jen kvůli snímkům, které opravdu kreslí (15/8 za s v klidu/spánku), ne 60× za sekundu
   const loop = (now) => {
