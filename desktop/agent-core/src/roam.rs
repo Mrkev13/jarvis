@@ -59,6 +59,9 @@ const TIRED_COOLDOWN: f64 = 30.0 * 60.0;
 const EVENT_NEAR: f64 = 260.0;
 /// MRK-196: posezení na sousedním monitoru (s)
 const CROSS_REST: (f64, f64) = (20.0, 60.0);
+/// MRK-196: jak dlouho musí okno stát na místě mimo připojené plochy, než ho drak zachrání (s). Ruční přetažení
+/// mezi monitory nebo přes okraj plochy se hýbe, odpojený monitor ne.
+pub const RESCUE_SETTLE: f64 = 1.5;
 
 /// Pravoúhelník ve fyzických pixelech obrazovky.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -771,6 +774,8 @@ pub struct Roamer {
     /// MRK-196: měřítko DPI monitoru v minulém kroku – při přechodu na monitor s jiným DPI Windows okno samo
     /// přepočítá a posune, to není ruční přesun
     last_scale: Option<f64>,
+    /// MRK-196: poslední pozice okna, jak ji drak viděl, a od kdy se nehýbe (záchrana jen u stojícího okna)
+    still_at: Option<((i32, i32), f64)>,
 }
 
 impl Roamer {
@@ -788,6 +793,7 @@ impl Roamer {
             last_curious: None,
             last_tired: None,
             event_seen: None,
+            still_at: None,
             event_pending: None,
             last_scale: None,
         }
@@ -1105,8 +1111,21 @@ impl Roamer {
         }
 
         // MRK-196: okno zůstalo na odpojeném monitoru (nebo ho změna rozlišení vystrčila mimo plochu) → zpět na
-        // bezpečné místo, i když drak teď nesmí sám vyrazit
-        if inp.visible && !desk::on_desk(inp.pos, g, &inp.monitors) {
+        // bezpečné místo, i když drak teď nesmí sám vyrazit. Okno přes dva připojené monitory je v pořádku
+        // (`covered` = celé na sjednocení ploch) a záchrana čeká, až okno chvíli stojí: ruční přetažení přes
+        // hranici nebo okraj se hýbe a drak se uživateli nevytrhne z ruky.
+        let since = match self.still_at {
+            Some((p, t)) if p == inp.pos => t,
+            _ => {
+                self.still_at = Some((inp.pos, inp.now));
+                inp.now
+            }
+        };
+        if inp.visible
+            && !inp.monitors.is_empty()
+            && !desk::covered(inp.pos, g, &inp.monitors)
+            && inp.now - since >= RESCUE_SETTLE
+        {
             let home = self.go_home(inp.perch, g, &inp.monitors);
             if home != inp.pos {
                 return RoamStep::Stop {
@@ -2192,17 +2211,54 @@ mod tests {
         inp.may_start = false; // i když teď nesmí sám vyrazit
         assert_eq!(
             r.step(&inp),
+            RoamStep::Still,
+            "nejdřív chvíli počká, jestli to není přetahování"
+        );
+        inp.now = RESCUE_SETTLE;
+        assert_eq!(
+            r.step(&inp),
             RoamStep::Stop {
                 pos: (1920 - 170, 782),
                 grabbed: false
             }
         );
         // bidýlko z odpojeného monitoru neblokuje další výlety: start je tam, kde drak opravdu je
-        let mut inp = input(1.0, (1750, 782));
+        let mut inp = input(RESCUE_SETTLE + 1.0, (1750, 782));
         inp.perch = Some(perch);
         inp.monitors = only.to_vec();
         r.trip_now();
         assert!(matches!(r.step(&inp), RoamStep::Move(_)));
+    }
+
+    #[test]
+    fn manual_drag_across_monitor_border_is_not_a_rescue() {
+        // Codex P2 (#215): okno přes hranici dvou připojených monitorů (stejné DPI) není „mimo plochu“
+        let ms = [mon(0, 0, 1920, 1032, 1.0), mon(1920, 0, 1920, 1032, 1.0)];
+        let mut r = Roamer::new(5);
+        for (i, x) in [1700, 1780, 1850, 1850, 1850].into_iter().enumerate() {
+            let mut inp = input(i as f64, (x, 400));
+            inp.perch = Some((1700, 782));
+            inp.monitors = ms.to_vec();
+            inp.may_start = false;
+            assert!(
+                !matches!(r.step(&inp), RoamStep::Stop { grabbed: false, .. }),
+                "krok {i}: drak se nevrací na bidýlko"
+            );
+        }
+        // přes okraj plochy (mimo všechny monitory): dokud se hýbe, nic; až stojí, záchrana
+        let mut r = Roamer::new(6);
+        let mut out = input(0.0, (3800, 400));
+        out.monitors = ms.to_vec();
+        out.may_start = false;
+        assert_eq!(r.step(&out), RoamStep::Still);
+        out.pos = (3820, 400);
+        out.now = 1.0;
+        assert_eq!(r.step(&out), RoamStep::Still, "pořád se táhne");
+        out.now = 1.0 + RESCUE_SETTLE;
+        assert!(matches!(
+            r.step(&out),
+            RoamStep::Stop { grabbed: false, .. }
+        ));
     }
 
     #[test]
