@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use agent_core::desk::Monitor;
 use agent_core::hitmask;
 use agent_core::life::Daypart;
 use agent_core::mascot::{self, Mood};
@@ -60,6 +61,26 @@ pub fn geometry(w: &WebviewWindow) -> Option<Geometry> {
         size: (size.width as i32, size.height as i32),
         scale: monitor.scale_factor(),
     })
+}
+
+/// MRK-196: všechny připojené monitory – pracovní plochy a DPI (jeden levný dotaz na systém).
+pub fn monitors(w: &WebviewWindow) -> Vec<Monitor> {
+    w.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let a = m.work_area();
+            Monitor {
+                area: Rect {
+                    x: a.position.x,
+                    y: a.position.y,
+                    w: a.size.width as i32,
+                    h: a.size.height as i32,
+                },
+                scale: m.scale_factor(),
+            }
+        })
+        .collect()
 }
 
 fn emit(app: &AppHandle, frame: &Frame, reason: Option<Reason>) {
@@ -147,6 +168,7 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
                 event: st.notice.as_ref().map(|n| n.at),
             }
         };
+        let monitors = monitors(&w);
         let input = RoamInput {
             now,
             pos: (pos.x, pos.y),
@@ -158,6 +180,7 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             windows,
             seat_rect: seat.and_then(system::window_rect),
             drives,
+            monitors,
         };
         let (step, reason) = {
             let mut r = lock(&shared.roam);
@@ -195,7 +218,7 @@ pub fn go_home(shared: &Shared, app: &AppHandle) {
         return;
     };
     let perch = lock(&shared.config).mascot_pos;
-    let home = lock(&shared.roam).go_home(perch, &g);
+    let home = lock(&shared.roam).go_home(perch, &g, &monitors(&w));
     let _ = w.set_position(PhysicalPosition::new(home.0, home.1));
     emit_rest(app);
     // bidýlko mimo dostupné monitory (odpojený monitor) → nové bezpečné místo se uloží
