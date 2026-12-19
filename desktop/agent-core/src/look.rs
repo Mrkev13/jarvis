@@ -100,3 +100,65 @@ mod tests {
         assert_eq!(cfg.mascot_reactor, "cyan");
     }
 }
+
+/// MRK-189: výchozí hlasitost zvuků draka (%), rozsah 0–100.
+pub fn default_volume() -> u8 {
+    60
+}
+
+pub fn default_true() -> bool {
+    true
+}
+
+pub fn validate_volume(volume: u8) -> Result<u8, String> {
+    if volume <= 100 {
+        Ok(volume)
+    } else {
+        Err("Hlasitost musí být 0–100 %.".into())
+    }
+}
+
+/// MRK-189: co postavička ví o zvucích – zapnuto, hlasitost a jestli má být zrovna ticho.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Default)]
+pub struct Sound {
+    pub on: bool,
+    pub volume: u8,
+    pub quiet: bool,
+}
+
+/// Ticho: zvuky vypnuté nebo nulová hlasitost; s volbou „potichu“ i v noci a když Windows nechce rušit
+/// (celá obrazovka, prezentace, Nerušit).
+pub fn sound(on: bool, volume: u8, quiet_option: bool, night: bool, do_not_disturb: bool) -> Sound {
+    Sound {
+        on: on && volume > 0,
+        volume: volume.min(100),
+        quiet: quiet_option && (night || do_not_disturb),
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::*;
+
+    #[test]
+    fn sound_is_opt_in_and_quiet_at_night_or_do_not_disturb() {
+        assert_eq!(validate_volume(100), Ok(100));
+        assert!(validate_volume(101).is_err());
+        assert!(!sound(false, 60, true, false, false).on, "výchozí vypnuto");
+        assert!(
+            !sound(true, 0, true, false, false).on,
+            "nulová hlasitost = vypnuto"
+        );
+        let s = sound(true, 60, true, false, false);
+        assert_eq!((s.on, s.volume, s.quiet), (true, 60, false));
+        assert!(sound(true, 60, true, true, false).quiet, "noc");
+        assert!(
+            sound(true, 60, true, false, true).quiet,
+            "Nerušit / celá obrazovka"
+        );
+        assert!(
+            !sound(true, 60, false, true, true).quiet,
+            "bez volby ticha hraje i v noci"
+        );
+    }
+}

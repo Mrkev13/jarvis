@@ -106,6 +106,7 @@ function renderReplays(v) {
 
 // MRK-17: postavička na ploše
 let webUrlTouched = false;
+let volumeTouched = false; // MRK-189: rozpohybovaný posuvník hlasitosti nepřepisovat obnovou
 function renderMascot(v) {
   $("mascot-enabled").checked = v.mascot_enabled;
   if (!webUrlTouched) $("web-url").value = v.hub_web_url_setting || "";
@@ -121,6 +122,11 @@ function renderMascot(v) {
   $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
   $("dragon-size").value = String(v.mascot_size || 120); // MRK-205
   $("dragon-power").value = v.mascot_power || "smooth";
+  $("dragon-sound").checked = !!v.mascot_sound; // MRK-189
+  if (!volumeTouched) $("dragon-volume").value = String(v.mascot_volume ?? 60);
+  $("dragon-volume-value").textContent = `${$("dragon-volume").value} %`;
+  $("dragon-sound-quiet").checked = v.mascot_sound_quiet !== false;
+  $("dragon-volume").disabled = $("dragon-sound-quiet").disabled = !v.mascot_sound;
   if (!keysTouched) {
     $("shortcut-home").value = v.shortcut_home || "";
     $("shortcut-hide").value = v.shortcut_hide || "";
@@ -281,6 +287,23 @@ const saveDisplay = (msg) =>
   act(() => invoke("set_dragon_display", { size: Number($("dragon-size").value), power: $("dragon-power").value }), msg);
 $("dragon-size").addEventListener("change", () => saveDisplay("Velikost draka uložena."));
 $("dragon-power").addEventListener("change", () => saveDisplay("Režim výkonu uložen."));
+// MRK-189: zvuky draka; posuvník ukazuje hodnotu hned, ukládá se až po puštění
+const saveSound = (msg) =>
+  act(() => invoke("set_dragon_sound", {
+    on: $("dragon-sound").checked,
+    volume: Number($("dragon-volume").value),
+    quiet: $("dragon-sound-quiet").checked,
+  }), msg);
+$("dragon-sound").addEventListener("change", () => saveSound("Zvuky draka uloženy."));
+$("dragon-sound-quiet").addEventListener("change", () => saveSound("Ztlumení uloženo."));
+$("dragon-volume").addEventListener("input", () => {
+  volumeTouched = true;
+  $("dragon-volume-value").textContent = `${$("dragon-volume").value} %`;
+});
+$("dragon-volume").addEventListener("change", () => {
+  volumeTouched = false; // ukládá se právě zobrazená hodnota, obnova ji smí zase nastavit
+  saveSound("Hlasitost uložena.");
+});
 // MRK-205: měření výkonu – tabulka podle stavu draka, kopírování jako Markdown
 let perfMarkdown = "";
 const fmt = (x) => (x === null || x === undefined ? "–" : String(x).replace(".", ","));

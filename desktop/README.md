@@ -153,6 +153,20 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 |---|---|---|---|---|---|
 | (zatím neměřeno) | | | | | první měření po nasazení MRK-205 |
 
+### Zvuky draka (MRK-189)
+
+- **Výchozí vypnuto.** Zapíná se v okně → Jarvis na ploše → Zvuky; tam je i hlasitost (0–100 %, výchozí 60 %).
+- Drak je neverbální: mechanické předení při pohlazení, zívnutí při usínání, krátké probuzení, máchnutí křídel
+  při vzletu, tlumené dosednutí a cvrnknutí radosti po úspěchu. Každý zvuk má 2–3 varianty a stejná nezazní
+  dvakrát po sobě.
+- Zvuky spouští přímo runtime klipů (`mascot3d.js`, událost `jarvis-sound`), takže sedí s animací a nemají vlastní
+  plánovač. `ui/dragon-sounds.js` rozhoduje: nikdy přes sebe, každý podnět má prodlevu (předení 8 s, zívnutí 20 s,
+  křídla 3 s…), ve skrytém okně nic.
+- **Ztlumit v noci a v Nerušit** (výchozí zapnuto): v noci (podle denní doby draka) a když Windows nepřijímá
+  oznámení (Nerušit / Focus assist, hra nebo prezentace přes celou obrazovku) je drak potichu.
+- Zvuky se syntetizují za běhu přes Web Audio (vlastní kód) – žádné stažené soubory, licence třetích stran ani
+  mikrofon. Bez zvukového zařízení drak tiše žije dál. Hlasitost je shora omezená, aby drak nikdy nepřehlušil hru.
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).

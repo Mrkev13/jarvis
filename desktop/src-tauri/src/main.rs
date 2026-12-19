@@ -620,6 +620,9 @@ struct View {
     /// MRK-205
     mascot_size: u16,
     mascot_power: String,
+    mascot_sound: bool,
+    mascot_volume: u8,
+    mascot_sound_quiet: bool,
 }
 
 #[tauri::command]
@@ -651,6 +654,9 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_reactor: cfg.mascot_reactor.clone(),
         mascot_size: cfg.mascot_size,
         mascot_power: cfg.mascot_power.clone(),
+        mascot_sound: cfg.mascot_sound,
+        mascot_volume: cfg.mascot_volume,
+        mascot_sound_quiet: cfg.mascot_sound_quiet,
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -732,9 +738,14 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor, power) = {
+    let (paused, reactor, power, sound) = {
         let c = lock(&shared.config);
-        (c.paused, c.mascot_reactor.clone(), c.mascot_power.clone())
+        (
+            c.paused,
+            c.mascot_reactor.clone(),
+            c.mascot_power.clone(),
+            (c.mascot_sound, c.mascot_volume, c.mascot_sound_quiet),
+        )
     };
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -743,6 +754,16 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
     view.reactor = reactor;
     view.power = power;
+    // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
+    let (on, volume, quiet) = sound;
+    let night = view.life.daypart == agent_core::life::Daypart::Night;
+    view.sound = look::sound(
+        on,
+        volume,
+        quiet,
+        night,
+        on && quiet && system::do_not_disturb(),
+    );
     view
 }
 
@@ -897,6 +918,23 @@ fn set_dragon_display(
     if size != old {
         roaming::resize_mascot(&shared, &app, true);
     }
+    Ok(())
+}
+
+/// MRK-189: zvuky draka – zapnutí, hlasitost (0–100) a ticho v noci / při Nerušit.
+#[tauri::command]
+fn set_dragon_sound(
+    shared: State<'_, Arc<Shared>>,
+    on: bool,
+    volume: u8,
+    quiet: bool,
+) -> Result<(), String> {
+    let volume = look::validate_volume(volume)?;
+    shared.update_config(|c| {
+        c.mascot_sound = on;
+        c.mascot_volume = volume;
+        c.mascot_sound_quiet = quiet;
+    })?;
     Ok(())
 }
 
@@ -1260,6 +1298,7 @@ fn main() {
             check_update_now,
             dragon_record,
             notice_action,
+            set_dragon_sound,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,
