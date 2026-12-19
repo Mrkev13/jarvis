@@ -5,6 +5,7 @@
 //! Token zařízení je jen ve Správci pověření Windows, nastavení v %APPDATA%.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dragon_menu;
 mod roaming;
 mod system;
 
@@ -748,10 +749,15 @@ fn reset_dragon_history(shared: State<'_, Arc<Shared>>) -> Result<(), String> {
 /// MRK-17: klik na postavičku – chat s Jarvisem v Hubu ve výchozím prohlížeči; bez adresy otevře nastavení.
 #[tauri::command]
 fn open_hub(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    open_hub_now(&app, &shared)
+}
+
+/// Chat Hubu v prohlížeči; bez nastavené adresy Hubu okno aplikace (MRK-202: i z rychlého menu draka).
+fn open_hub_now(app: &AppHandle, shared: &Shared) -> Result<(), String> {
     match lock(&shared.config).web_url() {
         Some(url) => system::open_url(&format!("{url}/ai")),
         None => {
-            show_window(&app);
+            show_window(app);
             Ok(())
         }
     }
@@ -806,6 +812,15 @@ fn set_dragon(
     let res = roaming::register_shortcuts(&shared, &app);
     *lock(&shared.shortcut_error) = res.clone().err();
     res
+}
+
+/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
+#[tauri::command]
+fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let w = app
+        .get_webview_window(MASCOT)
+        .ok_or_else(|| "postavička není".to_string())?;
+    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
 }
 
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
@@ -983,12 +998,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     lock(&shared.timer).cancel();
                     lock(&shared.state).pending_power = None;
                 }
-                // nouzové skrytí / obnovení: hned, i uprostřed přeletu
-                "mascot" => roaming::toggle_hidden(&shared, app),
-                "dragon_home" => roaming::go_home(&shared, app),
-                "dragon_anchor" => roaming::toggle_anchor(&shared, app),
-                "dragon_through" => roaming::toggle_click_through(&shared, app),
                 "quit" => app.exit(0),
+                // ovládání draka sdílí s rychlým menu (MRK-202); položky rychlého menu mají vlastní handler
+                id if !id.starts_with("pop_") => {
+                    if let Some(action) = dragon_menu::parse(id) {
+                        dragon_menu::run(app, action);
+                    }
+                }
                 _ => {}
             }
         })
@@ -1097,12 +1113,17 @@ fn main() {
             reset_dragon_history,
             set_dragon,
             dragon_home,
-            set_reduced_motion
+            set_reduced_motion,
+            dragon_menu
         ])
         .setup(move |app| {
             build_tray(app.handle())?;
             if let Some(w) = app.get_webview_window(MASCOT) {
                 place_mascot(&w, lock(&shared.config).mascot_pos);
+                // MRK-202: položky rychlého menu draka
+                w.on_menu_event(|window, event| {
+                    dragon_menu::on_popup_event(window.app_handle(), event.id().as_ref())
+                });
             }
             // MRK-188: průchozí režim a globální zkratky (konflikt s jinou aplikací ukáže okno nastavení)
             roaming::apply_click_through(&shared, app.handle());

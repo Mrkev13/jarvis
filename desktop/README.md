@@ -88,6 +88,9 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   uprostřed letu. Bidýlko na odpojeném monitoru se nahradí nejbližším bezpečným místem na dostupné ploše.
 - **Nouzové skrytí:** menu v liště nebo zkratka (výchozí `Ctrl+Alt+Shift+J`) draka hned schová, stejná zkratka ho
   vrátí.
+- **Rychlé menu** (MRK-202): pravé tlačítko na drakovi (nebo klávesa Menu / Shift+F10, když má drak fokus) –
+  zpět na bidýlko, ukotvit, průchozí pro myš, skrýt draka, otevřít Hub, nastavení draka. Stejné akce jako v liště.
+  V plně průchozím režimu drak pravé tlačítko nedostane, menu je pak jen v liště.
 - **Ukotvení** (menu v liště, okno) dočasně vypne procházky. **Průchozí pro myš** (menu v liště, okno): drak
   nezachytává klik ani tažení, kliky jdou do okna pod ním. Zpátky jde jen z lišty nebo okna.
 - Zkratky nastavíš v okně (prázdné = vypnuto). Potřebují Ctrl, Alt nebo Win. Když zkratku používá jiná aplikace,
