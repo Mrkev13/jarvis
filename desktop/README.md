@@ -90,6 +90,10 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   vrátí.
 - **Ukotvení** (menu v liště, okno) dočasně vypne procházky. **Průchozí pro myš** (menu v liště, okno): drak
   nezachytává klik ani tažení, kliky jdou do okna pod ním. Zpátky jde jen z lišty nebo okna.
+- **Průchozí kliknutí** (MRK-198): průhledné části okna postavičky kliky nezachytávají – jdou do okna pod ní.
+  Kliknout, pohladit a přetáhnout jde jen draka (a bublinu). Postavička 2× za s pošle hrubou masku (buňky 6 px)
+  podle průhlednosti posledního snímku; agent podle polohy kurzoru přepíná průchodnost okna (blízko okna 25× za s,
+  jinak 5× za s). Bez WebGL je drakem celé tlačítko. Nad průhlednými místy drak nevidí kurzor (nesleduje ho hlavou).
 - Zkratky nastavíš v okně (prázdné = vypnuto). Potřebují Ctrl, Alt nebo Win. Když zkratku používá jiná aplikace,
   okno to napíše.
 - Drak nečte obsah oken ani obrazovky – jen rozměry pracovní plochy monitoru. Během cesty se okno posouvá 30×
