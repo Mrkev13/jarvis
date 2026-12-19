@@ -71,6 +71,11 @@ jarvis.addEventListener("pointerup", () => {
   down = null;
   if (wasClick) poke();
 });
+// MRK-202: rychlé menu draka (pravé tlačítko, klávesa Menu / Shift+F10); jinde v okně žádné menu WebView
+document.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  if (e.target instanceof Node && jarvis.contains(e.target)) invoke("dragon_menu").catch(() => {});
+});
 jarvis.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
