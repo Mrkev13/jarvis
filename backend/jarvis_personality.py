@@ -1,7 +1,7 @@
 """MRK-184: osobnost Jarvise – jeden profil pro celého asistenta (drak na PC, později chat a hlas).
 
 Profil = šest vlastností 0–100 %. Mění jen *styl projevu* (animace, četnost a tón bublin). Nikdy fakta, bezpečnost,
-oprávnění ani rozhodovací pravomoci AI – proto se do AI zatím vůbec neposílá (napojení chatu = MRK-187) a žádný
+oprávnění ani rozhodovací pravomoci AI – do chatu jde jen jako krátký blok STYLE (`jarvis_chat_style.py`, MRK-187) a žádný
 kód nesmí podle profilu měnit, co Jarvis smí nebo co hlásí jako kritické.
 
 Uložení: tabulka `jarvis_settings` (klíč → ověřený JSON), klíč `personality`. Bez řádku = výchozí profil, takže

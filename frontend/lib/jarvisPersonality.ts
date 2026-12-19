@@ -1,6 +1,6 @@
 /**
  * MRK-184: osobnost Jarvise (GET/PUT/DELETE /jarvis/personality). Jeden profil pro celého asistenta – drak na PC
- * teď, chat a hlas později. Mění jen styl projevu, nikdy fakta, oprávnění ani bezpečnost. Hodnoty 0–100 %;
+ * a chat (hravost, sarkasmus, upovídanost – MRK-187), hlas později. Mění jen styl projevu, nikdy fakta, oprávnění ani bezpečnost. Hodnoty 0–100 %;
  * výchozí hodnoty, popisy a hotové profily posílá backend (jediný zdroj pravdy), tady jsou jen čisté helpery.
  */
 

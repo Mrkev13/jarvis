@@ -3560,16 +3560,20 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await item.getByRole("button", { name: "get_recent_activity" }).click();
   // Závod z review/CI: PATCH na serveru proběhne, ale odpověď podržíme, dokud se nenačte záložka „Převedeno na test“.
   // Pozdě doručené uložení pak nesmí přepsat nově načtený výpis (dřív položka zmizela a ukázal se prázdný stav).
-  let releasePatch;
+  let releasePatch, patchApplied;
   const held = new Promise((resolve) => (releasePatch = resolve));
+  // MRK-192: záložku přepnout až po zápisu na serveru – jinak GET výpisu občas předběhne PATCH (flaky v CI)
+  const applied = new Promise((resolve) => (patchApplied = resolve));
   const patchRoute = /:8000\/ai\/feedback\/\d+$/;
   await page.route(patchRoute, async (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
     const response = await route.fetch();
+    patchApplied();
     await held;
     await route.fulfill({ response });
   });
   await toTest.click();
+  await Promise.race([applied, page.waitForTimeout(4000)]);
   await page.getByRole("tab", { name: /Převedeno na test/ }).click();
   const tested = page.getByRole("list", { name: "Nahlášené odpovědi" }).locator("li").filter({ hasText: `(${label})` }).first();
   const shownBeforeSave = await eventually(() => tested.isVisible(), 4000);
