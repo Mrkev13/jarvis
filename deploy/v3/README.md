@@ -246,3 +246,43 @@ Install like the other files: `lib/prune-snapshots-v3.sh` → `/usr/local/lib/st
 `mrk108/prune-snapshots.py` → `/usr/local/lib/standa-hub/mrk108/` (root 0644), `40-prune.conf` →
 `/etc/systemd/system/standa-hub-auto-update.service.d/` + `systemctl daemon-reload`. Tests:
 `backend/tests/test_deploy_prune_v3.py`.
+
+## Server watchdog (MRK-162)
+
+`lib/watchdog-v3.py` runs every minute as root (`systemd/standa-hub-watchdog.timer` → `standa-hub-watchdog.service`,
+`python3 -I`, standard library only). It never touches the Hub containers, git or the deployment lock:
+
+- **Network** (ping `1.1.1.1` / `9.9.9.9`): offline longer than 5 minutes → one repair step every 5 minutes, at most 6
+  per outage, alternating `wifi_reconfigure` (`iw dev <wifi> set power_save off` + `networkctl reconfigure <wifi>`;
+  Wi-Fi power saving caused the outage of 7 December 2026) and `netplan apply`. After the network comes back it records
+  `network_restored` (minutes offline, which step helped or `self`).
+- **Hub**: backend `/health` (healthy, DB reachable, migrations current) and frontend `/login` on 127.0.0.1. Only
+  observed; an outage longer than 5 minutes (longer than a deploy restart) records `hub_restored` when it ends.
+- **Disk** (`/srv`, percent) and **local backup** (newest `backups/runs/backup_*.json`: `ok` / `failed` / `stale`
+  > 26 h / `missing`).
+
+It writes `/srv/standa-hub-data/backups/ops/watchdog-status.json` (root, 0644; the backend sees it as
+`/data/backups/ops/watchdog-status.json`, no compose change) with only fixed codes, numbers and ISO times – no
+hostname, configured IP, SSID or command output – and its own state to `/var/lib/standa-hub/watchdog/state.json`
+(0600). The last 10 events (max. 7 days) stay in the file, so an outage of the network is reported by the Hub once it
+is back online (`backend/server_watchdog.py` on `main` → Hub notification + push). The journal gets one line
+`WATCHDOG NET_… | HUB_… | disk=…% backup=…`; any error prints only `WATCHDOG_ERROR <type>` and exits 0.
+
+Install (once; nothing in the Hub changes, no maintenance lock needed):
+
+```bash
+L=/usr/local/lib/standa-hub; R=origin/mrk-101-ubuntu-production; G=/home/standa/projects/jarvis-mrk101; T=$(mktemp -d)
+git -C $G fetch -q origin mrk-101-ubuntu-production
+git -C $G show $R:deploy/v3/lib/watchdog-v3.py > $T/w.py
+git -C $G show $R:deploy/v3/systemd/standa-hub-watchdog.service > $T/w.service
+git -C $G show $R:deploy/v3/systemd/standa-hub-watchdog.timer > $T/w.timer
+sudo install -o root -g root -m 755 $T/w.py $L/watchdog-v3.py
+sudo install -o root -g root -m 644 $T/w.service /etc/systemd/system/standa-hub-watchdog.service
+sudo install -o root -g root -m 644 $T/w.timer /etc/systemd/system/standa-hub-watchdog.timer
+rm -rf $T; sudo systemctl daemon-reload && sudo systemctl enable --now standa-hub-watchdog.timer
+sleep 150; journalctl -u standa-hub-watchdog.service -n 3 --no-pager -o cat
+```
+
+Expected last line: `WATCHDOG NET_OK | HUB_OK | disk=…% backup=ok`. Stop it with
+`sudo systemctl disable --now standa-hub-watchdog.timer`. Tests: `backend/tests/test_watchdog_v3.py` (fake `ping`,
+`networkctl`, `netplan`, `iw`, a local HTTP server, fake time).
