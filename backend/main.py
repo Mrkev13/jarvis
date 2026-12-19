@@ -306,6 +306,10 @@ from jarvis_personality import router as jarvis_personality_router  # MRK-184: o
 app.include_router(jarvis_personality_router)
 from watch_router import router as watch_router  # noqa: E402  MRK-170: Proactive Engine (pravidla, odložení)
 app.include_router(watch_router)
+from ai_feedback import router as ai_feedback_router, trace_json  # noqa: E402  MRK-168: nahlášení špatné odpovědi
+app.include_router(ai_feedback_router)
+from diagnostics import router as diagnostics_router  # noqa: E402  MRK-85: Systém → Diagnostika (jen čísla)
+app.include_router(diagnostics_router)
 
 # MRK-21: REST modulů z `ModuleIntegrations.routers` (modules/<id>/router.py). Globální dependencies výše (auth,
 # brána vypnutého modulu) platí i pro ně – nový modul do main.py nic nepřidává.
@@ -418,6 +422,7 @@ class MemoryRequest(BaseModel):
     active: bool = True
     kind: str | None = None  # MRK-84: fact | temporary | decision
     expires_at: datetime | None = None  # naive UTC; temporary vyžaduje
+    status: str | None = None  # MRK-111: considered | confirmed | cancelled (výchozí confirmed)
 
 
 class MemoryUpdateRequest(BaseModel):
@@ -426,6 +431,7 @@ class MemoryUpdateRequest(BaseModel):
     content: str | None = None
     importance: int | None = None
     active: bool | None = None
+    status: str | None = None  # MRK-111: ruční změna stavu (considered | confirmed | cancelled), s auditem
 
 
 class ConversationCreateRequest(BaseModel):
@@ -639,6 +645,7 @@ def chat(request: ChatRequest):
                     if a.get("reason"):
                         answer_lines.append(f"   → {a['reason']}")
             answer_text = "\n".join(answer_lines).strip()
+            message_id = None
             if conversation_id is not None and answer_text:
                 save_db = SessionLocal()
                 try:
@@ -648,17 +655,21 @@ def chat(request: ChatRequest):
                         .first()
                     )
                     if conv:
-                        save_db.add(Message(
+                        saved = Message(
                             conversation_id=conversation_id,
                             role="assistant",
                             content=answer_text,
-                        ))
+                            ai_trace=trace_json({"v": 1, "path": "planner", "card_type": card_type}),
+                        )
+                        save_db.add(saved)
                         conv.updated_at = datetime.utcnow()
                         save_db.commit()
+                        message_id = saved.id
                 finally:
                     save_db.close()
             return {
                 "answer": answer_text,
+                "message_id": message_id,
                 "pending_actions": [],
                 "planner_result": {
                     "card_type": card_type,
@@ -681,6 +692,8 @@ def chat(request: ChatRequest):
     try:
         # A4: jen LLM cesta (planner fast-path výše historii nepotřebuje → žádné zbytečné shrnutí).
         result = ask_ai(_history_for_ai(conversation_id, messages_for_ai))
+        # MRK-168: souhrn rozhodnutí se uloží k odpovědi (pro nahlášení), klientovi se neposílá
+        trace = result.pop("trace", None) if isinstance(result, dict) else None
         if conversation_id is not None and isinstance(result, dict) and "answer" in result:
             db = SessionLocal()
             try:
@@ -690,15 +703,16 @@ def chat(request: ChatRequest):
                     .first()
                 )
                 if conv:
-                    db.add(
-                        Message(
-                            conversation_id=conversation_id,
-                            role="assistant",
-                            content=str(result.get("answer") or ""),
-                        )
+                    saved = Message(
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=str(result.get("answer") or ""),
+                        ai_trace=trace_json(trace),
                     )
+                    db.add(saved)
                     conv.updated_at = datetime.utcnow()
                     db.commit()
+                    result["message_id"] = saved.id
             finally:
                 db.close()
         return result
@@ -894,6 +908,11 @@ def list_messages(conversation_id: int):
             .order_by(Message.created_at.asc(), Message.id.asc())
             .all()
         )
+        # MRK-168: které odpovědi už jsou nahlášené (tlačítko „Špatná odpověď“ pak ukáže stav)
+        from models import AiFeedbackReport
+        ids = [m.id for m in items]
+        reported = {mid for mid, in db.query(AiFeedbackReport.message_id)
+                    .filter(AiFeedbackReport.message_id.in_(ids)).all()} if ids else set()
         return [
             {
                 "id": m.id,
@@ -901,6 +920,7 @@ def list_messages(conversation_id: int):
                 "role": m.role,
                 "content": m.content,
                 "created_at": m.created_at,
+                "reported": m.id in reported,
             }
             for m in items
         ]
@@ -1469,12 +1489,12 @@ def add_finance_transaction(request: FinanceTransactionRequest):
         db.close()
 
 @app.get("/finance/transactions")
-def finance_transactions():
+def finance_transactions(import_id: int | None = None):
     from modules.finance import service as finance_service
 
     db = SessionLocal()
     try:
-        return finance_service.list_transactions(db)  # bez zrušených řádků (MRK-61)
+        return finance_service.list_transactions(db, import_id=import_id)  # bez zrušených řádků (MRK-61)
     finally:
         db.close()
 
@@ -1943,21 +1963,8 @@ def memories_list(
             Memory.id.desc(),
         ).all()
 
-        return [
-            {
-                "id": it.id,
-                "area": it.area,
-                "category": it.category,
-                "content": it.content,
-                "importance": it.importance,
-                "active": it.active,
-                "kind": it.kind or "fact",
-                "expires_at": it.expires_at.isoformat() if it.expires_at else None,
-                "created_at": it.created_at.isoformat() if it.created_at else None,
-                "updated_at": it.updated_at.isoformat() if it.updated_at else None,
-            }
-            for it in items
-        ]
+        import memory_service
+        return memory_service.public_dicts(db, items)  # MRK-111: + stav, zdroj, nahrazená / nahrazující
     finally:
         db.close()
 
@@ -1978,6 +1985,8 @@ def add_memory(request: MemoryRequest):
             active=request.active,
             kind=request.kind,
             expires_at=expires,
+            status=request.status,
+            source="manual",
         )
     except memory_service.MemoryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -2981,6 +2990,8 @@ def delete_school_exam(item_id: int):
             delta=delta_dict(item, None, ["title", "exam_type", "exam_date", "status", "notes", "subject_id"]),
             user_context="manual"
         )
+        from modules.school import exam_prep  # MRK-172: příprava + zrušení jejích aktivních připomínek
+        exam_prep.delete_prep(db, item.id, exam_title=item.title)
 
         db.delete(item)
         db.commit()
@@ -3063,6 +3074,13 @@ def update_memory(item_id: int, request: MemoryUpdateRequest):
             item.importance = max(1, min(10, int(request.importance)))
         if request.active is not None:
             item.active = bool(request.active)
+        if request.status is not None:
+            import memory_service
+            try:  # MRK-111: událost + Aktivita ve stejné transakci jako zbytek úpravy
+                memory_service.set_status(db, item, request.status, user_context="manual")
+            except memory_service.MemoryError as exc:
+                db.rollback()
+                raise HTTPException(status_code=422, detail=str(exc)) from None
 
         changed_fields = []
         for f in ["area", "category", "content", "importance", "active"]:
@@ -3101,6 +3119,7 @@ def update_memory(item_id: int, request: MemoryUpdateRequest):
             "content": item.content,
             "importance": item.importance,
             "active": item.active,
+            "memory_status": item.status,  # "status" = výsledek volání (ok)
             "created_at": item.created_at.isoformat() if item.created_at else None,
             "updated_at": item.updated_at.isoformat() if item.updated_at else None,
         }

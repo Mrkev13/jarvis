@@ -6,6 +6,7 @@ import type { ActionOutcome } from "@/hooks/useAiChat";
 import type { ChatMessage } from "@/lib/aiChat";
 import type { PendingAction } from "@/lib/pendingActions";
 import { ActionOutcomeCard } from "./ActionOutcomeCard";
+import type { ReportAnswer } from "./AnswerFeedback";
 import { EmptyConversation } from "./EmptyConversation";
 import { MessageItem, ThinkingIndicator, type MessageTts } from "./MessageItem";
 import { PendingActionCard } from "./PendingActionCard";
@@ -33,6 +34,7 @@ export function MessageList({
   onReject,
   onUndo,
   onPickSuggestion,
+  onReport,
   forceScrollKey,
 }: {
   conversationId: number | null;
@@ -50,6 +52,8 @@ export function MessageList({
   onReject: (a: PendingAction) => void;
   onUndo: (o: ActionOutcome) => void;
   onPickSuggestion: (text: string) => void;
+  /** MRK-168: nahlásit odpověď jako špatnou. */
+  onReport?: ReportAnswer;
   /** Změna = posunout na konec bez ohledu na pozici (odeslání zprávy). */
   forceScrollKey: number;
 }) {
@@ -91,7 +95,13 @@ export function MessageList({
         ) : (
           <ol className="space-y-5" aria-label="Zprávy konverzace" aria-live="polite" aria-relevant="additions">
             {history.map((m, i) => (
-              <MessageItem key={m.id} message={m} showAuthor={i === 0 || history[i - 1].role !== "assistant"} tts={tts} />
+              <MessageItem
+                key={m.id}
+                message={m}
+                showAuthor={i === 0 || history[i - 1].role !== "assistant"}
+                tts={tts}
+                onReport={onReport}
+              />
             ))}
             {sending ? <ThinkingIndicator /> : null}
           </ol>

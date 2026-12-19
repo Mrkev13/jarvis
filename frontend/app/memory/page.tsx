@@ -30,6 +30,15 @@ import { formatDateTime, plural } from "@/lib/format";
 import {
   distinctSorted,
   EMPTY_MEMORY_FILTERS,
+  isValidStatus,
+  matchesStatus,
+  MEMORY_STATUS_LABELS,
+  memorySourceLabel,
+  memoryStatusLabel,
+  SETTABLE_MEMORY_STATUSES,
+  type MemoryStatus,
+  type SettableMemoryStatus,
+  type StatusFilter,
   memoryCategoryLabel,
   memoryPayload,
   memoryQuery,
@@ -53,12 +62,32 @@ type MemoryItem = {
   active: boolean;
   kind?: string | null;
   expires_at?: string | null;
+  /** MRK-111: stav platnosti, zdroj a vazby nahrazení */
+  status?: MemoryStatus | null;
+  source?: string | null;
+  source_at?: string | null;
+  supersedes?: MemoryLink | null;
+  superseded_by?: MemoryLink | null;
   created_at: string | null;
   updated_at: string | null;
 };
 
+type MemoryLink = { id: number; content: string };
+
 const EMPTY_DRAFT: MemoryDraft = { area: "general", category: "context", content: "", importance: 5, active: true };
-const EMPTY_CREATE_DRAFT: MemoryDraft = { ...EMPTY_DRAFT, kind: "fact", expiresLocal: "" };
+const EMPTY_CREATE_DRAFT: MemoryDraft = { ...EMPTY_DRAFT, kind: "fact", expiresLocal: "", status: "confirmed" };
+
+/** MRK-111: odkaz na nahrazenou / nahrazující vzpomínku (zvýrazní ji v seznamu přes ?memory=). */
+function MemoryLinkLine({ label, link, kind }: { label: string; link: MemoryLink; kind: "supersedes" | "superseded-by" }) {
+  return (
+    <p className="mt-1 text-sm text-ink-2" data-memory-link={kind}>
+      {label}{" "}
+      <a href={`/memory?memory=${link.id}`} className="inline-flex min-h-10 items-center text-accent-strong underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70">
+        {link.content}
+      </a>
+    </p>
+  );
+}
 
 /** Formulář poznámky – stejný pro přidání i úpravu. */
 function MemoryForm({
@@ -72,9 +101,12 @@ function MemoryForm({
   areas,
   categories,
   withKind = false,
+  withStatus = true,
 }: {
   /** MRK-117: druh a platnost (jen při přidání – úprava je nemění). */
   withKind?: boolean;
+  /** MRK-111: stav platnosti (u nahrazené vzpomínky se neukazuje – mění se jen vrácením nahrazení). */
+  withStatus?: boolean;
   draft: MemoryDraft;
   onChange: (d: MemoryDraft) => void;
   onSubmit: () => void;
@@ -150,6 +182,19 @@ function MemoryForm({
           <textarea {...p} rows={4} value={draft.content} onChange={(e) => onChange({ ...draft, content: e.target.value })} className={`${fieldClass} resize-y`} />
         )}
       </FormField>
+      {withStatus ? (
+        <FormField label="Stav" hint="Zvažovanou možnost AI nepodá jako dohodu; zrušenou nepoužije vůbec.">
+          {(p) => (
+            <select {...p} value={draft.status ?? "confirmed"} onChange={(e) => onChange({ ...draft, status: e.target.value as SettableMemoryStatus })} className={fieldClass}>
+              {SETTABLE_MEMORY_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {MEMORY_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </select>
+          )}
+        </FormField>
+      ) : null}
       {withKind ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <FormField label="Druh" hint="Dočasná vzpomínka po vypršení přestane platit (AI ji nepoužije).">
@@ -198,11 +243,13 @@ export default function MemoryPage() {
 
   const [createDraft, setCreateDraft] = useState<MemoryDraft>(EMPTY_CREATE_DRAFT);
   const [validity, setValidity] = useState<ValidityFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<MemoryDraft>(EMPTY_DRAFT);
+  const [editingSuperseded, setEditingSuperseded] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -211,13 +258,16 @@ export default function MemoryPage() {
   const [deleteTarget, setDeleteTarget] = useState<MemoryItem | null>(null);
 
   const items = useMemo(
-    () => (Array.isArray(list.data) ? list.data : []).filter((m) => matchesValidity(m.expires_at, validity)),
-    [list.data, validity],
+    () =>
+      (Array.isArray(list.data) ? list.data : []).filter(
+        (m) => matchesValidity(m.expires_at, validity) && matchesStatus(m.status, statusFilter),
+      ),
+    [list.data, validity, statusFilter],
   );
   const source = Array.isArray(all.data) ? all.data : items;
   const areas = useMemo(() => distinctSorted(source.map((m) => m.area)), [source]);
   const categories = useMemo(() => distinctSorted(source.map((m) => m.category)), [source]);
-  const active = countActiveFilters({ ...filters }) + (validity === "all" ? 0 : 1);
+  const active = countActiveFilters({ ...filters }) + (validity === "all" ? 0 : 1) + (statusFilter === "all" ? 0 : 1);
 
   async function reloadAll() {
     await Promise.all([list.reload(), all.reload()]);
@@ -228,7 +278,7 @@ export default function MemoryPage() {
     setCreateError(null);
     try {
       await apiJson("/memory", jsonBody("POST", memoryPayload(createDraft)));
-      setCreateDraft((d) => ({ ...d, content: "", kind: "fact", expiresLocal: "" }));
+      setCreateDraft((d) => ({ ...d, content: "", kind: "fact", expiresLocal: "", status: "confirmed" }));
       await reloadAll();
     } catch (err) {
       setCreateError(errorMessage(err, "Nepodařilo se uložit poznámku."));
@@ -240,7 +290,17 @@ export default function MemoryPage() {
   function startEdit(item: MemoryItem) {
     setEditingId(item.id);
     setEditError(null);
-    setEditDraft({ area: item.area, category: item.category, content: item.content, importance: item.importance, active: item.active });
+    const superseded = item.status === "superseded";
+    setEditingSuperseded(superseded);
+    setEditDraft({
+      area: item.area,
+      category: item.category,
+      content: item.content,
+      importance: item.importance,
+      active: item.active,
+      // MRK-111: nahrazená vzpomínka stav neposílá (backend by změnu odmítl)
+      status: superseded ? undefined : ((item.status ?? "confirmed") as SettableMemoryStatus),
+    });
   }
 
   async function saveEdit() {
@@ -309,6 +369,7 @@ export default function MemoryPage() {
         onReset={() => {
           setFilters(EMPTY_MEMORY_FILTERS);
           setValidity("all");
+          setStatusFilter("all");
         }}
         result={list.data ? `${items.length} ${plural(items.length, "poznámka", "poznámky", "poznámek")}` : null}
       >
@@ -329,6 +390,16 @@ export default function MemoryPage() {
           value={validity}
           onChange={(v) => setValidity(v as ValidityFilter)}
           options={[{ value: "all", label: "Vše" }, { value: "valid", label: "Platné" }, { value: "expired", label: "Vypršelé" }]}
+        />
+        <FilterSelect
+          label="Stav"
+          value={statusFilter}
+          onChange={(v) => setStatusFilter(v as StatusFilter)}
+          options={[
+            { value: "all", label: "Vše" },
+            { value: "valid", label: "Platné pro AI" },
+            ...(Object.keys(MEMORY_STATUS_LABELS) as MemoryStatus[]).map((st) => ({ value: st, label: MEMORY_STATUS_LABELS[st] })),
+          ]}
         />
         <label className="flex min-h-10 items-center gap-2 text-sm text-ink-2">
           <input
@@ -366,17 +437,23 @@ export default function MemoryPage() {
               {items.map((it) => {
                 const editing = editingId === it.id;
                 const valid = memoryValidity(it.expires_at);
+                const status = it.status ?? "confirmed";
                 return (
                   <EntityRow
                     key={it.id}
                     searchTarget={`memory-${it.id}`}
-                    muted={!it.active || valid.expired}
+                    muted={!it.active || valid.expired || !isValidStatus(status)}
                     busy={busyId === it.id}
                     badges={
                       <>
                         <AreaBadge area={it.area} />
                         <StatusBadge>{memoryCategoryLabel(it.category)}</StatusBadge>
                         {!it.active ? <StatusBadge>Neaktivní</StatusBadge> : null}
+                        {status !== "confirmed" ? (
+                          <span data-memory-status={status}>
+                            <StatusBadge tone={status === "considered" ? "warning" : "neutral"}>{memoryStatusLabel(status)}</StatusBadge>
+                          </span>
+                        ) : null}
                         {it.kind && it.kind !== "fact" ? <span data-memory-kind={it.kind}><StatusBadge tone="info">{memoryKindLabel(it.kind)}</StatusBadge></span> : null}
                         {valid.label ? (
                           <span data-memory-validity={valid.expired ? "expired" : "valid"}>
@@ -387,7 +464,7 @@ export default function MemoryPage() {
                       </>
                     }
                     title={editing ? <span className="sr-only">Úprava poznámky</span> : <span className="whitespace-pre-wrap font-normal leading-relaxed">{it.content}</span>}
-                    meta={`Vytvořeno ${formatDateTime(it.created_at)} · upraveno ${formatDateTime(it.updated_at)}`}
+                    meta={`${memorySourceLabel(it.source, it.source_at, it.created_at, formatDateTime)} · upraveno ${formatDateTime(it.updated_at)}`}
                     actions={
                       editing ? null : (
                         <>
@@ -404,8 +481,13 @@ export default function MemoryPage() {
                       )
                     }
                   >
+                    {!editing && it.supersedes ? <MemoryLinkLine label="Nahrazuje:" link={it.supersedes} kind="supersedes" /> : null}
+                    {!editing && it.superseded_by ? <MemoryLinkLine label="Nahrazeno vzpomínkou:" link={it.superseded_by} kind="superseded-by" /> : null}
                     {editing ? (
                       <div className="mt-2">
+                        {editingSuperseded ? (
+                          <p className="mb-2 text-sm text-ink-muted">Nahrazená vzpomínka – stav vrátíš jen zrušením nahrazení v chatu s Jarvisem.</p>
+                        ) : null}
                         <MemoryForm
                           draft={editDraft}
                           onChange={setEditDraft}
@@ -416,6 +498,7 @@ export default function MemoryPage() {
                           submitLabel="Uložit změny"
                           areas={areas}
                           categories={categories}
+                          withStatus={!editingSuperseded}
                         />
                       </div>
                     ) : null}

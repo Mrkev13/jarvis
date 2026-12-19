@@ -277,7 +277,7 @@ def test_event_activity_and_no_row_values_anywhere(db, account, caplog):
     [event] = db.query(DomainEvent).all()
     payload = event.payload
     assert event.event_type == "finance.import.completed"
-    assert set(payload) == {"import_id", "account_id", "counts", "date_from", "date_to"}
+    assert set(payload) == {"import_id", "account_id", "adapter", "counts", "date_from", "date_to"}
     [activity] = db.query(ActivityLog).filter_by(entity_type="FinanceImport").all()
     assert activity.summary.startswith("Import výpisu: 1 nových")
     texts = [json.dumps(p, ensure_ascii=False), json.dumps(result, ensure_ascii=False), json.dumps(event.payload),
@@ -332,6 +332,36 @@ def test_rest_preview_commit_limits_and_errors(api, account, monkeypatch):
     r = api.post("/finance/imports/999-0000000000000000/commit")
     assert r.status_code == 404
     assert staged_files() == []
+
+
+def test_rest_import_ui_support(api, account, db):
+    """MRK-64: limity + formáty před nahráním, účty (seznam + rychlé založení), transakce filtrované importem."""
+    limits = api.get("/finance/imports/limits").json()
+    assert limits["max_bytes"] == storage.max_upload_bytes()
+    ids = [f["id"] for f in limits["formats"]]
+    assert "synthetic_v1" in ids and "mbank_gpc" in ids
+    assert next(f for f in limits["formats"] if f["id"] == "mbank_gpc")["label"] == "mBank – GPC (ABO)"
+
+    names = [a["name"] for a in api.get("/finance/accounts").json()]
+    assert "Testovací účet" in names
+    r = api.post("/finance/accounts", json={"name": "  Běžný   účet ", "institution": "mBank"})
+    assert r.status_code == 200, r.text
+    created = r.json()
+    assert (created["name"], created["institution"], created["kind"]) == ("Běžný účet", "mBank", "current")
+    assert db.query(ActivityLog).filter_by(entity_type="FinanceAccount", entity_id=created["id"]).count() == 1
+    r = api.post("/finance/accounts", json={"name": "  "})
+    assert (r.status_code, r.json()["detail"]) == (422, "Název je povinný.")
+    r = api.post("/finance/accounts", json={"name": "X", "kind": "crypto"})
+    assert r.status_code == 422
+
+    p = api.post(f"/finance/imports/preview?account_id={account.id}", content=statement(row(bank_id="B1"), row("2026-10-02", bank_id="B2")),
+                 headers={"content-type": "text/csv"}).json()
+    committed = api.post(f"/finance/imports/{p['preview_token']}/commit").json()
+    other = fs.create_manual_transaction(db, amount_minor=1200, direction="out", category="food", description="ručně")
+    db.commit()
+    rows = api.get(f"/finance/transactions?import_id={committed['import_id']}").json()
+    assert len(rows) == 2 and other.id not in {t["id"] for t in rows}
+    assert len(api.get("/finance/transactions").json()) == 3
 
 
 # ---------- review hardening (adaptér je kód třetí strany vůči jádru) ----------

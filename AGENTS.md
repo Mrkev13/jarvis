@@ -104,6 +104,9 @@ Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm r
    - co bylo ověřeno lokálně na reálné DB/Windows a co jen v cloudu.
 6. Po merge přejde issue na Done (Linear ↔ GitHub), jinak ho přepni ručně.
 
+Kroky 2–5 jako jeden průchod: skill `/ship` ([.claude/skills/ship/SKILL.md](.claude/skills/ship/SKILL.md)).
+Kontroly podle změněných souborů vypíše `python3 .claude/skills/ship/plan.py` (MRK-99).
+
 ## Produkce (Ubuntu, deploy v3) – jen přehled
 
 Podrobně: `docs/operations.md` → *Release to production*, na produkční větvi `deploy/v3/README.md` a záznamy

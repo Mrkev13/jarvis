@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CLIP_FOR_MOOD, IDLE_VARIANTS, ONE_SHOTS, buildClips } from "./animations.mjs";
+import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, buildClips } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { COLORS, RIG_NODES, buildDragon } from "./model.mjs";
 
@@ -53,7 +53,8 @@ test("každý výraz má vlastní klip a klipy hýbou jen existujícími uzly", 
 
 test("klipy jsou bezešvá smyčka (konec = začátek)", () => {
   const { root } = buildDragon();
-  const transitions = [ONE_SHOTS.sleepEnter, ONE_SHOTS.sleepExit]; // přechody končí v jiné póze, než začínají
+  // přechody končí v jiné póze, než začínají
+  const transitions = [ONE_SHOTS.sleepEnter, ONE_SHOTS.sleepExit, MOVES.takeOff, MOVES.land];
   for (const clip of buildClips(root).filter((c) => !transitions.includes(c.name))) {
     for (const track of clip.tracks) {
       const n = track.getValueSize();
@@ -175,6 +176,61 @@ test("usínání a probouzení navazují na Idle a Sleep, reakce na klik na Idle
   same(pose(click, click.duration), idle0, "klik končí v Idle");
 });
 
+test("pohyb po ploše: chůze a let ve smyčce, vzlet z Idle do letu a přistání zpět (MRK-188)", () => {
+  const { root } = buildDragon();
+  const clips = buildClips(root);
+  const byName = (n) => clips.find((c) => c.name === n);
+  const pose = (clip, t) => {
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    mixer.setTime(t);
+    root.updateMatrixWorld(true);
+    const out = Object.fromEntries(
+      clip.tracks.map((tr) => {
+        const [name, prop] = tr.name.split(".");
+        return [tr.name, root.getObjectByName(name)[prop].toArray()];
+      }),
+    );
+    out.body = root.getObjectByName("Body").getWorldPosition(new THREE.Vector3());
+    out.arm = root.getObjectByName("Arm_L").getWorldQuaternion(new THREE.Quaternion());
+    out.wing = root.getObjectByName("Wing_L_Hand").getWorldPosition(new THREE.Vector3());
+    mixer.stopAllAction();
+    mixer.uncacheRoot(root);
+    return out;
+  };
+  const same = (a, b, label) => {
+    for (const [k, v] of Object.entries(a)) {
+      if (!Array.isArray(v)) continue;
+      v.forEach((x, i) => assert.ok(Math.abs(x - b[k][i]) < 2e-3, `${label}: ${k}`));
+    }
+  };
+  for (const name of Object.values(MOVES)) assert.ok(byName(name)?.validate(), `chybí klip ${name}`);
+  const walk = byName(MOVES.walk);
+  const fly = byName(MOVES.fly);
+  const takeOff = byName(MOVES.takeOff);
+  const land = byName(MOVES.land);
+  // délky vzletu a přistání = TAKEOFF / LANDING v agent-core/src/roam.rs (okno mezitím stojí)
+  assert.equal(takeOff.duration, 0.7);
+  assert.equal(land.duration, 0.7);
+  const idle0 = pose(byName("Idle"), 0);
+  const fly0 = pose(fly, 0);
+  same(pose(takeOff, 0), idle0, "vzlet začíná v Idle");
+  same(pose(takeOff, takeOff.duration), fly0, "vzlet končí v letu");
+  same(pose(land, 0), fly0, "přistání začíná v letu");
+  same(pose(land, land.duration), idle0, "přistání končí v Idle");
+  // let: trup výš než v klidu a křídla mávají
+  assert.ok(fly0.body.y > idle0.body.y + 0.05, "v letu se vznáší");
+  const wingY = [0, 0.25, 0.5, 0.75].map((k) => pose(fly, fly.duration * k).wing.y);
+  assert.ok(Math.max(...wingY) - Math.min(...wingY) > 0.08, "křídla mávají");
+  // chůze: přední tlapy se střídavě hýbou
+  const a = pose(walk, walk.duration * 0.125).arm;
+  const b = pose(walk, walk.duration * 0.375).arm;
+  assert.ok(a.angleTo(b) > 0.3, "tlapy vykračují");
+});
+
 test("GLB se načte zpět s uzly i klipy", async () => {
   const { glb, clips } = await exportDragonGlb();
   assert.ok(glb.length < 1.5 * 1024 * 1024, `GLB má ${glb.length} B`);
@@ -202,7 +258,7 @@ test("záběr kamery drží celého draka po celou dobu každé akce (MRK-179)",
   const mixer = new THREE.AnimationMixer(gltf.scene);
   const all = gltf.animations.map((clip) => {
     const a = mixer.clipAction(clip);
-    if (clip.name.startsWith("Idle_") || Object.values(ONE_SHOTS).includes(clip.name)) {
+    if (clip.name.startsWith("Idle_") || [...Object.values(ONE_SHOTS), MOVES.takeOff, MOVES.land].includes(clip.name)) {
       a.setLoop(THREE.LoopOnce, 1);
       a.clampWhenFinished = true;
     }
@@ -219,12 +275,267 @@ test("záběr kamery drží celého draka po celou dobu každé akce (MRK-179)",
     dist: box.getSize(new THREE.Vector3()).length() * 2,
     dir: new THREE.Vector3(...fit.CAMERA_DIR).normalize(),
   });
-  // hustší vzorkování a všechny vrcholy: nic nesmí vyjet z plátna (NDC ±1)
-  for (const action of all) {
-    const dense = fit.collectFitPoints(THREE, { scene, mixer, model: pivot, actions: [action], step: 1, samples: 40 });
-    const [minX, maxX, minY, maxY] = fit.projectBounds(THREE, camera, dense);
-    const name = action.getClip().name;
-    assert.ok(minX >= -1 && maxX <= 1, `${name}: x ${minX.toFixed(3)}…${maxX.toFixed(3)} mimo plátno`);
-    assert.ok(minY >= -1 && maxY <= 1, `${name}: y ${minY.toFixed(3)}…${maxY.toFixed(3)} mimo plátno`);
+  // hustší vzorkování a všechny vrcholy: nic nesmí vyjet z plátna (NDC ±1). Klipy pohybu (MRK-188) i v zrcadlovém
+  // natočení – při cestě doleva se drak otočí na -VIEW_YAW.
+  const moving = all.filter((a) => Object.values(MOVES).includes(a.getClip().name));
+  for (const [yaw, list] of [[fit.VIEW_YAW, all], [-fit.VIEW_YAW, moving]]) {
+    pivot.rotation.y = yaw;
+    for (const action of list) {
+      const dense = fit.collectFitPoints(THREE, { scene, mixer, model: pivot, actions: [action], step: 1, samples: 40 });
+      const [minX, maxX, minY, maxY] = fit.projectBounds(THREE, camera, dense);
+      const name = `${action.getClip().name} (natočení ${yaw})`;
+      assert.ok(minX >= -1 && maxX <= 1, `${name}: x ${minX.toFixed(3)}…${maxX.toFixed(3)} mimo plátno`);
+      assert.ok(minY >= -1 && maxY <= 1, `${name}: y ${minY.toFixed(3)}…${maxY.toFixed(3)} mimo plátno`);
+    }
   }
+});
+
+// ---------- MRK-185: osobnost v řeči těla ----------
+const behavior = await import("../../ui/dragon-behavior.js");
+const seq = (...xs) => {
+  let i = 0;
+  return () => xs[i++ % xs.length];
+};
+const draws = (traits, n = 4000) => {
+  // deterministický „náhodný“ los rovnoměrně přes 0..1, s pamětí posledních akcí jako v runtime
+  let history = [];
+  const counts = Object.fromEntries(IDLE_VARIANTS.map((v) => [v, 0]));
+  for (let i = 0; i < n; i += 1) {
+    const name = behavior.pickVariant(IDLE_VARIANTS, traits, history, () => ((i * 0.618034) % 1));
+    counts[name] += 1;
+    history = behavior.remember(history, name);
+  }
+  return counts;
+};
+
+test("osobnost: každá klidová akce modelu má v chování váhu a výchozí profil = Hub (MRK-185)", () => {
+  assert.deepEqual(Object.keys(behavior.VARIANTS).sort(), [...IDLE_VARIANTS].sort());
+  assert.deepEqual(behavior.DEFAULT_TRAITS, {
+    curiosity: 70, playfulness: 65, sarcasm: 45, talkativeness: 30, autonomy: 85, expressiveness: 45,
+  });
+  assert.deepEqual(behavior.normalizeTraits(null), behavior.DEFAULT_TRAITS, "bez profilu výchozí");
+  const t = behavior.normalizeTraits({ curiosity: 250, playfulness: -3, sarcasm: "x", autonomy: 12.6 });
+  assert.equal(t.curiosity, 100);
+  assert.equal(t.playfulness, 0);
+  assert.equal(t.sarcasm, 45, "nesmysl = výchozí");
+  assert.equal(t.autonomy, 13);
+});
+
+test("osobnost: neopakuje žádnou z posledních tří akcí", () => {
+  let history = [];
+  const rand = seq(0.01, 0.99, 0.5, 0.2, 0.8, 0.35);
+  for (let i = 0; i < 300; i += 1) {
+    const name = behavior.pickVariant(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, history, rand);
+    assert.ok(!history.includes(name), `${name} se opakuje po ${history.join(", ")}`);
+    history = behavior.remember(history, name);
+  }
+  assert.equal(history.length, behavior.HISTORY);
+  // málo klipů: vynechá aspoň tu poslední
+  assert.equal(behavior.pickVariant(["A", "B"], {}, ["A", "B"], () => 0), "A");
+  assert.equal(behavior.pickVariant(["A"], {}, ["A"], () => 0), "A");
+  assert.equal(behavior.pickVariant([], {}, [], () => 0), null);
+});
+
+test("osobnost: zvědavost a hravost mění, co drak dělá; vzácné akce zůstávají vzácné", () => {
+  const curious = draws({ ...behavior.DEFAULT_TRAITS, curiosity: 100, playfulness: 0 });
+  const playful = draws({ ...behavior.DEFAULT_TRAITS, curiosity: 0, playfulness: 100 });
+  const look = (c) => c.Idle_Look + c.Idle_WingCheck;
+  const play = (c) => c.Idle_TailWag + c.Idle_Stretch + c.Idle_Shake;
+  assert.ok(look(curious) > look(playful) * 1.4, `zvědavý ${look(curious)} vs hravý ${look(playful)}`);
+  assert.ok(play(playful) > play(curious) * 1.4, `hravý ${play(playful)} vs zvědavý ${play(curious)}`);
+  const def = draws(behavior.DEFAULT_TRAITS);
+  const total = Object.values(def).reduce((a, b) => a + b, 0);
+  assert.ok(def.Idle_Shake / total < 0.12, `otřepání ${def.Idle_Shake}/${total} není vzácné`);
+  for (const v of IDLE_VARIANTS) assert.ok(def[v] > 0, `${v} se ve výchozím profilu nikdy neukáže`);
+});
+
+test("osobnost: samostatnost řídí pauzy, výchozí profil drží původních 20–60 s", () => {
+  const gap = (autonomy, r) => behavior.variantGap({ autonomy }, () => r);
+  assert.equal(gap(85, 0), 20);
+  assert.equal(gap(85, 1), 60);
+  assert.equal(gap(0, 0), 80);
+  assert.equal(gap(0, 1), 240);
+  assert.equal(gap(100, 0), 15);
+  for (let a = 0; a < 100; a += 5) assert.ok(gap(a, 0.5) >= gap(a + 5, 0.5), `pauza roste se samostatností u ${a}`);
+});
+
+test("osobnost: expresivita, sledování kurzoru, klik a náhled", () => {
+  const w = (expressiveness) => behavior.motionWeight({ expressiveness });
+  assert.equal(w(0), 0.55);
+  assert.ok(Math.abs(w(45) - 0.9) < 1e-9);
+  assert.equal(w(100), 1);
+  for (let e = 0; e < 100; e += 5) assert.ok(w(e) <= w(e + 5));
+  assert.ok(Math.abs(behavior.lookGain(behavior.DEFAULT_TRAITS) - 0.452) < 1e-9, "výchozí ≈ původních 0,45");
+  assert.ok(behavior.lookGain({ curiosity: 0 }) < behavior.lookGain({ curiosity: 100 }));
+
+  assert.equal(behavior.clickFollowUp({ playfulness: 50 }, () => 0), null, "do 50 nikdy");
+  assert.equal(behavior.clickFollowUp({ playfulness: 100 }, () => 0.59), "Idle_TailWag");
+  assert.equal(behavior.clickFollowUp({ playfulness: 100 }, () => 0.61), null, "max 60 %");
+
+  assert.equal(behavior.previewVariant(IDLE_VARIANTS, { curiosity: 100, playfulness: 0 }), "Idle_Look");
+  assert.equal(behavior.previewVariant(IDLE_VARIANTS, { curiosity: 0, playfulness: 100 }), "Idle_TailWag");
+  assert.notEqual(behavior.previewVariant(IDLE_VARIANTS, { curiosity: 0, playfulness: 100 }), "Idle_Shake");
+
+  assert.equal(behavior.blend(0, 4, 0.5), 0);
+  assert.equal(behavior.blend(0.25, 4, 0.5), 0.5);
+  assert.equal(behavior.blend(2, 4, 0.5), 1);
+  assert.equal(behavior.blend(3.75, 4, 0.5), 0.5);
+  assert.equal(behavior.blend(4, 4, 0.5), 0);
+});
+
+// ---------- MRK-180: drak žije s PC ----------
+const lifeDraws = (life, n = 4000) => {
+  // seedovaný generátor (LCG): opakovatelné jako test, ale bez rytmu, který by se potkal s pamětí posledních akcí
+  let seed = 12345;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  let history = [];
+  const counts = Object.fromEntries(IDLE_VARIANTS.map((v) => [v, 0]));
+  for (let i = 0; i < n; i += 1) {
+    const name = behavior.pickVariant(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, history, rand, life);
+    counts[name] += 1;
+    history = behavior.remember(history, name);
+  }
+  return counts;
+};
+
+test("život: stav z agenta se čte bezpečně, bez něj den bez únavy (MRK-180)", () => {
+  assert.deepEqual(behavior.normalizeLife(null), { daypart: "day", fatigue: 0, away: false, returnRev: 0 });
+  assert.deepEqual(behavior.normalizeLife({ daypart: "night", fatigue: 140, away: true, return_rev: 3 }), {
+    daypart: "night", fatigue: 100, away: true, returnRev: 3,
+  });
+  assert.equal(behavior.normalizeLife({ daypart: "brunch", fatigue: "x" }).daypart, "day");
+  assert.equal(behavior.normalizeLife({ fatigue: -5 }).fatigue, 0);
+  // bez `life` zůstávají váhy MRK-185 beze změny; den bez únavy je taky nemění
+  const plain = behavior.variantWeights(IDLE_VARIANTS, behavior.DEFAULT_TRAITS);
+  assert.deepEqual(behavior.variantWeights(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, { daypart: "day", fatigue: 0 }), plain);
+});
+
+test("život: ráno se protahuje, večer a v noci zívá, unavený míň dovádí", () => {
+  const w = (life) => behavior.variantWeights(IDLE_VARIANTS, behavior.DEFAULT_TRAITS, life);
+  const share = (c, name) => c[name] / Object.values(c).reduce((a, b) => a + b, 0);
+  const day = w({ daypart: "day" });
+  assert.ok(w({ daypart: "morning" }).Idle_Stretch > day.Idle_Stretch * 2, "ráno víc protahování");
+  assert.ok(w({ daypart: "evening" }).Idle_Yawn > day.Idle_Yawn * 1.5, "večer víc zívání");
+  assert.ok(w({ daypart: "night" }).Idle_Yawn > w({ daypart: "evening" }).Idle_Yawn, "v noci ještě víc");
+  assert.ok(w({ daypart: "night" }).Idle_TailWag < day.Idle_TailWag, "v noci míň dovádí");
+  const tired = w({ daypart: "day", fatigue: 100 });
+  assert.ok(tired.Idle_Yawn > day.Idle_Yawn * 2, "unavený víc zívá");
+  assert.ok(tired.Idle_TailWag < day.Idle_TailWag && tired.Idle_Shake < day.Idle_Shake, "a míň dovádí");
+  // ve skutečném losu (s pamětí posledních akcí) se to projeví a nic úplně nezmizí
+  const dayDraws = lifeDraws({ daypart: "day" });
+  assert.ok(share(lifeDraws({ daypart: "morning" }), "Idle_Stretch") > share(dayDraws, "Idle_Stretch") * 1.2);
+  assert.ok(share(lifeDraws({ daypart: "night" }), "Idle_Yawn") > share(dayDraws, "Idle_Yawn") * 1.2);
+  for (const part of behavior.DAYPARTS) {
+    const c = lifeDraws({ daypart: part, fatigue: 100 });
+    for (const v of IDLE_VARIANTS) assert.ok(c[v] > 0, `${v} (${part}, unavený) úplně nezmizí`);
+  }
+});
+
+test("život: pauzy, rychlost a jas podle denní doby a únavy", () => {
+  assert.equal(behavior.lifeGapFactor({ daypart: "day", fatigue: 0 }), 1, "den bez únavy = pauzy MRK-185");
+  assert.ok(behavior.lifeGapFactor({ daypart: "night" }) > behavior.lifeGapFactor({ daypart: "evening" }));
+  assert.ok(behavior.lifeGapFactor({ fatigue: 100 }) > behavior.lifeGapFactor({ fatigue: 0 }));
+  assert.equal(behavior.lifeGapFactor({ away: true }), 4, "bez uživatele u PC skoro nic nedělá");
+  assert.equal(behavior.lifeSpeed({ daypart: "day", fatigue: 0 }), 1);
+  assert.ok(behavior.lifeSpeed({ fatigue: 100 }) < 1);
+  assert.equal(behavior.lifeSpeed({ daypart: "night", fatigue: 100 }), 0.75, "nejpomaleji 0,75");
+  assert.equal(behavior.lifeGlow({ daypart: "day" }), 1);
+  assert.ok(behavior.lifeGlow({ daypart: "night" }) < behavior.lifeGlow({ daypart: "evening" }));
+  assert.equal(behavior.welcomeVariant(IDLE_VARIANTS), "Idle_WingCheck", "přivítání = mávnutí křídlem");
+  assert.equal(behavior.welcomeVariant(["Idle_Look", "X"]), "Idle_Look");
+  assert.equal(behavior.welcomeVariant([]), null);
+  assert.equal(behavior.celebrationVariant(IDLE_VARIANTS), "Idle_Shake", "oslava milníku = vzácné oklepání");
+  assert.equal(behavior.celebrationVariant(["Idle_TailWag"]), "Idle_TailWag");
+  assert.equal(behavior.celebrationVariant(["Idle_Look"]), null);
+  // oslava milníku přežije přepnutí výrazu na „success“, které milník sám vyvolá (review MRK-191)
+  let c = behavior.startCelebration(100);
+  let st0 = behavior.celebrationStep(c, 100, "success", false, true);
+  assert.deepEqual([st0.play, st0.c], [null, c], "běží přechod výrazu → počká");
+  st0 = behavior.celebrationStep(c, 100.2, "success", true, true);
+  assert.equal(st0.play, "click", "v radosti nejdřív reakce");
+  c = st0.c;
+  assert.equal(behavior.celebrationStep(c, 101, "success", false, true).play, null, "reakce ještě běží");
+  st0 = behavior.celebrationStep(c, 101.5, "idle", true, true);
+  assert.deepEqual([st0.play, st0.c], ["variant", null], "po reakci oklepání, i když se mezitím vrátil klid");
+  c = behavior.startCelebration(0);
+  assert.equal(behavior.celebrationStep(c, 5, "thinking", true, true).c, c, "přemýšlí → počká");
+  assert.equal(behavior.celebrationStep(c, 5, "sleep", true, true).c, null, "spánek oslavu zruší");
+  assert.equal(behavior.celebrationStep(c, 5, "warning", true, true).c, null, "varování oslavu zruší");
+  assert.equal(behavior.celebrationStep(c, behavior.CELEBRATE_WINDOW + 1, "idle", true, true).c, null, "vyprší");
+  assert.equal(behavior.celebrationStep(c, 1, "idle", true, false).play, "variant", "model bez reakce → rovnou oklepání");
+  // hlazení se počítá jednou na pohlazení: hrana nahoru při 0,6, uvolnění až pod 0,1
+  let st = { petting: false };
+  const starts = [0.2, 0.65, 0.9, 0.4, 0.7, 0.05, 0.8].map((k) => (st = behavior.petEdge(st.petting, k)).started);
+  assert.deepEqual(starts, [false, true, false, false, false, false, true]);
+  assert.equal(behavior.WELCOME_WINDOW, 20, "= agent-core WELCOME_SECONDS");
+});
+
+test("kurzor: stojí nad drakem → naklonění hlavy, pomalý tah → hlazení, rychlý přejezd nic", () => {
+  const move = (points) => points.reduce((tr, [x, y, t]) => behavior.trackPointer(tr, { x, y }, t), null);
+  // stojí: po 2 s naklonění, dřív ne
+  const still = move([[0, 0, 0], [0.001, 0, 0.5]]);
+  assert.equal(behavior.pointerGesture(still, 1.5), null);
+  assert.equal(behavior.pointerGesture(still, 2.1), "tilt");
+  // pomalé hlazení: 0,4 poloviny okna za s po krocích 50 ms
+  const slow = move(Array.from({ length: 20 }, (_, i) => [-0.4 + i * 0.02, 0, i * 0.05]));
+  assert.equal(behavior.pointerGesture(slow, 0.97), "pet");
+  assert.equal(behavior.pointerGesture(slow, 1.5), null, "tah skončil – hlazení dozní");
+  // rychlý přejezd přes okno není hlazení
+  const fast = move(Array.from({ length: 20 }, (_, i) => [-1 + i * 0.1, 0, i * 0.05]));
+  assert.equal(behavior.pointerGesture(fast, 0.97), null);
+  // dlouhá mezera přeruší tah
+  const broken = move([[0, 0, 0], [0.02, 0, 0.05], [0.04, 0, 0.1], [0.06, 0, 0.9], [0.08, 0, 0.95]]);
+  assert.ok(broken.stroke < behavior.PET_AFTER);
+  assert.equal(behavior.trackPointer(still, null, 3), null, "kurzor odešel");
+  assert.equal(behavior.pointerGesture(null, 3), null);
+});
+
+test("zpomalená klidová akce se dohraje celá – konec podle času klipu, ne hodin (MRK-180, Codex P2)", () => {
+  const { root } = buildDragon();
+  const clip = buildClips(root).find((c) => c.name === "Idle_Look");
+  const dt = 1 / 15; // snímky jako runtime v klidu
+  const run = (scale) => {
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1); // stejně jako runtime (mascot3d.js `once`)
+    action.clampWhenFinished = true;
+    action.reset().setEffectiveWeight(0).play();
+    mixer.timeScale = scale;
+    let frames = 0;
+    let maxTime = 0;
+    let peak = 0;
+    for (;;) {
+      const step = behavior.mixStep(action.time, clip.duration, 1, 0.5);
+      if (step.done) break;
+      peak = Math.max(peak, step.k);
+      action.setEffectiveWeight(step.k);
+      mixer.update(dt);
+      maxTime = Math.max(maxTime, action.time);
+      frames += 1;
+      assert.ok(frames < 10000, "akce nikdy neskončila");
+    }
+    return { frames, maxTime, peak };
+  };
+  const normal = run(1);
+  const slow = run(behavior.lifeSpeed({ daypart: "night", fatigue: 100 })); // 0,75
+  assert.equal(slow.maxTime, clip.duration, "dohraje celý klip");
+  assert.equal(normal.maxTime, clip.duration);
+  assert.equal(slow.peak, 1, "plná váha uprostřed");
+  const ratio = slow.frames / normal.frames;
+  assert.ok(Math.abs(ratio - 1 / 0.75) < 0.05, `zpomalená trvá 1/0,75× déle (poměr ${ratio})`);
+  // změna rychlosti během akce nic nepřeskočí: konec je vždy až na konci klipu
+  assert.deepEqual(behavior.mixStep(clip.duration - 0.001, clip.duration, 0.9, 0.5).done, false);
+  assert.deepEqual(behavior.mixStep(clip.duration, clip.duration, 0.9, 0.5), { k: 0, done: true });
+});
+
+test("pohyb po ploše: drak se natočí směrem cesty a v klidu zpět k divákovi (MRK-188)", () => {
+  const V = 0.62;
+  assert.equal(behavior.roamFacing(-1, V, V, "walk"), -V, "doleva zrcadlově");
+  assert.equal(behavior.roamFacing(1, -V, V, "fly"), V, "doprava výchozí 3/4 pohled");
+  assert.equal(behavior.roamFacing(0, -V, V, "take_off"), -V, "vzlet na místě natočení nemění");
+  assert.equal(behavior.roamFacing(-1, -V, V, "rest"), V, "v klidu zpět");
+  assert.equal(behavior.roamFacing(undefined, -V, V, undefined), V, "neznámá fáze = klid");
 });

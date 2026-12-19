@@ -4,6 +4,7 @@ import { messageVariant, stripStatusSymbol, type ChatMessage } from "@/lib/aiCha
 import { formatTime } from "@/lib/format";
 import { plannerSpeechSummary, type SpeechLocale, type SpeechPlannerCard } from "@/lib/speech";
 import { cx } from "@/lib/ui";
+import { AnswerFeedback, type ReportAnswer } from "./AnswerFeedback";
 import { Markdown } from "./Markdown";
 
 export type MessageTts = {
@@ -47,8 +48,11 @@ export const MessageItem = memo(function MessageItem({
   message: m,
   showAuthor,
   tts,
+  onReport,
 }: {
   message: ChatMessage;
+  /** MRK-168: nahlášení špatné odpovědi (jen u uložených odpovědí Jarvise). */
+  onReport?: ReportAnswer;
   /** Popisek „Standa AI" jen u první zprávy asistenta ve skupině (žádné opakované avatary). */
   showAuthor: boolean;
   tts: MessageTts | null;
@@ -131,6 +135,9 @@ export const MessageItem = memo(function MessageItem({
               />
             ) : null}
           </div>
+        ) : null}
+        {onReport && m.serverId != null ? (
+          <AnswerFeedback serverId={m.serverId} reported={Boolean(m.reported)} onReport={onReport} />
         ) : null}
       </div>
     </li>

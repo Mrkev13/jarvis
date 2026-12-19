@@ -82,5 +82,62 @@
     "expires_at": "2026-10-02T21:59:00",
     "created_at": "2026-09-28T08:00:00",
     "updated_at": "2026-09-28T08:00:00"
+  },
+  {
+    "id": 92,
+    "area": "work",
+    "category": "plan",
+    "content": "Na projektu Atlas pracuju jen dopoledne.",
+    "importance": 6,
+    "active": true,
+    "created_at": "2026-10-15T08:00:00",
+    "updated_at": "2026-12-18T09:00:00",
+    "kind": "fact",
+    "expires_at": null,
+    "status": "superseded",
+    "source": null,
+    "source_at": null,
+    "supersedes": null,
+    "superseded_by": {
+      "id": 93,
+      "content": "Na projektu Atlas pracuju jen odpoledne, dopoledne mám školu."
+    }
+  },
+  {
+    "id": 93,
+    "area": "work",
+    "category": "plan",
+    "content": "Na projektu Atlas pracuju jen odpoledne, dopoledne mám školu.",
+    "importance": 6,
+    "active": true,
+    "created_at": "2026-12-18T09:00:00",
+    "updated_at": "2026-12-18T09:00:00",
+    "kind": "fact",
+    "expires_at": null,
+    "status": "confirmed",
+    "source": "chat",
+    "source_at": "2026-12-18T09:00:00",
+    "supersedes": {
+      "id": 92,
+      "content": "Na projektu Atlas pracuju jen dopoledne."
+    },
+    "superseded_by": null
+  },
+  {
+    "id": 94,
+    "area": "travel",
+    "category": "plan",
+    "content": "Zvažuju v březnu týden na horách.",
+    "importance": 4,
+    "active": true,
+    "created_at": "2026-12-10T19:00:00",
+    "updated_at": "2026-12-10T19:00:00",
+    "kind": "fact",
+    "expires_at": null,
+    "status": "considered",
+    "source": "manual",
+    "source_at": "2026-12-10T19:00:00",
+    "supersedes": null,
+    "superseded_by": null
   }
 ]

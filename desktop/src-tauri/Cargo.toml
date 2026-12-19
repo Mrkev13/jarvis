@@ -15,6 +15,8 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 # MRK-174: automatické aktualizace (podepsané instalátory z GitHub Releases)
 tauri-plugin-updater = "2"
+# MRK-188: globální zkratky „zpět na bidýlko“ a nouzové skrytí draka (fungují i bez otevřeného okna)
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # token zařízení ve Správci pověření Windows (na jiných OS jen pro překlad / vývoj)
@@ -24,4 +26,13 @@ dirs = "5"
 
 # MRK-17: „běží hra / celá obrazovka?“ (SHQueryUserNotificationState) – postavička se pak schová
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_UI_Shell",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_SystemInformation",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Dwm",
+] }

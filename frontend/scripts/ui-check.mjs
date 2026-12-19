@@ -518,7 +518,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
   const card = page.locator("[data-settings-history]");
   await card.waitFor();
   const links = await card.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-  check("nastavení: karta vede na Co se změnilo, Aktivitu a Paměť", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory"]), JSON.stringify(links));
+  check("nastavení: karta vede na Co se změnilo, Aktivitu, Paměť a Diagnostiku", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory", "/server#diagnostika"]), JSON.stringify(links));
   check("nastavení: odkazy ≥ 44 px", (await card.locator("a").evaluateAll((as) => as.every((a) => a.getBoundingClientRect().height >= 44))));
   await card.locator('a[href="/activity"]').click();
   await page.waitForURL("**/activity", { timeout: 5000 }).catch(() => undefined);
@@ -2718,6 +2718,40 @@ await wotReset();
   check("škola mobil: bez chyb JS", errors.length === 0, errors.join("; "));
   await ctx.close();
 }
+// MRK-172: příprava na zkoušku – stav u řádku, odkaz z upozornění otevře panel, návrh → uložení plánu, odškrtnutí bloku
+for (const width of [1366, 390]) {
+  await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+  const { ctx, page, errors } = await open("/school?exam=1", { width, height: width > 800 ? 900 : 844 });
+  const panel = page.getByRole("group", { name: "Příprava: Zkouška fyzika" });
+  await panel.waitFor({ state: "attached", timeout: 5000 }).catch(() => undefined);
+  // fixtures jsou z října – podle skutečného data může být zkouška ve sbalené skupině „po termínu"
+  await page.evaluate(() => document.querySelectorAll("details[data-collapsible-group]").forEach((d) => { d.open = true; }));
+  const row = page.locator('[data-search-target="exam-1"]');
+  check(`příprava ${width}: stav u řádku zkoušky`, (await row.innerText()).includes("1/5 bloků, pozadu o 1 blok"));
+  check(`příprava ${width}: ?exam=1 otevře panel`, (await panel.count()) === 1);
+  check(`příprava ${width}: materiály předmětu jako odkaz`, (await panel.getByRole("link", { name: "Přednáška 1 – limity" }).getAttribute("href")) === "/school/materials?material=1");
+  check(`příprava ${width}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width > 800) {
+    check("příprava: u uloženého plánu návrh schovaný za Přeplánovat", !/Návrh:/.test(await panel.innerText()) && (await panel.getByRole("button", { name: "Přeplánovat" }).count()) === 1);
+    await page.screenshot({ path: `${OUT}school-exam-prep.png`, fullPage: true });
+    await panel.getByRole("checkbox", { name: /Blok 10\. 10\. 2026, Limity: nesplněno/ }).click();
+    await panel.getByText("Blok 10. 10. 2026 splněn.").waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("příprava: odškrtnutí bloku dožene skluz", (await panel.innerText()).includes("2/5 bloků, v plánu") && (await row.innerText()).includes("2/5 bloků, v plánu"));
+    await panel.getByRole("button", { name: "Upravit" }).click();
+    await panel.getByLabel("Hodin celkem").fill("8");
+    await panel.getByRole("button", { name: "Navrhnout bloky" }).click();
+    await panel.getByText(/Nahradí/).waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("příprava: návrh nahradí nesplněné bloky", /Nahradí 3 bloky/.test(await panel.innerText()));
+    await panel.getByRole("button", { name: "Uložit nový plán" }).click();
+    await panel.getByText(/^Plán uložen/).waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("příprava: plán uložen", (await panel.getByText(/^Plán uložen/).count()) === 1 && /\d\/\d bloků/.test(await row.innerText()));
+  } else {
+    await page.screenshot({ path: `${OUT}school-exam-prep-mobile.png`, fullPage: true });
+  }
+  check(`příprava ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
 // MRK-123 – méně šumu v řádcích: Škola (staré po termínu a hotové sbalené, červená jen čerstvé, Smazat v ⋯),
 // Připomínky (Hotovo + Odložit ▾ + ⋯, nabídka z klávesnice).
 {
@@ -3391,7 +3425,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
 // 26) MRK-125 – jednotné hlavičky stránek: HUD štítek + jeden h1 v PageHeader; mobilní Řídicí centrum bez řádku tlačítek
 {
   const PAGES = ["/", "/today", "/planner", "/school", "/school/materials", "/reminders", "/calendar", "/habits", "/goals", "/work",
-    "/finance", "/fitness", "/wot", "/wot/replays", "/wow", "/mff", "/review", "/settings", "/jarvis/settings", "/changes", "/activity", "/memory"];
+    "/finance", "/finance/import", "/fitness", "/wot", "/wot/replays", "/wow", "/mff", "/review", "/settings", "/jarvis/settings", "/changes", "/activity", "/memory"];
   const { ctx, page } = await open("/", { width: 1366, height: 900 });
   const bad = [];
   for (const path of PAGES) {
@@ -3493,6 +3527,73 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check("osobnost desktop: Nastavení odkazuje na Nastavení Jarvise", (await link.count()) === 1);
   }
   check(`osobnost ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
+// 28a2) MRK-168 – „Špatná odpověď“ v chatu (desktop i mobil) → Nastavení → Jarvis → Nahlášené odpovědi → test + scénář
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });
+  const rail = page.getByRole("complementary", { name: "Konverzace" });
+  if (width > 500) {
+    await rail.getByRole("button", { name: "+ Nový chat" }).click();
+    await page.waitForTimeout(600);
+  }
+  await aiSend(page, "Ahoj, jak se máš?");
+  const report = page.getByRole("button", { name: "Špatná odpověď" }).last();
+  check(`feedback ${label}: u odpovědi je „Špatná odpověď“`, await eventually(() => report.isVisible(), 5000));
+  await report.click();
+  const form = page.getByRole("form", { name: "Nahlásit špatnou odpověď" });
+  await form.getByLabel(/Co bylo špatně/).fill(`Měl se podívat do Aktivity (${label}).`);
+  if (label === "desktop") await page.screenshot({ path: `${OUT}ai-feedback-form-desktop.png` });
+  await form.getByRole("button", { name: "Nahlásit" }).click();
+  check(`feedback ${label}: nahlášeno`, await eventually(() => page.getByText(/Nahlášeno – díky/).isVisible(), 4000));
+  check(`feedback ${label}: chat bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (label === "mobil") await page.screenshot({ path: `${OUT}ai-feedback-mobile.png` });
+
+  await page.goto(`${BASE}/jarvis/settings`, { waitUntil: "networkidle" });
+  await page.getByRole("tab", { name: /Nahlášené odpovědi/ }).click();
+  const item = page.getByRole("list", { name: "Nahlášené odpovědi" }).locator("li").filter({ hasText: `(${label})` }).first();
+  check(`feedback ${label}: v přehledu s dotazem, poznámkou a souhrnem`, await eventually(() => item.isVisible(), 4000)
+    && (await item.innerText()).includes("Ahoj, jak se máš?") && (await item.innerText()).includes("Router: areas"));
+  const toTest = item.getByRole("button", { name: "Převést na test" });
+  check(`feedback ${label}: bez nástroje nejde převést na test`, await toTest.isDisabled());
+  await item.getByRole("button", { name: "get_recent_activity" }).click();
+  // Závod z review/CI: PATCH na serveru proběhne, ale odpověď podržíme, dokud se nenačte záložka „Převedeno na test“.
+  // Pozdě doručené uložení pak nesmí přepsat nově načtený výpis (dřív položka zmizela a ukázal se prázdný stav).
+  let releasePatch, patchApplied;
+  const held = new Promise((resolve) => (releasePatch = resolve));
+  // MRK-192: záložku přepnout až po zápisu na serveru – jinak GET výpisu občas předběhne PATCH (flaky v CI)
+  const applied = new Promise((resolve) => (patchApplied = resolve));
+  const patchRoute = /:8000\/ai\/feedback\/\d+$/;
+  await page.route(patchRoute, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const response = await route.fetch();
+    patchApplied();
+    await held;
+    await route.fulfill({ response });
+  });
+  await toTest.click();
+  await Promise.race([applied, page.waitForTimeout(4000)]);
+  await page.getByRole("tab", { name: /Převedeno na test/ }).click();
+  const tested = page.getByRole("list", { name: "Nahlášené odpovědi" }).locator("li").filter({ hasText: `(${label})` }).first();
+  const shownBeforeSave = await eventually(() => tested.isVisible(), 4000);
+  releasePatch();
+  await page.waitForTimeout(1000);
+  await page.unroute(patchRoute);
+  check(`feedback ${label}: převedeno na test (i když uložení doběhne po přepnutí záložky)`,
+    shownBeforeSave && (await tested.isVisible()));
+  if (label === "desktop") {
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 4000 }).catch(() => null),
+      tested.getByRole("button", { name: "Stáhnout scénář" }).click(),
+    ]);
+    check("feedback desktop: scénář se stáhne jako feedback-N.json", /^feedback-\d+\.json$/.test(download?.suggestedFilename() ?? ""), download?.suggestedFilename());
+    await page.screenshot({ path: `${OUT}jarvis-feedback-desktop.png`, fullPage: true });
+  } else {
+    check("feedback mobil: přehled bez přetečení", (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}jarvis-feedback-mobile.png`, fullPage: true });
+  }
+  check(`feedback ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
 
@@ -3632,6 +3733,54 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check("paměť: odešle druh a platnost (UTC ISO)", await eventually(() => posted.length === 1 && posted[0].kind === "temporary" && /^2099-12-31T\d\d:00:00\.000Z$/.test(posted[0].expires_at), 3000), JSON.stringify(posted));
   }
   check(`paměť ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
+// 29b) MRK-111 – Paměť: stav platnosti, zdroj, odkazy na nahrazenou / nahrazující vzpomínku, ruční změna stavu
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const patched = [];
+  const { ctx, page, errors } = await open("/memory", {
+    width, height: 900,
+    setup: async (p) => p.route("**/memory/*", async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      patched.push({ url: route.request().url(), body: JSON.parse(route.request().postData() || "{}") });
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "ok" }) });
+    }),
+  });
+  const list = page.getByRole("list", { name: "Poznámky paměti" });
+  await list.waitFor({ timeout: 5000 }).catch(() => undefined);
+  const oldRow = list.locator('[data-search-target="memory-92"]');
+  const newRow = list.locator('[data-search-target="memory-93"]');
+  const consideredRow = list.locator('[data-search-target="memory-94"]');
+  check(`paměť stav ${label}: nahrazená má štítek a odkaz na novou`,
+    (await oldRow.locator('[data-memory-status="superseded"]').innerText()) === "Nahrazeno"
+      && (await oldRow.locator('[data-memory-link="superseded-by"] a').getAttribute("href")) === "/memory?memory=93");
+  check(`paměť stav ${label}: nová odkazuje na nahrazenou a ukazuje zdroj`,
+    (await newRow.locator('[data-memory-link="supersedes"] a').getAttribute("href")) === "/memory?memory=92"
+      && (await newRow.innerText()).includes("Zdroj: chat s Jarvisem")
+      && (await newRow.locator("[data-memory-status]").count()) === 0);
+  check(`paměť stav ${label}: zvažovaná má štítek`, (await consideredRow.locator('[data-memory-status="considered"]').innerText()) === "Zvažováno");
+  check(`paměť stav ${label}: starší vzpomínka bez zdroje`, (await list.locator('[data-search-target="memory-1"]').innerText()).includes("Zdroj: neznámý"));
+  const linkBox = await newRow.locator('[data-memory-link="supersedes"] a').boundingBox();
+  check(`paměť stav ${label}: odkaz je dost velký na dotyk`, Boolean(linkBox && linkBox.height >= 40), JSON.stringify(linkBox));
+  await page.getByLabel("Stav", { exact: true }).first().selectOption("valid");
+  check(`paměť stav ${label}: filtr Platné pro AI skryje nahrazenou`, await eventually(async () => (await list.locator('[data-search-target="memory-92"]').count()) === 0 && (await list.locator('[data-search-target="memory-93"]').count()) === 1, 3000));
+  await page.getByLabel("Stav", { exact: true }).first().selectOption("superseded");
+  check(`paměť stav ${label}: filtr Nahrazeno`, await eventually(async () => (await list.locator("li[data-search-target]").count()) === 1, 3000));
+  await page.getByLabel("Stav", { exact: true }).first().selectOption("all");
+  check(`paměť stav ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await page.screenshot({ path: `${OUT}memory-status-${label}.png`, fullPage: true });
+  if (label === "desktop") {
+    await consideredRow.getByRole("button", { name: "Upravit" }).click();
+    const form = consideredRow.locator("form");
+    check("paměť stav: úprava ukazuje aktuální stav", (await form.getByLabel("Stav").inputValue()) === "considered");
+    await form.getByLabel("Stav").selectOption("cancelled");
+    await form.getByRole("button", { name: "Uložit změny" }).click();
+    check("paměť stav: ruční změna stavu odešle status", await eventually(() => patched.length === 1 && patched[0].url.endsWith("/memory/94") && patched[0].body.status === "cancelled", 3000), JSON.stringify(patched));
+    await oldRow.getByRole("button", { name: "Upravit" }).click();
+    check("paměť stav: nahrazená nemá výběr stavu", (await oldRow.locator("form select").count()) === 0 && (await oldRow.innerText()).includes("vrátíš jen zrušením nahrazení"));
+  }
+  check(`paměť stav ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
 
@@ -4458,7 +4607,7 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
 }
 
-// ===== 45. MRK-167: rychlé akce ze zkratek na ploše telefonu + Stav serveru =====
+// ===== 45. MRK-167: rychlé akce ze zkratek na ploše telefonu + Stav serveru (+ MRK-85 Diagnostika) =====
 {
   await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
   {
@@ -4493,10 +4642,268 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`stav serveru ${label}: řádky`, (await card.locator("[data-server-row]").count()) === 5
       && /V pořádku/.test(await card.innerText().catch(() => "")) && /Poslední záloha/.test(await card.innerText().catch(() => "")));
     check(`stav serveru ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    // MRK-85: Diagnostika – jen čísla po týdnech, poslední zálohy, otevřená upozornění
+    const diag = page.locator("[data-diagnostics]");
+    await diag.locator("[data-diagnostics-week]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const diagText = await diag.innerText().catch(() => "");
+    check(`diagnostika ${label}: 8 týdnů, 3 zálohy, 1 upozornění`,
+      (await diag.locator("[data-diagnostics-week]").count()) === 8 && (await diag.locator("[data-diagnostics-backup]").count()) === 3
+      && (await diag.locator('[data-diagnostics-ops="1"]').count()) === 1, diagText.slice(0, 200));
+    check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
+      && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
+    check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
+    await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });
     check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
     await ctx.close();
   }
+}
+
+// MRK-64 – Finance: import výpisu (upload → náhled → potvrzení → výsledek, neplatné řádky se souhlasem, zrušení,
+// už importováno, neznámý formát). Syntetické soubory z paměti; v DOM nikdy nic z obsahu souboru (CANARY).
+{
+  const CANARY = "CANARY64X";
+  const file = (text) => ({ name: "vypis.gpc", mimeType: "", buffer: Buffer.from(text) });
+  const state = async () => (await fetch(`${MOCK}/__mock/finance/state`)).json();
+  const noCanary = async (page) => !(await page.content()).includes(CANARY);
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  {
+    const { ctx, page, errors } = await open("/finance/import", { width: 1366, height: 900 });
+    const form = page.getByRole("form", { name: "Nový účet" });
+    check("import: bez účtu nabídne založení", await eventually(() => form.isVisible(), 6000));
+    check("import: formát a limit předem", /mBank – GPC \(ABO\).*nejvýš 20 MB/.test(await page.locator("main").innerText()));
+    await form.getByLabel("Název účtu").fill("Běžný účet");
+    await form.getByLabel("Banka (nepovinné)").fill("mBank");
+    await form.getByRole("button", { name: "Založit účet" }).click();
+    const input = page.getByLabel("Soubor s výpisem");
+    check("import: založený účet je vybraný a soubor jde nahrát", await eventually(async () => (await input.count()) === 1 && await input.isEnabled(), 4000)
+      && (await state()).accounts === 2);
+    check("import: výběr souboru přijímá výpisy", (await input.getAttribute("accept"))?.includes(".gpc"));
+
+    await input.setInputFiles(file(`UNKNOWN ${CANARY}`));
+    check("import: neznámý formát → bezpečná hláška", await eventually(() => page.getByRole("alert").filter({ hasText: "nepodařilo rozpoznat" }).isVisible(), 4000)
+      && await noCanary(page));
+
+    await input.setInputFiles(file(`GPC INVALID ${CANARY}`));
+    const confirm = page.getByRole("button", { name: /Importovat platné a přeskočit 2 neplatné/ });
+    check("import: náhled s počty, formátem a obdobím", await eventually(() => confirm.isVisible(), 4000)
+      && /mBank – GPC \(ABO\), verze 1/.test(await page.locator("main").innerText())
+      && /1\. 10\. 2026 – 31\. 10\. 2026/.test(await page.locator("main").innerText()));
+    const issues = page.getByRole("list", { name: "Problémy ve výpisu" });
+    check("import: problémy = řádek + kategorie + sloupec", (await issues.innerText()).includes("Řádek 5: neplatná částka (částka)") && await noCanary(page));
+    check("import: neplatné řádky bez souhlasu nejdou potvrdit", await confirm.isDisabled());
+    await page.screenshot({ path: `${OUT}finance-import-preview.png`, fullPage: true });
+    await page.getByLabel(/Neplatné řádky \(2\) přeskočit/).check();
+    await confirm.click();
+    check("import: výsledek s odkazem na transakce importu", await eventually(() => page.getByText("Import hotový: nové 4, už zapsané 1, přeskočené neplatné 2.").isVisible(), 4000)
+      && (await page.getByRole("link", { name: "Transakce z importu" }).getAttribute("href"))?.startsWith("/finance?import_id=")
+      && await page.getByText("Zdrojový soubor byl smazán; zůstal jen jeho otisk.").isVisible());
+    await page.screenshot({ path: `${OUT}finance-import-result.png`, fullPage: true });
+    const history = page.getByRole("list", { name: "Importy" });
+    check("import: historie bez názvu souboru", await eventually(async () => /Importováno/.test(await history.innerText().catch(() => "")), 4000)
+      && !(await history.innerText()).includes("vypis.gpc"));
+
+    await page.getByRole("button", { name: "Importovat další výpis" }).click();
+    await input.setInputFiles(file(`GPC INVALID ${CANARY}`));
+    check("import: stejný výpis podruhé = už importováno", await eventually(() => page.getByText(/Tenhle výpis už je importovaný/).isVisible(), 4000));
+    await page.getByRole("button", { name: "Nahrát jiný výpis" }).click();
+
+    // review MRK-64: server commit dokončí, ale odpověď se ztratí → UI netvrdí „nic se nezapsalo“
+    await input.setInputFiles(file(`GPC LOST ${CANARY}`));
+    const lostConfirm = page.getByRole("button", { name: /^Importovat/ });
+    await lostConfirm.waitFor({ timeout: 4000 }).catch(() => undefined);
+    await page.route("**/finance/imports/*/commit*", async (route) => {
+      await route.fetch().catch(() => undefined);
+      await route.abort("failed");
+    });
+    await lostConfirm.click();
+    const unverified = page.getByRole("alert").filter({ hasText: "výsledek importu není ověřený" });
+    check("import: ztracená odpověď commitu = neověřený výsledek, ne „nic se nezapsalo“",
+      await eventually(() => unverified.isVisible(), 4000)
+        && !(await unverified.innerText()).includes("Nic se nezapsalo")
+        && (await state()).imports.filter((s) => s === "committed").length === 2);
+    await page.unroute("**/finance/imports/*/commit*");
+    check("import: po neověřeném výsledku se historie načte znovu a ukáže zapsaný import",
+      await eventually(async () => (await history.innerText().catch(() => "")).match(/Importováno/g)?.length === 2, 4000));
+    await page.screenshot({ path: `${OUT}finance-import-unverified.png`, fullPage: true });
+    // náhled zůstal; zrušení už zapsaného náhledu backend odmítne jako neaktivní → zpět na výběr souboru
+    await page.getByRole("button", { name: "Zrušit import" }).click();
+    await input.waitFor({ timeout: 4000 }).catch(() => undefined);
+
+    await input.setInputFiles(file(`GPC OK ${CANARY}`));
+    const cancel = page.getByRole("button", { name: "Zrušit import" });
+    await cancel.waitFor({ timeout: 4000 }).catch(() => undefined);
+    await cancel.click();
+    check("import: zrušení vrátí výběr souboru a náhled zruší", await eventually(async () => (await input.count()) === 1
+      && (await state()).imports.includes("cancelled"), 4000));
+    check("import: nic ze souboru v DOM ani localStorage", await noCanary(page)
+      && !(await page.evaluate(() => JSON.stringify(window.localStorage))).includes(CANARY));
+    check("import 1366: bez chyb JS", errors.length === 0, errors.join("; "));
+
+    await page.goto(`${BASE}/finance?import_id=101`, { waitUntil: "networkidle" });
+    check("finance: ?import_id filtruje transakce importu", await eventually(() => page.getByText("Transakce z importu #101").isVisible(), 4000));
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open("/finance/import", { width: 390, height: 844 });
+    const input = page.getByLabel("Soubor s výpisem");
+    await input.waitFor({ timeout: 6000 }).catch(() => undefined);
+    await input.setInputFiles(file(`GPC MOBILE INVALID ${CANARY}`));
+    await page.getByRole("list", { name: "Počty řádků" }).waitFor({ timeout: 4000 }).catch(() => undefined);
+    check("import 390: náhled bez přetečení", (await page.getByRole("list", { name: "Počty řádků" }).isVisible())
+      && (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.screenshot({ path: `${OUT}finance-import-mobile.png`, fullPage: true });
+    check("import 390: bez chyb JS", errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK}/__mock/finance/reset`);
+}
+
+// MRK-65 – Finance: transakce (filtry, hledání, stránkování, ruční kategorie, původ kategorie) a nastavení
+// (účty, kategorie, pravidla). Syntetická data z mock-api; desktop + mobil, bez přetečení.
+for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  {
+    const { ctx, page, errors } = await open("/finance/transactions", viewport);
+    const list = page.getByRole("list", { name: "Transakce" });
+    const items = list.locator(":scope > li");
+    // regrese: klientská navigace (Link / router) na stránku s jinými parametry musí převzít filtry z nové adresy
+    await page.evaluate(() => window.next.router.push("/finance/transactions?review=possible_duplicate"));
+    check(`transakce ${label}: filtr z adresy i při klientské navigaci`, await eventually(async () => page.url().endsWith("review=possible_duplicate")
+      && (await page.getByLabel("Ke kontrole").inputValue()) === "possible_duplicate" && (await items.count()) === 1, 6000));
+    await page.evaluate(() => window.next.router.push("/finance/transactions"));
+    await eventually(async () => (await page.getByLabel("Ke kontrole").inputValue()) === "", 6000);
+    check(`transakce ${label}: první stránka (50)`, await eventually(async () => (await items.count()) === 50, 6000), String(await items.count()));
+    await page.getByRole("button", { name: "Načíst další" }).click();
+    check(`transakce ${label}: Načíst další doplní zbytek`, await eventually(async () => (await items.count()) === 62, 4000)
+      && (await page.getByRole("button", { name: "Načíst další" }).count()) === 0);
+    check(`transakce ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    if (label === "desktop") await page.screenshot({ path: `${OUT}finance-transactions-desktop.png` });
+    else await page.screenshot({ path: `${OUT}finance-transactions-mobile.png` });
+
+    await page.getByLabel("Hledat transakce").fill("albert");
+    check(`transakce ${label}: hledání`, await eventually(async () => {
+      const n = await items.count();
+      return n > 0 && n < 62 && (await list.innerText()).includes("ALBERT") && !(await list.innerText()).includes("Kino");
+    }, 4000));
+    await page.getByLabel("Hledat transakce").fill("");
+    await page.getByLabel("Ke kontrole").selectOption("uncategorized");
+    check(`transakce ${label}: filtr Nezařazené`, await eventually(async () => {
+      const n = await items.count();
+      if (n === 0 || n >= 50) return false;
+      const selects = list.locator("select");
+      for (let i = 0; i < Math.min(n, 5); i++) {
+        if ((await selects.nth(i).locator("option:checked").innerText()) !== "Nezařazeno") return false;
+      }
+      return true;
+    }, 4000));
+
+    const first = items.first();
+    await first.locator("select").selectOption({ label: "Zábava" });
+    check(`transakce ${label}: ruční kategorie v řádku`, await eventually(() => first.getByText("ruční").isVisible(), 4000)
+      || await eventually(() => list.getByText("ruční").first().isVisible(), 2000));
+    await page.getByLabel("Ke kontrole").selectOption("");
+    await page.getByRole("button", { name: /ALBERT/ }).first().click();
+    const drawer = page.getByRole("dialog", { name: "Detail transakce" });
+    check(`transakce ${label}: detail ukáže pravidlo jako původ`, await eventually(() => drawer.getByText(/Pravidlo #1 – Albert = potraviny/).isVisible(), 4000));
+    await page.keyboard.press("Escape");
+    const salary = page.getByRole("button", { name: /Zaměstnavatel/ }).first();
+    await salary.click();
+    check(`transakce ${label}: ruční volba v detailu + zrušení`, await eventually(() => drawer.getByText("Ruční volba").isVisible(), 4000)
+      && await (async () => {
+        await drawer.getByRole("button", { name: "Zrušit ruční volbu" }).click();
+        return eventually(() => drawer.getByText(/Nezařazeno – žádné pravidlo/).isVisible(), 4000);
+      })());
+    if (label === "mobil") await page.screenshot({ path: `${OUT}finance-transaction-detail-mobile.png` });
+    await page.keyboard.press("Escape");
+    check(`transakce ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  {
+    // regrese (review #188): na záložku z adresy se jde i klientskou navigací (odkaz z „Co se změnilo“)
+    const { ctx, page, errors } = await open("/finance/transactions", viewport);
+    await page.evaluate(() => window.next.router.push("/finance/settings?tab=rules"));
+    const rulesList = page.getByRole("list", { name: "Pravidla v pořadí, v jakém se použijí" });
+    check(`nastavení financí ${label}: pravidla (klientská navigace)`, await eventually(async () => page.url().endsWith("tab=rules")
+      && (await page.getByRole("tab", { name: "Pravidla" }).getAttribute("aria-selected")) === "true", 6000));
+    check(`nastavení financí ${label}: pravidla`, await eventually(() => rulesList.getByText("Albert = potraviny").isVisible(), 6000));
+    const form = page.getByRole("form", { name: "Nové pravidlo" });
+    await form.getByRole("button", { name: "Přidat pravidlo" }).click();
+    check(`nastavení financí ${label}: validace pravidla`, await form.getByText("Vyplň, podle čeho se má pravidlo řídit.").isVisible()
+      && await form.getByText("Vyber kategorii.").isVisible());
+    await form.getByLabel("Druh pravidla").selectOption("description_contains");
+    await form.getByLabel("Text").fill("DPP");
+    await form.getByLabel("Kategorie").selectOption({ label: "Doprava" });
+    await form.getByLabel("Priorita").fill("10");
+    await form.getByLabel("Částka do (Kč)").fill("100");
+    await form.getByRole("button", { name: "Přidat pravidlo" }).click();
+    const added = rulesList.locator(":scope > li").first();
+    check(`nastavení financí ${label}: nové pravidlo nahoře (nižší priorita)`, await eventually(async () => /\bP10\b/.test(await added.innerText())
+      && (await added.innerText()).includes("Doprava") && (await added.innerText()).includes("do 100"), 4000));
+    await added.getByRole("button", { name: "Archivovat" }).click();
+    check(`nastavení financí ${label}: archivace pravidla`, await eventually(async () => !/\bP10\b/.test(await rulesList.innerText()), 4000));
+    check(`nastavení financí ${label}: bez přetečení (pravidla)`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    if (label === "desktop") await page.screenshot({ path: `${OUT}finance-settings-rules-desktop.png`, fullPage: true });
+    else await page.screenshot({ path: `${OUT}finance-settings-rules-mobile.png`, fullPage: true });
+
+    // změna ?tab na už otevřené stránce (klientská navigace) přepne záložku
+    await page.evaluate(() => window.next.router.push("/finance/settings?tab=categories"));
+    check(`nastavení financí ${label}: změna ?tab na otevřené stránce`, await eventually(async () =>
+      (await page.getByRole("tab", { name: "Kategorie" }).getAttribute("aria-selected")) === "true", 6000));
+    const catForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Přidat kategorii" }) });
+    await catForm.getByLabel("Název").fill("Koníčky");
+    await catForm.getByRole("button", { name: "Přidat kategorii" }).click();
+    check(`nastavení financí ${label}: nová kategorie`, await eventually(() => page.getByRole("region", { name: "Výdaje" }).getByText("Koníčky").isVisible(), 4000));
+    check(`nastavení financí ${label}: vestavěná nejde archivovat`, (await page.getByRole("region", { name: "Výdaje" }).locator("li").filter({ hasText: "Potraviny" }).getByRole("button", { name: "Archivovat" }).count()) === 0);
+    await page.getByRole("tab", { name: "Účty" }).click();
+    check(`nastavení financí ${label}: klik na záložku přepíše ?tab`, await eventually(() => page.url().endsWith("tab=accounts"), 4000));
+    check(`nastavení financí ${label}: účty`, await eventually(() => page.getByRole("list", { name: "Účty" }).getByText("Ruční / hotovost").isVisible(), 4000));
+    check(`nastavení financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    check(`nastavení financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+}
+await fetch(`${MOCK}/__mock/finance/reset`);
+
+// MRK-66 – Finance: měsíční přehled na /finance (součty, kategorie, největší výdaje, ke kontrole, posun měsíce).
+for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  const { ctx, page, errors } = await open("/finance", viewport);
+  const heading = page.getByRole("heading", { name: "Přehled · Říjen 2026" });
+  check(`přehled financí ${label}: aktuální měsíc`, await eventually(() => heading.isVisible(), 6000));
+  const cats = page.getByRole("list", { name: "Výdaje podle kategorií" }).locator(":scope > li");
+  const largest = page.getByRole("list", { name: "Největší výdaje" }).locator(":scope > li");
+  check(`přehled financí ${label}: kategorie a největší výdaje`, await eventually(async () => (await cats.count()) >= 2
+    && (await cats.count()) <= 6 && (await largest.count()) === 5, 4000), `${await cats.count()} / ${await largest.count()}`);
+  check(`přehled financí ${label}: rozdíl proti minulému měsíci`, await page.getByText("proti září").first().isVisible());
+  check(`přehled financí ${label}: další měsíc zakázaný`, await page.getByRole("button", { name: "Další měsíc" }).isDisabled());
+  check(`přehled financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await page.getByRole("heading", { name: "Přehled · Říjen 2026" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}finance-overview-${label === "desktop" ? "desktop" : "mobile"}.png` });
+  await page.getByRole("button", { name: "Předchozí měsíc" }).click();
+  check(`přehled financí ${label}: předchozí měsíc`, await eventually(async () => await page.getByRole("heading", { name: "Přehled · Září 2026" }).isVisible()
+    && await page.getByText("V tomhle měsíci žádné výdaje.").isVisible()
+    && !(await page.getByRole("button", { name: "Další měsíc" }).isDisabled()), 4000));
+  // regrese (review #189): po přidání i smazání transakce se přehled načte znovu a vybraný měsíc zůstane
+  let overviewLoads = 0;
+  page.on("request", (r) => { if (new URL(r.url()).pathname.endsWith("/finance/overview")) overviewLoads += 1; });
+  await page.getByRole("button", { name: "+ Přidat příjem" }).click();
+  await page.getByLabel("Částka (Kč)").fill("100");
+  await page.getByLabel("Kategorie").fill("Výplata");
+  await page.getByRole("button", { name: "Uložit příjem" }).click();
+  check(`přehled financí ${label}: obnoví se po přidání transakce (měsíc zůstane)`, await eventually(async () => overviewLoads >= 1
+    && await page.getByRole("heading", { name: "Přehled · Září 2026" }).isVisible(), 6000), String(overviewLoads));
+  const before = overviewLoads;
+  await page.getByRole("button", { name: /^Smazat transakci / }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Smazat" }).click();
+  check(`přehled financí ${label}: obnoví se po smazání transakce`, await eventually(async () => overviewLoads > before, 6000), `${before} → ${overviewLoads}`);
+  await page.getByRole("button", { name: "Další měsíc" }).click();
+  await heading.waitFor({ timeout: 4000 }).catch(() => undefined);
+  await page.getByRole("link", { name: /^Nezařazené: \d+$/ }).click();
+  check(`přehled financí ${label}: odkaz Nezařazené otevře filtr`, await eventually(async () => page.url().includes("/finance/transactions?review=uncategorized")
+    && (await page.getByRole("combobox", { name: "Ke kontrole" }).inputValue()) === "uncategorized", 6000));
+  check(`přehled financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
 }
 
 await browser.close();

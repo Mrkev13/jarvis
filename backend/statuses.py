@@ -38,3 +38,11 @@ def is_goal_inactive(status) -> bool:
 
 # MRK-84: druh vzpomínky (Memory.kind). temporary = s datem platnosti (expires_at), po něm se nepoužije.
 MEMORY_KINDS = ("fact", "temporary", "decision")
+# MRK-111: stav platnosti vzpomínky (Memory.status). considered = zvažovaná možnost (do promptu se štítkem „zvažováno“),
+# confirmed = potvrzená dohoda/fakt, cancelled = zrušená, superseded = nahrazená novější vzpomínkou (nastaví jen
+# potvrzené nahrazení, ručně ne). cancelled a superseded se do promptu ani do vyhledávání nedostanou.
+MEMORY_STATUSES = ("considered", "confirmed", "cancelled", "superseded")
+MEMORY_SETTABLE_STATUSES = ("considered", "confirmed", "cancelled")
+MEMORY_INVALID_STATUSES = ("cancelled", "superseded")
+# MRK-111: odkud vzpomínka je (Memory.source); NULL = vznikla před MRK-111 (neznámý zdroj)
+MEMORY_SOURCES = ("chat", "manual", "import")

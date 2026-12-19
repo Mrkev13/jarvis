@@ -175,6 +175,7 @@ class FinanceTransaction(Base):
     category_source = Column(String(20))  # legacy / manual / rule / none
     override_category_id = Column(Integer, ForeignKey("finance_categories.id", ondelete="RESTRICT"))
     effective_category_id = Column(Integer, ForeignKey("finance_categories.id", ondelete="RESTRICT"))
+    rule_id = Column(Integer, ForeignKey("finance_rules.id", ondelete="RESTRICT"))  # MRK-65: pravidlo systémové kategorie
     # --- vazby a stavy ---
     transfer_link_id = Column(Integer, ForeignKey("finance_transactions.id", ondelete="RESTRICT"))
     review_flag = Column(Boolean, nullable=False, default=False)
@@ -202,6 +203,11 @@ class Goal(Base):
 
 class Memory(Base):
     __tablename__ = "memories"
+    __table_args__ = (
+        # MRK-111: statuses.MEMORY_STATUSES / MEMORY_SOURCES
+        CheckConstraint("status IN ('considered', 'confirmed', 'cancelled', 'superseded')", name="ck_memories_status"),
+        CheckConstraint("source IS NULL OR source IN ('chat', 'manual', 'import')", name="ck_memories_source"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
 
@@ -218,6 +224,11 @@ class Memory(Base):
     expires_at = Column(DateTime, nullable=True)
     supersedes_id = Column(Integer, ForeignKey("memories.id", name="fk_memories_supersedes_id", ondelete="SET NULL"),
                            nullable=True)
+    # MRK-111: stav platnosti (statuses.MEMORY_STATUSES) a zdroj (statuses.MEMORY_SOURCES, NULL = před MRK-111);
+    # source_at = kdy vzpomínka ze zdroje vznikla (naive UTC; NULL = použij created_at)
+    status = Column(String(20), nullable=False, default="confirmed", server_default="confirmed")
+    source = Column(String(20), nullable=True)
+    source_at = Column(DateTime, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(
@@ -617,8 +628,52 @@ class Message(Base):
     role = Column(String(20), nullable=False)
     content = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # MRK-168: strukturovaný souhrn, jak odpověď vznikla (route, názvy nástrojů po kolech, pending akce) – JSON,
+    # bez promptu, argumentů a výsledků nástrojů. Jen u odpovědí z LLM cesty.
+    ai_trace = Column(Text, nullable=True)
 
     conversation = relationship("Conversation", back_populates="messages")
+
+
+class AiFeedbackReport(Base):
+    """MRK-168: nahlášená špatná odpověď Jarvise → přehled → regresní scénář (ai_feedback.py)."""
+    __tablename__ = "ai_feedback_reports"
+
+    id = Column(Integer, primary_key=True)
+    message_id = Column(Integer, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True, unique=True)
+    question = Column(Text, nullable=True)  # None = neuloženo (Finance) nebo dotaz chybí
+    answer = Column(Text, nullable=True)
+    trace = Column(Text, nullable=True)  # kopie messages.ai_trace v okamžiku nahlášení
+    note = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="new")  # new | test | resolved
+    expected = Column(Text, nullable=True)  # JSON {"tools": [...]} – co měl Jarvis zvolit
+    redacted = Column(Boolean, nullable=False, default=False)  # text dotazu/odpovědi se kvůli Finance neuložil
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+Index("ix_ai_feedback_reports_status", AiFeedbackReport.status)
+
+
+class AiCallMetric(Base):
+    """MRK-85: jeden požadavek na AI chat – jen čísla (latence, počty volání, tokeny, chyby) a kód trasy nástrojů.
+    Nikdy dotaz, odpověď, argumenty ani text chyby. Retence 30 dní (ai_metrics.prune, hodinový job)."""
+    __tablename__ = "ai_call_metrics"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    latency_ms = Column(Integer, nullable=False)
+    llm_calls = Column(Integer, nullable=False, default=0)
+    tool_rounds = Column(Integer, nullable=False, default=0)
+    prompt_tokens = Column(Integer, nullable=False, default=0)
+    completion_tokens = Column(Integer, nullable=False, default=0)
+    rate_limited = Column(Integer, nullable=False, default=0)  # počet odpovědí 429
+    api_errors = Column(Integer, nullable=False, default=0)    # počet jiných chyb API
+    failed = Column(Boolean, nullable=False, default=False)    # požadavek skončil výjimkou
+    route = Column(String(30), nullable=True)                  # kód trasy nástrojů (tool_router), ne text
+
+
+Index("ix_ai_call_metrics_created_at", AiCallMetric.created_at)
 
 
 class Notification(Base):

@@ -7,6 +7,10 @@ const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const jarvis = document.getElementById("jarvis");
 const bubble = document.getElementById("bubble");
 
+let lastPersonality = "";
+let lastLife = "";
+let lastMilestone = null;
+
 async function refresh() {
   try {
     const v = await invoke("mascot_state");
@@ -16,6 +20,24 @@ async function refresh() {
     bubble.hidden = !v.bubble;
     bubble.textContent = v.bubble || "";
     bubble.classList.toggle("long", (v.bubble || "").length > 90); // ranní pozdrav (MRK-163)
+    // MRK-185: osobnost pro řeč těla 3D draka (mascot3d.js) – jen při změně
+    const p = JSON.stringify([v.personality || null, v.personality_rev || 0]);
+    if (p !== lastPersonality) {
+      lastPersonality = p;
+      jarvis.dataset.personality = JSON.stringify({ traits: v.personality || null, rev: v.personality_rev || 0 });
+      jarvis.dispatchEvent(new CustomEvent("jarvis-personality"));
+    }
+    // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně
+    const l = JSON.stringify(v.life || null);
+    if (l !== lastLife) {
+      lastLife = l;
+      jarvis.dataset.life = l;
+      jarvis.dispatchEvent(new CustomEvent("jarvis-life"));
+    }
+    // MRK-191: nový milník (bublinu ukazuje agent) → drak oslaví; první načtení stav jen zapamatuje
+    const m = v.milestone_rev || 0;
+    if (lastMilestone !== null && m !== lastMilestone) jarvis.dispatchEvent(new CustomEvent("jarvis-milestone"));
+    lastMilestone = m;
   } catch {
     jarvis.dataset.mood = "warning";
   }
@@ -23,7 +45,11 @@ async function refresh() {
 
 // klik vs. tažení: pohyb o víc než 4 px = přesun okna, jinak otevřít Hub
 // 3D drak na klik krátce zareaguje (událost jarvis-poke čte mascot3d.js, MRK-179)
+// MRK-191: historie interakcí – agent si drží jen počty (klik, pohlazení, přehrané animace)
+const record = (kind, name) => invoke("dragon_record", { kind, name: name ?? null }).catch(() => {});
+jarvis.addEventListener("jarvis-record", (e) => record(e.detail?.kind, e.detail?.name));
 const poke = () => {
+  record("click");
   jarvis.dispatchEvent(new CustomEvent("jarvis-poke"));
   invoke("open_hub").catch(() => {});
 };
@@ -43,12 +69,27 @@ jarvis.addEventListener("pointerup", () => {
   down = null;
   if (wasClick) poke();
 });
+// MRK-202: rychlé menu draka (pravé tlačítko, klávesa Menu / Shift+F10); jinde v okně žádné menu WebView
+document.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  if (e.target instanceof Node && jarvis.contains(e.target)) invoke("dragon_menu").catch(() => {});
+});
 jarvis.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
     poke();
   }
 });
+
+// MRK-188: pohyb po ploše – fáze z agenta (chůze, vzlet, let, přistání, klid) předá 3D drakovi
+tauri.event
+  .listen("jarvis-roam", (e) => jarvis.dispatchEvent(new CustomEvent("jarvis-roam", { detail: e.payload })))
+  .catch(() => {});
+// omezený pohyb ve Windows (Usnadnění → Efekty animace) = drak sám nikam nechodí
+const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+const reportMotion = () => invoke("set_reduced_motion", { reduced: reduce.matches }).catch(() => {});
+reduce.addEventListener("change", reportMotion);
+reportMotion();
 
 refresh();
 setInterval(refresh, 1500);

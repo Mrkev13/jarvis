@@ -2,10 +2,11 @@
 
 import { HudCore } from "@/components/jarvis/HudCore";
 import { financeCore } from "@/lib/hudModules";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
 import {
   Button,
+  ButtonLink,
   Card,
   CardHeader,
   ConfirmDialog,
@@ -22,6 +23,7 @@ import {
   StatGrid,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
+import { MonthOverview, type MonthOverviewHandle } from "@/modules/finance/MonthOverview";
 import { financeCategoryLabel } from "@/lib/labels";
 import { apiJson, jsonBody } from "@/lib/api";
 import { formatCzkExact, formatDate, formatSigned, plural } from "@/lib/format";
@@ -63,7 +65,15 @@ function balanceTone(value: number | undefined): Tone {
 
 export default function FinancePage() {
   const summary = useApiResource<FinanceSummary>("/finance/summary");
-  const txs = useApiResource<FinanceTransaction[]>("/finance/transactions");
+  // MRK-64: ?import_id=N (odkaz z výsledku importu) → jen transakce toho importu
+  const [importId, setImportId] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const id = Number(new URLSearchParams(window.location.search).get("import_id"));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  });
+  const txs = useApiResource<FinanceTransaction[]>(
+    importId ? `/finance/transactions?import_id=${importId}` : "/finance/transactions",
+  );
   const transactions = txs.data ?? [];
   // Nově přidané transakce krátce zvýraznit (první načtený seznam se nezvýrazňuje).
   const newTxIds = useNewIds(
@@ -83,8 +93,11 @@ export default function FinancePage() {
   const refreshFailed = !loadFailed && Boolean(summary.error || txs.error);
   const refreshing = summary.refreshing || txs.refreshing;
 
+  // MRK-66: po zápisu (přidání/smazání) i měsíční přehled – ten má vlastní resource a vybraný měsíc
+  const overviewRef = useRef<MonthOverviewHandle>(null);
+
   async function loadData() {
-    await Promise.all([summary.reload(), txs.reload()]);
+    await Promise.all([summary.reload(), txs.reload(), overviewRef.current?.reload()]);
   }
 
   function openForm(type: "income" | "expense") {
@@ -151,9 +164,18 @@ export default function FinancePage() {
       <PageHeader
         eyebrow={<HudLabel>Modul · finance</HudLabel>}
         title="Finance"
-        subtitle="Zůstatek, příjmy, výdaje a transakce."
+        subtitle="Zůstatek, přehled měsíce a transakce."
         actions={
           <>
+            <ButtonLink href="/finance/transactions" variant="secondary">
+              Transakce
+            </ButtonLink>
+            <ButtonLink href="/finance/import" variant="secondary">
+              Importovat výpis
+            </ButtonLink>
+            <ButtonLink href="/finance/settings" variant="ghost">
+              Nastavení
+            </ButtonLink>
             <Button
               variant="secondary"
               onClick={() => openForm("income")}
@@ -265,12 +287,27 @@ export default function FinancePage() {
             </StatGrid>
           </section>
 
+          {/* MRK-66: měsíc z ledgeru (bez převodů a zrušených řádků) */}
+          <MonthOverview ref={overviewRef} />
+
           <PageSection
             labelledBy="finance-transactions"
-            title="Poslední transakce"
+            title={importId ? `Transakce z importu #${importId}` : "Poslední transakce"}
             actions={
-              <span className="text-sm text-ink-muted tabular-nums">
+              <span className="flex items-center gap-3 text-sm text-ink-muted tabular-nums">
                 {count} {plural(count, "transakce", "transakce", "transakcí")}
+                {importId ? (
+                  <button
+                    type="button"
+                    className="text-accent-strong hover:underline"
+                    onClick={() => {
+                      setImportId(null);
+                      window.history.replaceState(null, "", "/finance");
+                    }}
+                  >
+                    Zobrazit vše
+                  </button>
+                ) : null}
               </span>
             }
           >

@@ -110,6 +110,69 @@ function renderMascot(v) {
   $("mascot-enabled").checked = v.mascot_enabled;
   if (!webUrlTouched) $("web-url").value = v.hub_web_url_setting || "";
   $("web-url-info").textContent = v.hub_web_url ? `Klik na Jarvise otevře ${v.hub_web_url}/ai` : "Adresa se doplní po spárování.";
+  // MRK-188: pohyb po ploše a zkratky
+  $("dragon-roam").checked = v.mascot_roam;
+  $("dragon-windows").checked = v.mascot_windows;
+  $("dragon-windows").disabled = !v.mascot_roam;
+  $("dragon-anchored").checked = v.mascot_anchored;
+  $("dragon-through").checked = v.mascot_click_through;
+  if (!keysTouched) {
+    $("shortcut-home").value = v.shortcut_home || "";
+    $("shortcut-hide").value = v.shortcut_hide || "";
+  }
+  const info = $("shortcut-info");
+  info.textContent = v.shortcut_error || "Zkratky fungují kdekoli ve Windows, i bez otevřeného okna. Potřebují Ctrl, Alt nebo Win.";
+  info.classList.toggle("bad-text", !!v.shortcut_error);
+}
+
+// MRK-188: uloží pohyb, ukotvení, průchozí režim a zkratky najednou (agent je zkontroluje a zaregistruje)
+let keysTouched = false;
+const saveDragon = (msg) =>
+  act(() => invoke("set_dragon", {
+    settings: {
+      roam: $("dragon-roam").checked,
+      windows: $("dragon-windows").checked,
+      anchored: $("dragon-anchored").checked,
+      clickThrough: $("dragon-through").checked,
+      shortcutHome: $("shortcut-home").value,
+      shortcutHide: $("shortcut-hide").value,
+    },
+  }), msg);
+
+// MRK-191: přehled historie draka (počty z agenta, nic dalšího)
+const ANIMATION_LABELS = {
+  Idle_Look: "rozhlížení",
+  Idle_WingCheck: "kontrola křídel",
+  Idle_TailWag: "vrtění ocasem",
+  Idle_Stretch: "protahování",
+  Idle_Yawn: "zívání",
+  Idle_Shake: "oklepání",
+};
+const czDate = (iso) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : "";
+};
+function renderDragon(d) {
+  const ul = $("dragon-stats");
+  ul.replaceChildren();
+  if (!d) return;
+  const rows = [];
+  if (d.first_seen) {
+    const days = d.days_together ?? 0;
+    rows.push(["Spolu od", `${czDate(d.first_seen)}${days ? ` (${days} ${days === 1 ? "den" : days < 5 ? "dny" : "dní"})` : " (dnes)"}`]);
+  }
+  rows.push(["Interakce", `${d.interactions} (kliknutí ${d.clicks}, pohlazení ${d.pets})`]);
+  if (d.favourite_spot) rows.push(["Oblíbené místo", d.favourite_spot]);
+  if (d.top_animations?.length)
+    rows.push(["Nejčastěji", d.top_animations.map(([n, c]) => `${ANIMATION_LABELS[n] || n} ${c}×`).join(", ")]);
+  if (d.milestones) rows.push(["Milníky", String(d.milestones)]);
+  for (const [k, v] of rows) {
+    const li = document.createElement("li");
+    const b = document.createElement("strong");
+    b.textContent = `${k}: `;
+    li.append(b, v);
+    ul.append(li);
+  }
 }
 
 async function refresh() {
@@ -151,6 +214,7 @@ async function refresh() {
   show($("update-status"), !!v.update_status);
   renderReplays(v);
   renderMascot(v);
+  renderDragon(v.dragon);
   renderApps(v.apps);
   renderRecent(v.state.recent);
   $("version").textContent = `Verze ${v.version}`;
@@ -191,6 +255,10 @@ $("replays-form").addEventListener("submit", (e) => {
   act(() => invoke("set_replays", { enabled: $("replays-enabled").checked, dir: $("replays-dir").value }), "Složka uložena.")
     .then(() => { replaysDirTouched = false; });
 });
+$("dragon-reset").addEventListener("click", () => {
+  if (confirm("Smazat historii draka? Počty, oblíbené místo i milníky začnou od nuly."))
+    act(() => invoke("reset_dragon_history"), "Historie draka smazána.");
+});
 $("mascot-enabled").addEventListener("change", (e) =>
   act(() => invoke("set_mascot", { enabled: e.target.checked, webUrl: $("web-url").value })));
 $("web-url").addEventListener("input", () => { webUrlTouched = true; });
@@ -199,6 +267,13 @@ $("mascot-form").addEventListener("submit", (e) => {
   act(() => invoke("set_mascot", { enabled: $("mascot-enabled").checked, webUrl: $("web-url").value }), "Adresa uložena.")
     .then(() => { webUrlTouched = false; });
 });
+for (const id of ["dragon-roam", "dragon-windows", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
+for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });
+$("dragon-keys-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  saveDragon("Zkratky uloženy.").then(() => { keysTouched = false; });
+});
+$("dragon-home").addEventListener("click", () => act(() => invoke("dragon_home")));
 $("autostart").addEventListener("change", (e) => act(() => invoke("set_autostart", { enabled: e.target.checked })));
 $("auto-update").addEventListener("change", (e) => act(() => invoke("set_auto_update", { enabled: e.target.checked })));
 $("check-update").addEventListener("click", () => act(() => invoke("check_update_now")));

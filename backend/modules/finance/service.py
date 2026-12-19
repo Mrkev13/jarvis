@@ -331,8 +331,11 @@ def transaction_dict(tx: FinanceTransaction) -> dict:
     }
 
 
-def list_transactions(db: Session, limit: int | None = None) -> list[dict]:
-    q = active_transactions(db).order_by(FinanceTransaction.booked_on.desc(), FinanceTransaction.created_at.desc(),
+def list_transactions(db: Session, limit: int | None = None, import_id: int | None = None) -> list[dict]:
+    q = active_transactions(db)
+    if import_id is not None:  # MRK-64: odkaz z výsledku importu
+        q = q.filter(FinanceTransaction.import_id == import_id)
+    q = q.order_by(FinanceTransaction.booked_on.desc(), FinanceTransaction.created_at.desc(),
                                          FinanceTransaction.id.desc())
     if limit:
         q = q.limit(limit)

@@ -266,6 +266,7 @@ def _relevant_memories(db: Session) -> list[dict]:
             "category": it.category,
             "content": it.content,
             "importance": it.importance,
+            "status": memory_service.status_of(it),  # MRK-111: considered = jen zvažováno
         }
         for it in items
     ]

@@ -91,6 +91,9 @@ class AdapterRegistry:
     def get(self, adapter_id: str) -> ImportAdapter | None:
         return self._adapters.get(adapter_id)
 
+    def all(self) -> list[ImportAdapter]:
+        return sorted(self._adapters.values(), key=lambda a: a.id)
+
     def select(self, head: bytes) -> ImportAdapter:
         matches = [a for a in self._adapters.values() if _safe_detect(a, head)]
         if len(matches) != 1:

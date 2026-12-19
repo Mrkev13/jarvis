@@ -96,6 +96,12 @@ Jedna kontrola nemůže pokrýt všechny typy selhání:
 
 Alert má uvádět, která vrstva selhala. Úspěšný HTTP ping na proxy nesmí maskovat nezdravý `/health` payload.
 
+**Hlídač serveru (MRK-162, zavedeno):** `deploy/v3/lib/watchdog-v3.py` každou minutu na hostu. Po 5 min bez internetu
+sám obnoví Wi-Fi (`networkctl reconfigure` s vypnutým Wi-Fi power save – příčina výpadku 7. 12. 2026, pak
+`netplan apply`), hlídá Hub, disk a místní zálohu a stav předá Hubu souborem v `backups/ops`; Hub pošle oznámení s
+pushem, i o výpadku sítě, jakmile je zase online. Úplný výpadek hostu nebo napájení tím nahlášen není – to zůstává na
+externím heartbeatu (healthchecks.io). Detaily: [operations.md](operations.md#server-watchdog-notifications-mrk-162).
+
 ## 7. Aktualizační politika
 
 Kritické služby se neaktualizují unattended Watchtower-style upgradem. Diun pouze oznámí dostupnou verzi. Kritické jsou zejména PostgreSQL, Vaultwarden, Immich, Home Assistant, Nextcloud a Standa Hub.

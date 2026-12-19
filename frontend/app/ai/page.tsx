@@ -183,6 +183,7 @@ export default function AiPage() {
           onConfirm={(a) => void chat.confirm(a)}
           onReject={(a) => void chat.reject(a)}
           onUndo={(o) => void chat.requestUndo(o)}
+          onReport={chat.reportAnswer}
           onPickSuggestion={(text) => {
             setDraft(text);
             focusComposer();

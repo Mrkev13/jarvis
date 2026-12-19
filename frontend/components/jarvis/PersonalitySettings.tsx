@@ -22,7 +22,7 @@ type Saved = Pick<PersonalityResponse, "traits" | "preset" | "is_default" | "upd
 
 /**
  * MRK-184: Jarvis → Osobnost. Šest vlastností 0–100 %, hotové profily, obnovení výchozích hodnot.
- * Uložení jde do Aktivity. Osobnost mění jen styl projevu (drak teď, chat a hlas později).
+ * Uložení jde do Aktivity. Osobnost mění jen styl projevu (drak a chat teď, hlas později).
  */
 export function PersonalitySettings() {
   const resource = useApiResource<PersonalityResponse>("/jarvis/personality");
@@ -92,7 +92,7 @@ export function PersonalitySettings() {
       <CardHeader
         title={<span id="jarvis-personality-title">Osobnost</span>}
         icon="bot"
-        description="Jak se Jarvis projevuje – pohyby draka a později i tón v chatu a hlasu. Osobnost mění jen styl, nikdy fakta, oprávnění ani bezpečnostní pravidla. Kritická upozornění se ukážou vždy."
+        description="Jak se Jarvis projevuje – pohyby draka a tón odpovědí v chatu (hlas později). Osobnost mění jen styl, nikdy fakta, oprávnění ani bezpečnostní pravidla. Kritická upozornění se ukážou vždy."
       />
       {resource.loading && !data ? (
         <LoadingState label="Načítám osobnost…" />

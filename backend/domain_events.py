@@ -37,7 +37,11 @@ IDENT_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 CORE_SCOPE = "system"
 
 # Jádro (nepatří žádnému modulu → streamuje se vždy).
-CORE_EVENT_TYPES = frozenset({"system.module.enabled", "system.module.disabled"})
+CORE_EVENT_TYPES = frozenset({
+    "system.module.enabled", "system.module.disabled",
+    # MRK-111: paměť je jádro – ruční změna stavu vzpomínky a potvrzené nahrazení
+    "system.memory.status_changed", "system.memory.superseded",
+})
 
 PAYLOAD_MAX_BYTES = 2048
 PAYLOAD_MAX_DEPTH = 3

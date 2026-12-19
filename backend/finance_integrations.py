@@ -3,7 +3,10 @@ main (GET /dashboard „finance") a quick_add_service. AI kontext Finance nemá 
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date, datetime
+
+from sqlalchemy import or_
 
 import quick_add_text as qt
 from goal_history_service import compute_goal_progress_and_value
@@ -14,13 +17,19 @@ from module_contracts import (
 )
 from modules.finance.importing.adapters import register_production_adapters
 from modules.finance.importing import core as import_core
-from modules.finance.router import router as finance_router
+from modules.finance.router import (
+    accounts_router as finance_accounts_router, categories_router as finance_categories_router,
+    ledger_router as finance_ledger_router, overview_router as finance_overview_router, router as finance_router, rules_router as finance_rules_router,
+)
 from modules.finance.money import minor_to_decimal
-from modules.finance.service import active_transactions, month_totals_minor, totals_minor
-from text_utils import finance_category_label_cz, format_czk_cz, format_date_cz, format_num_cz, join_parts
-from time_utils import today_local
+from modules.finance import overview as finance_overview
+from modules.finance.models import FinanceAccount, FinanceCategory
+from modules.finance.service import active_transactions, totals_minor
+from text_utils import clip, finance_category_label_cz, fold_text, format_czk_cz, format_date_cz, format_num_cz, join_parts
+from time_utils import to_local, today_local
 
-ROW_LIMIT = 500
+SEARCH_LIMIT = 50  # MRK-66: v SQL, nejnovější první – ne 500 řádků do Pythonu
+SEARCH_TOKENS = 6
 
 register_production_adapters()  # MRK-63: mBank GPC – jediný produkční formát výpisu ve Finance v1
 MAX_AMOUNT = 10_000_000
@@ -29,17 +38,40 @@ MAX_AMOUNT = 10_000_000
 
 
 def search_finance(db, q):
-    # MRK-61: jen nezrušené řádky; částka z amount_minor, datum = den zaúčtování
-    rows = (active_transactions(db)
-            .order_by(FinanceTransaction.booked_on.desc(), FinanceTransaction.created_at.desc(), FinanceTransaction.id.desc())
-            .limit(ROW_LIMIT).all())
+    """MRK-66: hledání v SQL nad složeným `search_text` (protistrana, popis, kategorie) + název účtu.
+
+    Každé slovo dotazu musí sedět na `search_text` nebo na název účtu; nejnovější první, limit. Čísla účtů a karet,
+    VS/KS/SS ani `extra` se nehledají ani nezobrazují (v `search_text` nejsou)."""
+    tokens = [t for t in fold_text(q).split() if t][:SEARCH_TOKENS]
+    if not tokens:
+        return
+    accounts = {a.id: a.name for a in db.query(FinanceAccount.id, FinanceAccount.name).all()}
+    folded_accounts = {aid: fold_text(name) for aid, name in accounts.items()}
+    query = active_transactions(db)
+    for tok in tokens:
+        escaped = tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        hit_accounts = [aid for aid, name in folded_accounts.items() if tok in name]
+        cond = FinanceTransaction.search_text.like(f"%{escaped}%", escape="\\")
+        if hit_accounts:
+            cond = or_(cond, FinanceTransaction.account_id.in_(hit_accounts))
+        query = query.filter(cond)
+    rows = (query.order_by(FinanceTransaction.booked_on.desc(), FinanceTransaction.id.desc())
+            .limit(SEARCH_LIMIT).all())
+    names = {c.id: c.name for c in db.query(FinanceCategory.id, FinanceCategory.name).all()}
     for t in rows:
-        kind = "Příjem" if t.direction == "in" else "Výdaj"
-        category = finance_category_label_cz(t.category)
-        title = t.description or category or kind
-        sub = join_parts(kind, format_czk_cz(minor_to_decimal(abs(t.amount_minor))), category if t.description else "",
-                         format_date_cz(t.booked_on))
-        yield "transaction", t.id, title, sub, f"{category} {t.category or ''} {kind}", "finance", f"/finance?transaction={t.id}"
+        category = names.get(t.effective_category_id) or finance_category_label_cz(t.category)
+        title = t.counterparty_name or clip(t.description or "", 60) or category or "Transakce"
+        account = accounts.get(t.account_id, "")
+        sub = join_parts(format_date_cz(t.booked_on), format_signed_minor(t.amount_minor, t.currency), category, account)
+        extra = join_parts(t.search_text or "", account, sep=" ")
+        yield "transaction", t.id, title, sub, extra, "finance", f"/finance/transactions?transaction={t.id}"
+
+
+def format_signed_minor(amount_minor: int, currency: str) -> str:
+    value = format_czk_cz(minor_to_decimal(abs(int(amount_minor))))
+    if currency != "CZK":
+        value = value.replace("Kč", currency)
+    return ("+" if amount_minor > 0 else "−") + value
 
 
 # ---------- GET /dashboard: „finance" ----------
@@ -48,7 +80,8 @@ def search_finance(db, q):
 def get_finance_with_goal(db, today: date | None = None):
     # MRK-61: součty v haléřích (amount_minor) bez zrušených řádků; měsíc = pražský den zaúčtování.
     today = today or today_local()
-    total, month = totals_minor(db), month_totals_minor(db, today)
+    # MRK-66: měsíc z přehledu (CZK, bez převodů a zrušených řádků); celkový zůstatek beze změny
+    total, month = totals_minor(db), finance_overview.month_totals(db, today)
     income, expenses = total["income_minor"] / 100, total["expenses_minor"] / 100  # jen tvar odpovědi API
     this_month_income, this_month_expenses = month["income_minor"] / 100, month["expenses_minor"] / 100
     goal_row = (
@@ -193,9 +226,62 @@ def finance_display(f: dict, ctx: dict, today) -> dict:
             "area": "finance"}
 
 
+# ---------- Co se změnilo (MRK-66) ----------
+
+BANK_LABELS = {"mbank_gpc": "mBank"}  # id adaptéru → banka v titulku importu
+_base_event_change = event_changes(
+    {"import": "/finance", "transaction": "/finance/transactions?transaction={id}", "rule": "/finance/settings?tab=rules"},
+    {"finance.import.completed": "Import výpisu",
+     "finance.transaction.category_overridden": "Změna kategorie transakce",
+     "finance.rule.created": "Nové pravidlo Financí",
+     "finance.rule.updated": "Upravené pravidlo Financí",
+     "finance.rule.archived": "Archivované pravidlo Financí"})
+
+
+def _iso_date(raw) -> date | None:
+    try:
+        return date.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+
+
+def import_change_title(payload: dict) -> str:
+    """„Import mBank: 12 nových, 3 duplicity, 1. 10. 2026 – 31. 10. 2026" – jen počty a období z payloadu."""
+    counts = payload.get("counts") if isinstance(payload.get("counts"), dict) else {}
+    new = int(counts.get("new") or 0)
+    dup = int(counts.get("duplicate") or 0) + int(counts.get("possible_duplicate") or 0)
+    bank = BANK_LABELS.get(str(payload.get("adapter") or ""))
+    parts = [f"{format_num_cz(new)} {plural_cz(new, 'nová', 'nové', 'nových')}",
+             f"{format_num_cz(dup)} {plural_cz(dup, 'duplicita', 'duplicity', 'duplicit')}"]
+    start, end = _iso_date(payload.get("date_from")), _iso_date(payload.get("date_to"))
+    if start and end:
+        parts.append(format_date_cz(start) if start == end else f"{format_date_cz(start)} – {format_date_cz(end)}")
+    return f"Import {bank}: " + ", ".join(parts) if bank else "Import výpisu: " + ", ".join(parts)
+
+
+def plural_cz(n: int, one: str, few: str, many: str) -> str:
+    return one if n == 1 else few if 2 <= n <= 4 else many
+
+
+def finance_event_change(event, title):
+    """Import = jedna položka s počty (bez protistran a popisů); změny kategorií = jedna položka za pražský den."""
+    draft = _base_event_change(event, title)
+    if draft is None:
+        return None
+    if event.type == "finance.import.completed":
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        return replace(draft, kind="completed", title=import_change_title(payload),
+                       href=f"/finance/transactions?import_id={event.aggregate_id}" if event.aggregate_id else "/finance")
+    if event.type == "finance.transaction.category_overridden":
+        day = to_local(datetime.fromisoformat(event.occurred_at.rstrip("Z"))).date().isoformat() if event.occurred_at else ""
+        return replace(draft, group=(f"category_overridden:{day}", "Změny kategorií transakcí: {count}",
+                                     "/finance/transactions"))
+    return draft
+
+
 INTEGRATIONS = ModuleIntegrations(
     changes=(ChangeSource("finance", areas=frozenset({"finance"}),
-                          from_event=event_changes({"import": "/finance"}, {"finance.import.completed": "Import výpisu"}),
+                          from_event=finance_event_change,
                           from_activity=activity_changes({"finance_transaction": "/finance?transaction={id}"}, "/finance")),),
     search=(SearchSource("finance", 60, search_finance),),
     dashboard=(DashboardSection("finance", lambda db, access: get_finance_with_goal(db)),),
@@ -211,6 +297,7 @@ INTEGRATIONS = ModuleIntegrations(
     ),
     quick_add_kinds=(QuickAddKind("finance", parse_finance, finance_tool_call, finance_display),),
     # MRK-62: import výpisů (REST) + hodinový úklid propadlých náhledů a dočasných souborů
-    routers=(finance_router,),
+    routers=(finance_router, finance_accounts_router, finance_categories_router, finance_rules_router,
+             finance_ledger_router, finance_overview_router),  # MRK-65, MRK-66
     hourly=(ScheduledStep("finance import cleanup", import_core.cleanup_expired),),
 )

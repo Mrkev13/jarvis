@@ -25,7 +25,13 @@ Hotové profily: Výchozí, Profesionální, Hravý, Tichý; cokoli jiného je �
 ### Pravidla
 
 - Osobnost mění **jen styl projevu**. Nikdy fakta, bezpečnost, oprávnění, potvrzování akcí ani rozhodovací
-  pravomoci AI. Do AI se zatím vůbec neposílá (napojení chatu = MRK-187).
+  pravomoci AI.
+- **Chat (MRK-187):** z profilu se do AI chatu promítne jen hravost, sarkasmus a upovídanost. `jarvis_chat_style.py`
+  je deterministicky (tři pásma: < 35 / 35–69 / ≥ 70, u sarkasmu < 25 / 25–59 / ≥ 60) převede na krátký blok STYLE
+  na konci systémového promptu (≤ 80 tokenů). Blok modelu říká, že mění jen formulaci – nikdy fakta, bezpečnost,
+  potvrzování ani oprávnění; ve varováních a chybách žádný humor ani ironie. Pravidla zápisu, dat a Financí v
+  `SYSTEM_PROMPT` zůstávají beze změny, nástroje se podle osobnosti nemění. Bez uloženého profilu nebo při chybě čtení
+  platí výchozí profil.
 - **Kritická upozornění** se nízkou upovídaností nikdy nepotlačí; při závažné chybě systému se sarkasmus nepoužije
   (MRK-186).
 - **Osobnost ≠ nálada:** osobnost je dlouhodobá (z Hubu), nálada a systémové stavy draka (idle, thinking, warning,
@@ -42,3 +48,75 @@ Hotové profily: Výchozí, Profesionální, Hravý, Tichý; cokoli jiného je �
 - `DELETE /jarvis/personality` – obnovit výchozí (řádek zmizí, zapíše se do Aktivity).
 - `GET /device/agent/personality` – profil pro agenta na PC (token zařízení). Agent si ho drží v lokální cache;
   když Hub nejde, platí poslední známý profil, bez něj výchozí (MRK-185).
+
+## Osobnost v chování draka (MRK-185)
+
+Drak na PC se podle profilu chová jinak – jen řečí těla, bez textu. Logika je v `desktop/ui/dragon-behavior.js`
+(čisté funkce, testy v `desktop/scripts/dragon/dragon.test.mjs`), runtime v `desktop/ui/mascot3d.js`.
+
+| Vlastnost | Co dělá s drakem |
+| --- | --- |
+| Samostatnost | pauza mezi klidovými akcemi: výchozí 85 = 20–60 s, 0 = 80–240 s, 100 = 15–45 s |
+| Zvědavost | častěji se rozhlíží a kontroluje křídlo; hlava ochotněji sleduje kurzor |
+| Hravost | častěji vrtí ocasem, protahuje se a otřepe; po kliknutí občas ještě zavrtí ocasem (nad 50) |
+| Expresivita | velikost pohybu klidových akcí – klip se míchá s klidovou smyčkou (0 = 55 %, 45 = 90 %, 100 = plný) |
+
+- **Vzácné akce:** otřepání má malou váhu i strop, ve výchozím profilu < 12 % akcí.
+- **Ochrana před opakováním:** žádná z posledních tří akcí se hned nezopakuje.
+- **Náhled:** po změně profilu v Hubu (agent se ptá jednou za minutu) drak předvede akci, kterou nový profil
+  zvýhodňuje nejvíc – jen v klidu, ne při omezeném pohybu.
+- **Cache a fallback:** agent (`desktop/agent-core/src/personality.rs`) si poslední profil uloží do nastavení
+  (`personality` v `jarvis-agent.json`). Bez Hubu platí cache, bez ní výchozí profil. Hodnoty mimo 0–100 se ořežou.
+- **Přednost výrazu:** klidové akce běží jen ve výrazu „idle“. Přemýšlení, varování, chyba ani spánek se osobností
+  nemění a změna výrazu přeruší i rozběhnutý náhled.
+- Sarkasmus a upovídanost se týkají bublin (MRK-186), drak je zatím jen přenáší.
+- **Život kolem PC (MRK-180):** denní doba a únava váhy akcí ještě násobí (ráno protahování, večer a v noci
+  zívání, unavený míň dovádí) a prodlužují pauzy. Osobnost určuje povahu, život kolem PC náladu chvíle – popis v
+  `docs/computer.md` → *Drak žije s PC*.
+
+## Katalog hlášek (MRK-186)
+
+Bubliny draka v jeho vlastním stylu, **bez AI**. Katalog je v `backend/jarvis_phrases.py`: situace → několik variant,
+každá s úrovní sarkasmu (0 věcná, 1 lehká ironie, 2 výrazná). Testy: `backend/tests/test_jarvis_phrases.py`.
+
+- **Sarkasmus** určuje nejvyšší povolenou úroveň: 0–24 jen věcně, 25–59 i lehká ironie, 60+ i výrazná.
+  Ostřejší profil po ostřejších variantách sahá častěji.
+- **Upovídanost** = pravděpodobnost (v %), že se k věcnému sdělení přidá nevyžádaný komentář. 0 nikdy, 100 vždy.
+- **Bez opakování:** hláška se nezopakuje ve třech předchozích dnech. Výběr je deterministický podle situace, data
+  a úrovně sarkasmu (jeden řetěz od 1. 1. 2026, cache jen v paměti), takže se nic neukládá a opakovaný dotaz ve
+  stejný den vrátí stejný text. Po změně úrovně sarkasmu se v den změny může hláška zopakovat.
+- **Fakta skládá kód:** časy, názvy a počty z Dneška jsou vždy celé. Komentář se přidá jen když se vejde do bubliny
+  (150 znaků); když by se nevešel ani delší úvod, použije se krátký „Dobré ráno!“.
+- **Kritická sdělení** (`alert.critical` – selhané nasazení, chyba systému; zatím připravené pro MRK-180/181) mají
+  jen věcné varianty, sarkasmus se nepoužije a upovídanost je nepotlačí.
+- **Finance** se v hláškách nikdy neobjeví (MRK-60); test hlídá, že katalog nemá finanční slova.
+
+Zatím se katalog používá pro ranní pozdrav (`device_greeting_bridge.compose`): úvod podle části dne a komentář
+podle dne (nabitý den, klidný den, věci čekající na pozornost). Agent na PC se nemění – text dostává hotový z Hubu.
+
+## Nahlášení špatné odpovědi → regresní scénář (MRK-168)
+
+Když Jarvis v chatu odpoví špatně (špatný nástroj, chybějící data, špatná akce), dá se to nahlásit a převést na test,
+který hlídá, aby se chyba nevrátila. Logika: `backend/ai_feedback.py`, testy `backend/tests/test_ai_feedback.py`.
+
+- **Souhrn rozhodnutí:** `ask_ai` ke každé odpovědi sestaví `AnswerTrace` – důvod a oblasti routeru, nabídnuté
+  nástroje, záměr zápisu, rozšíření, názvy zavolaných nástrojů po kolech a navržené akce. Žádný prompt, argumenty ani
+  výsledky nástrojů. `/chat` ho uloží k odpovědi (`messages.ai_trace`, migrace `0043_ai_feedback`), klientovi ho
+  neposílá a vrací jen `message_id`. Odpovědi Planneru mají souhrn `{"path": "planner"}`.
+- **Nahlášení:** u uložené odpovědi v chatu tlačítko *Špatná odpověď* s nepovinnou poznámkou (nejvýš 1 000 znaků),
+  na desktopu i mobilu. `POST /ai/feedback {message_id, note}` uloží dotaz (předchozí zprávu uživatele), odpověď,
+  souhrn a poznámku do `ai_feedback_reports`; každou odpověď jen jednou (409 `already_reported`).
+  Zápis jde do Aktivity ve stejné transakci, jen s číslem nahlášení, bez obsahu.
+- **Bez Finance a secrets:** dotaz, jehož oblasti (router nebo klasifikace textu) patří do `AI_EXCLUDED_AREAS`
+  (MRK-60), se uloží bez dotazu a odpovědi (`redacted`), takže z něj nejde udělat scénář. Klíče, tokeny, hesla
+  a dlouhé náhodné řetězce se před uložením nahradí `[skryto]`. Nahlášení se nikdy neposílají do AI.
+- **Přehled:** Nastavení → Jarvis → *Nahlášené odpovědi* (stavy *nové*, *převedeno na test*, *vyřešeno*). U nahlášení
+  je dotaz, odpověď, poznámka a čitelný souhrn rozhodnutí. Vybereš, jaké nástroje měl Jarvis použít (nejvýš 5,
+  jen z registru), převedeš na test a stáhneš scénář. `GET/PATCH /ai/feedback`, `GET /ai/feedback/{id}/scenario`.
+- **Scénář:** JSON `{v, id, note, messages, observed, expected: {tools}}` patří do `backend/tests/ai_scenarios/<id>.json`.
+  `test_ai_regression_scenarios.py` ho přehraje bez LLM: (1) router musí pro dotaz nabídnout očekávané nástroje,
+  (2) fake LLM je od místa chyby zavolá a `ask_ai` je nesmí zablokovat (`tool_not_routed`, `write_not_available`,
+  `module_unavailable`). Bez opravy má scénář padat, s opravou projít. Router se tu ověřuje jen z textu dotazu;
+  CURRENT STATE z DB do scénáře nepatří.
+- Ukázka: `feedback-1` – „co jsem dneska udělal?“ nedostalo `get_recent_activity`. Oprava: nové výrazy oblasti
+  Aktivita v `tool_router._INTENT_WORDS`.

@@ -54,7 +54,8 @@ Agent (token zařízení, kromě párování):
 | `GET /device/agent/commands?wait=0..25` | long-poll; vrací a označí `delivered` čekající platné příkazy |
 | `POST /device/agent/commands/{id}/result` | `{ok, message}` → `succeeded` / `failed` |
 | `GET /device/agent/greeting` | ranní pozdrav (MRK-163): `{date, text}`; `text` = null před 5:00 |
-| `GET /device/agent/personality` | profil osobnosti Jarvise (MRK-184): `{version, traits, preset, is_default, updated_at}` – jen styl projevu draka; agent si ho drží v cache |
+| `GET /device/agent/personality` | profil osobnosti Jarvise (MRK-184): `{version, traits, preset, is_default, updated_at}` – jen styl projevu draka; agent se ptá jednou za minutu (po chybě za 3 min) a drží ho v cache (MRK-185, `docs/jarvis.md`) |
+| `GET /device/agent/events` | události pro draka (MRK-181): `{date, events: [{id, kind, mood, text, priority}]}` – bez stavu na serveru, agent se ptá jednou za minutu (po chybě za 3 min) a každé `id` ukáže jen jednou |
 
 Heartbeat ukládá jen známá pole s mezemi (`service.sanitize_status`): `cpu_percent`, `ram_percent`,
 `uptime_minutes`, `disks` [`name`, `free_gb`, `total_gb`] (max 12) a `running` (jen id z nahlášených aplikací).
@@ -233,14 +234,55 @@ Druhé okno aplikace Jarvis pro PC (`desktop/ui/mascot.*`): průhledné, vždy n
     snímek na změnu výrazu. ~26 tis. trojúhelníků, ~75 draw callů na snímek.
   - Když WebGL nebo model nejde (nebo se kontext ztratí), zůstane původní SVG postavička.
   - Testy: `node --test desktop/scripts/dragon/dragon.test.mjs` (rig, klipy, rozdílné postoje, smyčky, GLB).
-- Kromě ranního pozdravu (níže) ukazuje jen stav a události agenta (příkazy, replaye, časovač). Další upozornění
-  z Hubu (připomínky, nové M-ko) jsou navazující krok.
+- Kromě stavu a událostí agenta (příkazy, replaye, časovač) ukazuje ranní pozdrav a události z Hubu (níže).
+
+### Drak žije s PC (MRK-180)
+
+Drak reaguje na to, co agent ví sám o PC – bez nových dat z Hubu a bez AI.
+- **Přítomnost** (`agent-core/src/life.rs`, čistá logika s testy): agent každou sekundu čte nečinnost vstupu
+  (`GetLastInputInfo`), zamčení relace (`OpenInputDesktop`) a místní hodinu PC (`GetLocalTime`) –
+  `src-tauri/src/system.rs`. 10 min bez vstupu nebo zamčeno = uživatel je pryč.
+- **Návrat k PC:** drak po probuzení zvedne hlavu a zamává křídlem (`Idle_WingCheck`, do 20 s od návratu, jednou na
+  návrat podle `life.return_rev`) a agent se hned zeptá Hubu na ranní pozdrav (pořád jen jednou za den).
+- **Denní doba** (5–10 ráno, 10–18 den, 18–23 večer, jinak noc): ráno se víc protahuje, večer víc zívá, v noci je
+  ospalý – víc zívá, míň dovádí, delší pauzy, pomalejší pohyby a tlumenější reaktor.
+- **Únava:** první hodinu práce bez pauzy nic, pak roste až do 100 % po 5 h. Unavený drak víc zívá, míň vrtí ocasem,
+  má delší pauzy a pomalejší klidové pohyby (nejvýš o 25 %). Pauza aspoň 15 min únavu vynuluje.
+- **Bez uživatele u PC** dělá klidové akce 4× méně často.
+- **Kurzor:** když stojí nad drakem 2 s, drak zvědavě nakloní hlavu; pomalé přejíždění (aspoň 0,6 s) je „hlazení“ –
+  blaženě přivře oči a reaktor „přede“ (jemně pulzuje). Rychlý přejezd nic nedělá.
+- Přednost má výraz: všechno výše platí jen ve výrazu „idle“, ve hře je drak schovaný a při „omezit pohyb“ zůstává
+  jen klidný snímek. Stav jde v `mascot_state` jako `life: {daypart, fatigue, away, return_rev}`; logika v
+  `desktop/ui/dragon-behavior.js`, testy v `desktop/scripts/dragon/dragon.test.mjs`.
+
+### Historie s drakem (MRK-191)
+
+Drak si pamatuje, jak dlouho jste spolu a jak spolu vycházíte – jen pár souhrnných čísel v nastavení agenta
+(`dragon_history` v `config.json`), nic se neposílá do Hubu ani do AI. Logika: `agent-core/src/history.rs` (testy).
+- **Co se ukládá:** datum prvního spuštění, počet kliknutí a pohlazení (pohlazení = jedno souvislé „hlazení“
+  kurzorem, s hysterezí), kolik minut drak odpočíval v které z 9 oblastí obrazovky (3×3), kolikrát hrál které
+  klidové animace (jen názvy klipů, nejvýš 24) a id už ukázaných milníků (nejvýš 64). Žádný obsah obrazovky,
+  žádné klávesy, žádné časy jednotlivých interakcí.
+- **Milníky:** 100, 500, 1 000, 5 000 a 10 000 interakcí a výročí prvního dne. Drak ukáže radostnou bublinu
+  („Už 100 společných chvilek…“, „Dneska jsme spolu přesně rok!“) a oslaví ji (reakce na klik + vzácné
+  oklepání `Idle_Shake`). Jen když je postavička vidět, bublina je volná a PC není ve hře ani na celé obrazovce –
+  jinak milník počká. Víc milníků najednou (po resetu, dlouhé pauze) = jen ten nejvyšší, ostatní se tiše označí.
+- **Nic se nevynucuje:** za nečinnost se nic neubírá, drak nic nepožaduje a historie nemění žádná oprávnění.
+- **Přehled a reset:** v okně nastavení karta *Drak* (spolu od, interakce, oblíbené místo, nejčastější animace,
+  počet milníků) a tlačítko *Smazat historii draka* (s potvrzením) – dnešek se pak stane novým prvním dnem.
+- Poškozená historie v `config.json` se zahodí (začne od nuly), zbytek nastavení zůstane. Zápis na disk nejvýš
+  jednou za minutu (kliky a hlazení se sčítají v paměti).
+- Agent drží v `mascot_state` `milestone_rev`; `mascot.js` při jeho změně pošle `jarvis-milestone` 3D drakovi a
+  události `jarvis-record` (pohlazení, přehrané animace) předá příkazem `dragon_record`.
+
+Testy: Rust `history::tests` a `config::tests`, `desktop/scripts/dragon/dragon.test.mjs` (oslava, hystereze hlazení).
 
 ### Ranní pozdrav (MRK-163)
 
 Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bublinu s přehledem dne, např.
 „Dobré ráno. Dnes: 08:00 Matematika, 14:00 Trénink a 2 další. 1 věc čeká na pozornost.“
 - Text skládá Hub deterministicky z Dneška (`device_greeting_bridge.compose` nad `today_service.build_today`), bez AI.
+  Úvod a případný komentář vybírá podle osobnosti z katalogu hlášek (MRK-186, `docs/jarvis.md`); fakta zůstávají.
   Volné bloky kalendáře se nepočítají, nejvýš 3 položky a 150 znaků (víc se do bubliny nevejde).
 - Endpoint `GET /device/agent/greeting` vyžaduje token zařízení (stejně jako ostatní agentní endpointy). Text
   obsahuje jen názvy dnešních položek. Finance v Dnešku nejsou, takže ani v pozdravu.
@@ -249,6 +291,35 @@ Jednou denně (po prvním zapnutí PC od 5:00) postavička ukáže na 40 s bubli
 - Jen když je postavička zapnutá. Ve hře se schová i s bublinou. Přednost má čerstvý příkaz a časovač napájení.
 
 Testy: `backend/tests/test_device_greeting.py`, Rust `greeting::tests` a `mascot::tests`.
+
+### Události z Hubu (MRK-181)
+
+Drak nenápadně hlásí, co se děje v Hubu. Co a kdy, počítá Hub deterministicky (`backend/device_mascot_bridge.py`),
+bez AI a bez stavu na serveru; agent (`agent-core/src/events.rs`) si pamatuje, co už ukázal.
+
+| Událost | Kdy | Drak |
+| --- | --- | --- |
+| Termín (připomínka, událost kalendáře, plán, zkouška, úkol s časem) | 15 min předem, pak znovu 5 min předem | „V 10:12: …“ klidně; od 5 min „Už v 10:12: …“ ve střehu (warning) – čím blíž, tím neklidnější |
+| Návyky | od 19:00, když některý ještě není splněný | „Ještě dnes: …“ |
+| Návyky splněné | všechny dnešní hotové | radost (success) |
+| Nové M-ko | milník WoT za posledních 6 h (jen se zapnutým modulem WoT) | radost: „Nové M-ko: Tiger I!“ (víc M-ek = jedna bublina) |
+| Čas ve hrách | od 2 h za den, jednou za každou celou hodinu (bez launcherů a chatu) | „Dnes už 2 h 15 min ve hrách.“ |
+| Provoz | nevyřešené provozní oznámení (zastavené nasazení, selhaná záloha mimo server) | ve střehu (warning), pevný titulek nejnovějšího oznámení (+ počet dalších) |
+| Časovač vypnutí / uspání | posledních 30 s | zívne a lehne si, bublina dál odpočítává (agent sám) |
+
+- Ukazuje se po jedné (nejvyšší priorita první: provoz, termín za ≤ 5 min, termín, M-ko, návyky, hry) na 20 s, jen
+  když je bublina volná (žádný čerstvý příkaz, časovač, aktualizace ani pozdrav) a PC není ve hře ani na celé
+  obrazovce – událost počká. Co Hub mezitím přestal posílat (termín prošel), se už neukáže. Odpověď Hubu
+  starší než 2 min (výpadek Hubu) se neukazuje vůbec.
+- Hub neomezuje počet událostí (nezná, co agent už ukázal – limit by mohl trvale schovat další). Provozní oznámení
+  i čerstvá M-ka jsou vždy jedna událost; nové id dostane, jen když přibude novější záznam.
+- Každé `id` jen jednou: ukázaná id si agent uloží do nastavení (`seen_events`, nejvýš 100), takže se nic
+  neopakuje ani po restartu. Id nesou datum, termín má zvlášť id pro 15 a 5 min.
+- Hub posílá jen časy, názvy a počty. Finance sem nejdou (MRK-60): Dnešek je nepřidává a jiný zdroj se nečte.
+  Brány vypnutých modulů platí (Dnešek; M-ko jen se zapnutým WoT).
+- Zatím ne: hodnocení hry z replaye (radost / útěcha) a nastavitelná hranice času ve hrách – navazující krok.
+
+Testy: `backend/tests/test_device_mascot_events.py`, Rust `events::tests` a `mascot::tests`.
 
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`) a
 `0039_device_app_sessions` (MRK-164), testy `backend/tests/test_computer_devices.py`,

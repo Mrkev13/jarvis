@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::history::DragonHistory;
+use crate::personality::CachedPersonality;
 use crate::protocol::AppRef;
 
 pub const MAX_APPS: usize = 50;
@@ -59,6 +61,41 @@ pub struct AgentConfig {
     /// MRK-174: aplikaci restartovala aktualizace → po startu zůstat na pozadí (jednorázové, po startu se smaže)
     #[serde(default)]
     pub resume_hidden: bool,
+    /// MRK-185: poslední známý profil osobnosti z Hubu – drak podle něj žije i bez spojení
+    #[serde(default)]
+    pub personality: Option<CachedPersonality>,
+    /// MRK-181: id událostí z Hubu, které drak už ukázal (každou jen jednou, i přes restart)
+    #[serde(default)]
+    pub seen_events: Vec<String>,
+    /// MRK-191: historie draka (první spuštění, počty interakcí, místo odpočinku, animace, milníky).
+    /// Poškozená data se načtou jako prázdná historie – zbytek nastavení zůstane.
+    #[serde(default, deserialize_with = "crate::history::lenient")]
+    pub dragon_history: DragonHistory,
+    /// MRK-188: drak se sám prochází / přeletí z bidýlka (výchozí zapnuto; četnost podle osobnosti)
+    #[serde(default = "default_true")]
+    pub mascot_roam: bool,
+    /// MRK-195: při procházce si drak občas sedne na horní okraj okna jiné aplikace (výchozí zapnuto)
+    #[serde(default = "default_true")]
+    pub mascot_windows: bool,
+    /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
+    #[serde(default)]
+    pub mascot_anchored: bool,
+    /// MRK-188: plně průchozí režim – postavička nezachytává myš (nejde kliknout ani přetáhnout)
+    #[serde(default)]
+    pub mascot_click_through: bool,
+    /// MRK-188: globální zkratky (prázdné = vypnuto). Chybějící klíč = výchozí zkratka.
+    #[serde(default = "default_shortcut_home")]
+    pub shortcut_home: String,
+    #[serde(default = "default_shortcut_hide")]
+    pub shortcut_hide: String,
+}
+
+fn default_shortcut_home() -> String {
+    crate::shortcuts::DEFAULT_HOME.into()
+}
+
+fn default_shortcut_hide() -> String {
+    crate::shortcuts::DEFAULT_HIDE.into()
 }
 
 fn default_true() -> bool {
@@ -81,6 +118,15 @@ impl Default for AgentConfig {
             last_greeting_date: None,
             auto_update: true,
             resume_hidden: false,
+            personality: None,
+            seen_events: Vec::new(),
+            dragon_history: DragonHistory::default(),
+            mascot_roam: true,
+            mascot_windows: true,
+            mascot_anchored: false,
+            mascot_click_through: false,
+            shortcut_home: default_shortcut_home(),
+            shortcut_hide: default_shortcut_hide(),
         }
     }
 }
@@ -309,6 +355,22 @@ mod tests {
         assert!(AgentConfig::default().auto_update);
         let old: AgentConfig = serde_json::from_str(r#"{"hub_url": "https://hub"}"#).unwrap();
         assert!(old.auto_update, "nastavení z verze před MRK-174");
+    }
+
+    #[test]
+    fn corrupt_dragon_history_keeps_the_rest_of_the_config() {
+        let cfg: AgentConfig = serde_json::from_str(
+            r#"{"hub_url":"https://hub","device_name":"PC","dragon_history":{"clicks":"many"}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.hub_url, "https://hub");
+        assert_eq!(cfg.dragon_history, DragonHistory::default());
+        let old: AgentConfig = serde_json::from_str(r#"{"hub_url":"https://hub"}"#).unwrap();
+        assert_eq!(
+            old.dragon_history,
+            DragonHistory::default(),
+            "starší nastavení bez historie"
+        );
     }
 
     #[test]

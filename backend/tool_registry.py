@@ -423,6 +423,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             # MRK-117: dočasná vzpomínka potřebuje platnost (pražský čas)
             "kind": {"type": "string", "enum": ["fact", "temporary", "decision"], "description": "default fact"},
             "expires_at": {"type": "string", "description": "Prague time YYYY-MM-DD or YYYY-MM-DDTHH:MM; required for temporary"},
+            # MRK-111: zvažovaná možnost se neukládá jako dohoda
+            "status": {"type": "string", "enum": ["confirmed", "considered"]},
         },
         ["content"],
         func=run_save_memory, resolver=prepare_save_memory, areas=[AREA_MEMORY],
@@ -433,7 +435,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "shows the user a preview to confirm.",
         {
             "entity": {"type": "string", "enum": sorted(MUTATION_ENTITIES)},
-            "action": {"type": "string", "enum": ["update", "delete", "complete"]},
+            "action": {"type": "string", "enum": ["update", "delete", "complete", "supersede"]},
             "target": {
                 "type": "object",
                 "description": "which record(s); id only from tool results",
@@ -454,7 +456,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "description": "update only. work: date,hours,project,hourly_rate,description; assignment: title,description,due_date,"
                                "priority,status; exam: title,exam_type,exam_date,status,notes; goal: title,"
                                "description,status,priority,progress,target_date; wot_grind: xp_remaining,priority,"
-                               "status; memory: content,importance,category,area",
+                               "status; memory (update/supersede): content,importance,category,area",
             },
         },
         ["entity", "action", "target"],

@@ -100,6 +100,25 @@ use the synthetic format in `tests/finance_fakes.py` (not a real bank format).
 - **Privacy**: responses, issues, events, Activity and logs never contain row values, account/card numbers,
   counterparty names, filenames or file contents (canary test). Stored descriptions mask digit runs ≥ 12 as „…1234“.
 
+## Import UI (MRK-64): `/finance/import`
+
+- Flow: account → file → preview → confirm → result. Before the upload the page shows the supported formats and the
+  size cap (`GET /finance/imports/limits` → `max_bytes`, registered adapters with a Czech label). The format is
+  detected from the content, never from the file extension.
+- Accounts: `GET /finance/accounts[?include_archived=true]` and quick create `POST /finance/accounts`
+  (`{name, institution?, kind?}`, Activity in the same transaction). Full account management: `/finance/settings` (MRK-65). The built-in
+  „Ruční / hotovost“ account is not offered for imports.
+- The preview shows only the account, the format (bank + format + version), the date range, six counts and the issues
+  (row number + category + column). With invalid rows the confirm button stays disabled until the user ticks
+  „skip invalid rows“ (`skip_invalid=true`). Cancel deletes the temporary file through the API.
+- Result: counts, a link to `/finance?import_id=N` (`GET /finance/transactions?import_id=N`) and the note that the
+  source file was deleted. History: date, account, format, counts and status, without a filename.
+- Errors come only from the allowlisted categories (`modules/finance/importLib.ts`), never from the response body.
+  "Nothing was written" is shown only when the backend says so (`commit_failed`). A commit whose response is lost,
+  unreadable or has no category (proxy 5xx) is **unverified**: the UI keeps the preview and points to the import
+  history, because the server may have committed.
+  Nothing from the statement goes to `localStorage`. UI check: `ui-check.mjs`, section MRK-64, mock in `mock-api.mjs`.
+
 ## mBank adapter (MRK-63): GPC/ABO is the primary format
 
 Decided on a real mBank export pair (CSV + GPC, same account and period) profiled **structurally only** – no value was
@@ -159,8 +178,57 @@ counts and booleans only; acceptance runs against a scratch DB that is deleted a
 a copy (the original file is never moved). The committed fixture `backend/tests/fixtures/finance/mbank-synthetic-statement.gpc`
 is generated from `tests/mbank_gpc_fixture.py` with invented values only.
 
+## Transactions, categories and rules (MRK-65, migration `0044_finance_rules`)
+
+- **Rules** (`modules/finance/rules.py`, `/finance/rules`): `rule_type` is one of `merchant_exact`,
+  `merchant_contains`, `description_contains`, `counterparty_account`, `vs`. Optional constraints: direction,
+  account, absolute amount range (minor units). The merchant is the normalized counterparty name, or the row text
+  when the bank gives no name (mBank GPC). A counterparty-account rule stores only the account hash
+  (`account_identifier`), so the API never returns its pattern. Validation errors never echo the pattern.
+- **Precedence** (deterministic): lower `priority` first, then specificity (account + exact < account + contains <
+  exact < contains), then lower `id`. The first matching active rule wins; the importer stores its `rule_id` on the
+  transaction (`finance_transactions.rule_id`, FK RESTRICT – rules are archived, never deleted).
+- **Override invariants**: `PUT /finance/ledger/{id}/category` with `{category_id}` sets `category_source="manual"`;
+  re-import, corrections and later rule changes never touch a manual (or legacy) category. `{category_id: null}`
+  clears the override and falls back to the system (rule) category or „Nezařazeno“. A new or changed rule applies
+  only to rows imported afterwards (no silent recategorization of history).
+- **Categories** (`/finance/categories`): create, rename, re-parent, archive; built-ins and „Nezařazeno“ cannot be
+  archived. Archived categories and rules stay readable on old transactions. **Accounts**: `PATCH` and `archive`
+  in `/finance/accounts/{id}`; lists show the masked number only.
+- **Ledger API** (`/finance/ledger`): filters account, date range, category (with children), direction, review
+  (`possible_duplicate`, `uncategorized`), `import_id`, text search over the stored search text, `show_voided`;
+  keyset paging (`cursor`, `limit` ≤ 200, order booked date desc, id desc). The detail explains where the category
+  comes from (manual / legacy / rule #N / none) and what the fallback would be. The older `/finance/transactions`
+  shape used by `/finance` is unchanged.
+- **UI**: `/finance/transactions` (filters, inline category change, detail drawer with „Zrušit ruční volbu“, „Načíst
+  další“) and `/finance/settings?tab=accounts|categories|rules` (rules listed in the order they apply). UI check:
+  `ui-check.mjs`, section MRK-65, mock ledger in `mock-api.mjs`.
+- Events: `finance.rule.created/updated/archived`, `finance.transaction.category_overridden` (ids only), each with
+  Activity in the same transaction.
+
+## Month overview, Search and What Changed (MRK-66)
+
+- **Overview** (`modules/finance/overview.py`, `GET /finance/overview?month=YYYY-MM`, default = current Prague month by
+  `booked_on`): income, expenses and net cashflow in CZK; transfers (built-in „Převody“ and its children) are shown
+  separately and excluded from income/expenses; voided rows never count. Spending by top-level category (children
+  roll up): top 5 + „Ostatní kategorie“; the 5 largest expenses; review counts (all uncategorized and
+  `possible_duplicate` rows, the same as the „Ke kontrole“ filter); the difference to the previous month; other
+  currencies listed separately with no conversion. Aggregations are SQL `SUM … GROUP BY` over integer minor units –
+  no Float, no advice, no AI.
+- **UI**: the `/finance` page shows the overview with month navigation; categories link to
+  `/finance/transactions?category=…&direction=out&from=…&to=…`, the review counts to `?review=…`.
+- **Dashboard**: `this_month_income/expenses` come from the overview (CZK, transfers excluded); the all-time balance and
+  `finance_balance` goals are unchanged.
+- **Search** (`finance_integrations.search_finance`): SQL `LIKE` on the folded `search_text` (counterparty, description,
+  category) or the account name, every query word must match, newest first, at most 50 rows. Result: title =
+  counterparty or shortened description, subtitle = `date · amount · category · account`, link
+  `/finance/transactions?transaction=<id>`. Account/card numbers, VS/KS/SS and `extra` are never searched or shown.
+- **What Changed**: one item per `finance.import.completed` („Import mBank: 12 nových, 3 duplicity, 1. 10. 2026 –
+  31. 10. 2026“, link to the import's transactions) built from the payload counts only (`adapter` added to the
+  payload). Category overrides collapse into one item per Prague day („Změny kategorií transakcí: N“) through the
+  generic `ChangeDraft.group` (`change_feed._collapse_groups`).
+
 ## Next
 
-Import UI (MRK-64),
-transactions/categories/rules (MRK-65), overview/Search/What Changed (MRK-66), real-data acceptance (MRK-68).
+Real-data acceptance (MRK-68).
 Real bank files are never committed, logged or put into fixtures.

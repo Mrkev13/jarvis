@@ -79,6 +79,7 @@ Vyřešená upozornění zůstávají v tabulce jako **historie** (`resolved_at`
 | `school.deadlines` | school | blížící se a prošlé odevzdání / zkoušky |
 | `school.absence_limit` | school | poslední / vyčerpaná / překročená absence (push) |
 | `school.deadline_collision` | school | víc zkoušek nebo zkouška + odevzdání ve stejný den, `horizon_days` (push) |
+| `school.exam_prep_behind` | school | plán přípravy na zkoušku má nesplněné bloky z minulých dnů, `min_blocks` (MRK-172) |
 | `goals.deadlines`, `goals.stagnation` | goals | termíny a stagnace cílů |
 | `work.behind_plan` | goals | pracovní cíl pozadu za plánem |
 | `finance.goal_stagnation` | goals | finanční cíl stagnuje (jen zvonek; do AI nejde – `finance_ai_policy`) |

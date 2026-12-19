@@ -20,6 +20,8 @@ from text_utils import WEEKDAYS_CZ, ai_action_label, ai_action_summary
 from context_service import CurrentContext, build_current_context
 from llm_budget import estimate_fixed_overhead, estimate_tool_schema_tokens
 from llm_config import LLM_SETTINGS
+from ai_metrics import record as record_ai_metric
+from jarvis_chat_style import chat_style_block
 from llm_usage import (
     LLMCallRecord,
     log_call,
@@ -31,6 +33,7 @@ from llm_usage import (
 )
 from mutation_service import MutationRefused
 from tool_router import REASON_FALLBACK, ToolRoute, route_tools, widen_route
+from ai_feedback import AnswerTrace  # MRK-168: souhrn rozhodnutí k odpovědi
 from planner_guard import (
     build_evidence,
     find_planner_block,
@@ -75,6 +78,7 @@ DATA RULES
 
 MEMORY
 - Memory = long-term context only: preferences, plans, decisions, routines, constraints.
+- "(zvažováno)" memory = option, not agreement (save options as status considered). Replacing a memory = modify_records supersede.
 - Memory is NOT authoritative for volatile data (balances, totals, XP, work hours, earnings, deadlines, exam dates, goal progress, WoT/MFF state) - use CURRENT STATE or a READ tool. If memory conflicts with module data, module data wins.
 - Call save_memory only when the user explicitly wants something remembered ("pamatuj si", "zapamatuj si", "ulož si", "do budoucna chci...") and it is long-term. Never save temporary numbers. A time-limited fact ("this week I'm ill") = kind "temporary" with expires_at (Prague date/time); a decision = kind "decision".
 
@@ -736,12 +740,15 @@ def ask_ai(messages):
     tool_route: ToolRoute | None = None
     route_widened = False
     all_pending_actions: list[dict] = []
+    request_failed = False  # MRK-85: metrika požadavku
+    trace = AnswerTrace()  # MRK-168: souhrn rozhodnutí k odpovědi (jen názvy, žádná data)
     try:
         _check_pending_expired(db)
 
         now = now_local()
         date_block = current_date_block(now)
-        system_prompt = build_system_prompt(now)
+        # MRK-187: tón podle osobnosti Jarvise (jen formulace; pravidla výše mají přednost)
+        system_prompt = f"{build_system_prompt(now)}\n{chat_style_block(db)}"
         api_messages = [
             {
                 "role": "system",
@@ -769,6 +776,7 @@ def ask_ai(messages):
             called_tools |= context.covered_tools
         # A5: sada toolů se vybere jednou před prvním voláním a platí pro všechna kola requestu.
         tool_route = _route_for_request(user_texts, context)
+        trace.set_route(tool_route)
         _warn_if_fixed_overhead_exceeds_budget(system_prompt, _route_tool_param(tool_route) or [])
         MAX_TOOL_ROUNDS = 10
 
@@ -789,6 +797,8 @@ def ask_ai(messages):
                 if not tool_route.routed or tool_route.reason == REASON_FALLBACK or not _is_tool_validation_error(exc):
                     raise
                 tool_route, route_widened = widen_route(tool_route), True
+                trace.set_route(tool_route)
+                trace.widened = True
                 try:
                     response = _llm_create_with_retry(
                         api_messages=api_messages,
@@ -827,9 +837,11 @@ def ask_ai(messages):
                     # Změna jen čeká na potvrzení – text modelu („byl označen jako hotový") by mohl tvrdit
                     # opak (reálný případ). Detail změny ukazuje karta s náhledem.
                     answer = PENDING_CONFIRMATION_ANSWER
+                trace.planner_nudged, trace.planner_actions_removed = planner_nudged, planner_actions_removed
                 return {
                     "answer": answer,
                     "pending_actions": all_pending_actions,
+                    "trace": trace.as_dict(),
                 }
 
             round_calls = _with_planner_memories(list(assistant_msg.tool_calls), called_tools)
@@ -853,6 +865,8 @@ def ask_ai(messages):
             tool_rounds += 1
             called_tools.update(tc.function.name for tc in round_calls)
             tool_messages, pending_actions = _run_tool_calls(db, round_calls, tool_route)
+            trace.rounds.append([tc.function.name for tc in round_calls])
+            trace.pending.extend(str(p.get("tool") or "") for p in pending_actions)
             all_pending_actions.extend(pending_actions)
             api_messages.extend(tool_messages)
             evidence_texts.extend(m["content"] for m in tool_messages)
@@ -863,14 +877,19 @@ def ask_ai(messages):
                 "Zkus prosím otázku zjednodušit, nebo požádej o menší rozsah informací."
             ),
             "pending_actions": all_pending_actions,
+            "trace": trace.as_dict(),
         }
     except Exception as exc:
+        request_failed = True
         # MRK-83 (audit Z16): návrhy z dřívějších kol jsou už uložené (potvrditelné po TTL) – chyba v dalším kole
         # je nesmí schovat. /chat je vrátí i v chybové odpovědi, frontend je ukáže k potvrzení.
         if all_pending_actions:
             exc.pending_actions = list(all_pending_actions)
         raise
     finally:
+        # MRK-85: nejdřív uvolnit transakci chatu (close = rollback necommitnutého, např. UPDATE bez commitu
+        # v _check_pending_expired) – jinak drží zámek SQLite a oddělený zápis metriky níž by čekal/selhal.
+        db.close()
         log_request_summary(
             call_log, tool_rounds, _elapsed_ms(request_started),
             planner_actions_removed=planner_actions_removed, planner_nudged=planner_nudged,
@@ -882,7 +901,9 @@ def ask_ai(messages):
             route_widened=route_widened,
             enabled=LLM_SETTINGS.usage_logging,
         )
-        db.close()
+        # MRK-85: jen čísla do ai_call_metrics (Diagnostika); vlastní session, chyba zápisu chat neovlivní
+        record_ai_metric(SessionLocal, call_log, tool_rounds, _elapsed_ms(request_started),
+                         tool_route.reason if tool_route is not None else None, failed=request_failed)
 
 
 def execute_confirm_action(action_id: str):

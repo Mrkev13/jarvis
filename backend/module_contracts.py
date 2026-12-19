@@ -239,6 +239,9 @@ class ChangeDraft:
     entity_id: str | None = None
     summary: str = ""
     href: str | None = None
+    # MRK-66: (klíč, titulek s „{count}“, odkaz) – change_feed sloučí změny se stejným klíčem jednoho modulu do
+    # jedné položky (nejnovější čas); jediná změna ve skupině zůstane beze změny
+    group: tuple[str, str, str | None] | None = None
 
 
 @dataclass(frozen=True)

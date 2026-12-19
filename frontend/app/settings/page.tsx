@@ -17,6 +17,7 @@ const HISTORY_PAGES = [
   { href: "/changes", label: "Co se změnilo", description: "Co je v Hubu nového od minulé návštěvy." },
   { href: "/activity", label: "Aktivita", description: "Úplná historie změn (audit)." },
   { href: "/memory", label: "Paměť", description: "Co si Jarvis pamatuje – úpravy a mazání." },
+  { href: "/server#diagnostika", label: "Systém → Diagnostika", description: "Stav serveru, zálohy a počty změn po týdnech (jen čísla)." },
 ];
 
 export default function SettingsPage() {
@@ -38,7 +39,7 @@ export default function SettingsPage() {
           </Link>
         </Card>
         <Card data-settings-history="">
-          <CardHeader title="Historie a paměť" description="Stránky, které nejsou v liště – najde je i Ctrl+K." />
+          <CardHeader title="Historie, paměť a systém" description="Stránky, které nejsou v liště – najde je i Ctrl+K." />
           <ul className="mt-3 space-y-1">
             {HISTORY_PAGES.map((page) => (
               <li key={page.href}>

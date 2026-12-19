@@ -484,6 +484,68 @@ function resetSchool() {
   };
 }
 resetSchool();
+
+// MRK-172: příprava na zkoušky – mock návrhu (rovnoměrně do dnů před zkouškou, bez dnů jiných otevřených zkoušek)
+const PREP_TODAY = "2026-10-11";
+const prepLabel = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${d}. ${m}. ${y}`; };
+const prepAddDay = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+function prepStatus(blocks) {
+  const total = blocks.length, done = blocks.filter((b) => b.done).length;
+  const behind = blocks.filter((b) => b.day < PREP_TODAY && !b.done).length;
+  const word = (n) => (n === 1 ? "blok" : n >= 2 && n <= 4 ? "bloky" : "bloků");
+  const state = !total ? "none" : done === total ? "done" : behind ? "behind" : "on_track";
+  const label = state === "none" ? "Bez plánu" : state === "done" ? `${done}/${total} bloků, hotovo`
+    : state === "behind" ? `${done}/${total} bloků, pozadu o ${behind} ${word(behind)}` : `${done}/${total} bloků, v plánu`;
+  return { state, label, total, done, due: blocks.filter((b) => b.day < PREP_TODAY).length, behind,
+    done_hours: blocks.filter((b) => b.done).reduce((s, b) => s + b.hours, 0) };
+}
+function prepView(id) {
+  const exam = schoolState.exams.find((e) => e.id === id);
+  const p = schoolState.prep[id];
+  const open = SCHOOL_EXAM_OPEN.includes(exam.status ?? "");
+  let proposal = null;
+  if (p && open && exam.exam_date) {
+    const busy = new Set(schoolState.exams.filter((e) => e.id !== id && SCHOOL_EXAM_OPEN.includes(e.status ?? "")).map((e) => e.exam_date));
+    const days = [];
+    for (let d = prepAddDay(PREP_TODAY, 1); d < exam.exam_date; d = prepAddDay(d, 1)) if (!busy.has(d)) days.push(d);
+    const doneHours = p.blocks.filter((b) => b.done).reduce((s, b) => s + b.hours, 0);
+    const hours = Math.max(0, p.settings.hours_needed - doneHours);
+    const perDay = Math.max(1, Math.floor(p.settings.max_hours_per_day / p.settings.block_hours));
+    const n = Math.min(Math.ceil(hours / p.settings.block_hours), days.length * perDay);
+    const blocks = [];
+    for (let i = 0; i < n; i++) {
+      const day = days[Math.floor((i * days.length) / n)];
+      const topic = p.settings.topics.length ? p.settings.topics[Math.floor((i * p.settings.topics.length) / n)] : null;
+      blocks.push({ day, day_label: prepLabel(day), hours: Math.min(p.settings.block_hours, hours - i * p.settings.block_hours), topic });
+    }
+    const planned = blocks.reduce((s, b) => s + b.hours, 0);
+    proposal = { key: `mock-${id}-${p.rev}-${p.blocks.filter((b) => b.done).length}`, blocks, hours: planned,
+      shortfall_hours: Math.round((hours - planned) * 100) / 100, free_days: days.length, replaces: p.blocks.filter((b) => !b.done).length,
+      remaining_hours: Math.round(hours * 100) / 100 };
+  }
+  return {
+    exam: { id, title: exam.title, exam_date: exam.exam_date, open, subject_id: exam.subject_id },
+    settings: p ? p.settings : null,
+    blocks: p ? p.blocks.map((b) => ({ ...b, day_label: prepLabel(b.day) })) : [],
+    status: prepStatus(p ? p.blocks : []),
+    proposal,
+    materials: exam.subject_id === 1 ? [{ id: 1, title: "Přednáška 1 – limity", type: "pdf", href: "/school/materials?material=1" }] : [],
+  };
+}
+function resetPrep() {
+  schoolState.prepSeq = 10;
+  schoolState.prep = {
+    1: { rev: 1, settings: { hours_needed: 6, max_hours_per_day: 2, block_hours: 1, topics: ["Limity", "Derivace", "Integrály"], reminder_time: "17:00" },
+      blocks: [
+        { id: 1, day: "2026-10-09", hours: 1, topic: "Limity", done: true, reminder_id: 501 },
+        { id: 2, day: "2026-10-10", hours: 1, topic: "Limity", done: false, reminder_id: 502 },
+        { id: 3, day: "2026-10-12", hours: 1, topic: "Derivace", done: false, reminder_id: 503 },
+        { id: 4, day: "2026-10-13", hours: 1, topic: "Derivace", done: false, reminder_id: 504 },
+        { id: 5, day: "2026-10-14", hours: 2, topic: "Integrály", done: false, reminder_id: 505 },
+      ] },
+  };
+}
+resetPrep();
 const SCHOOL_ASSIGNMENT_DONE = ["done", "completed", "hotovo", "closed", "finished"];
 const SCHOOL_EXAM_OPEN = ["upcoming", "scheduled", ""];
 
@@ -617,6 +679,254 @@ function modulesConfig() {
   });
 }
 
+// MRK-64: stav importu výpisů (jen syntetická data; vestavěný účet „Ruční / hotovost" se do importu nenabízí)
+const financeImport = { seq: 100, accounts: [], imports: [] };
+function resetFinanceImport() {
+  financeImport.seq = 100;
+  financeImport.accounts = [{ id: 1, name: "Ruční / hotovost", institution: null, kind: "cash", currency: "CZK",
+    masked_identifier: null, builtin: true, archived: false }];
+  financeImport.imports = [];
+}
+resetFinanceImport();
+function financeRecord(i) {
+  return { import_id: i.import_id, account_id: i.account_id, status: i.status, adapter: "mbank_gpc", counts: i.counts,
+    created_at: i.created_at, finished_at: i.finished_at, date_from: "2026-10-01", date_to: "2026-10-31" };
+}
+function financePreview(i) {
+  return { preview_token: `${i.import_id}-0123456789abcdef`, import_id: i.import_id, account_id: i.account_id, status: i.status,
+    already_imported: i.status === "committed", adapter: "mbank_gpc", adapter_version: "1", date_from: "2026-10-01",
+    date_to: "2026-10-31", counts: i.counts, issues: i.status === "committed" ? [] : i.issues,
+    issues_total: i.status === "committed" ? i.counts.invalid : i.issues.length,
+    expires_at: i.status === "previewed" ? "2026-10-20T10:30:00" : null };
+}
+
+// MRK-65: transakce, kategorie a pravidla (syntetická data, stav v paměti; reset spolu s importem)
+const BUILTIN_CATS = [
+  ["housing", "Bydlení", "expense", null], ["food", "Potraviny", "expense", null], ["restaurants", "Restaurace a jídlo", "expense", null],
+  ["transport", "Doprava", "expense", null], ["shopping", "Nákupy", "expense", null], ["entertainment", "Zábava", "expense", null],
+  ["income", "Příjmy", "income", null], ["salary", "Výplata", "income", "income"], ["income_other", "Ostatní příjmy", "income", "income"],
+  ["other", "Ostatní", "expense", null], ["transfers", "Převody", "transfer", null], ["uncategorized", "Nezařazeno", "system", null],
+];
+const ledger = { seq: 500, categories: [], rules: [], txs: [] };
+const fold = (t) => String(t ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function resetLedger() {
+  ledger.seq = 500;
+  ledger.categories = [];
+  for (const [key, name, kind, parent] of BUILTIN_CATS) {
+    const parentId = parent ? ledger.categories.find((c) => c.key === parent).id : null;
+    ledger.categories.push({ id: ledger.categories.length + 1, key, name, kind, parent_id: parentId, builtin: true, archived: false });
+  }
+  ledger.rules = [{ id: 1, rule_type: "merchant_contains", rule_label: "Obchodník obsahuje", pattern: "albert", description: "Albert = potraviny",
+    priority: 100, direction: "out", amount_min_minor: null, amount_max_minor: null, account_id: null, category_id: 2, active: true,
+    archived: false, specificity: 3 }];
+  const catId = (key) => ledger.categories.find((c) => c.key === key).id;
+  const parties = ["ALBERT 0412", "Kino Svět", "DPP jízdenka", "Lidl Praha", "Kavárna Na rohu"];
+  ledger.txs = [];
+  for (let i = 0; i < 62; i++) {
+    const day = `2026-10-${String(31 - Math.floor(i / 2)).padStart(2, "0")}`;
+    const income = i % 13 === 0;
+    const party = income ? "Zaměstnavatel s.r.o." : parties[i % parties.length];
+    const isAlbert = party.startsWith("ALBERT");
+    ledger.txs.push({ id: 1000 + i, booked_on: day, amount_minor: income ? 3500000 : -(1990 + i * 137), currency: "CZK",
+      direction: income ? "in" : "out", description: income ? "Mzda" : `Platba kartou ${i}`, counterparty_name: party,
+      counterparty_account_masked: income ? "…4821/0800" : null, vs: income ? "1026" : null, account_id: 1, import_id: 7,
+      source: "import", category_id: income ? catId("salary") : isAlbert ? catId("food") : catId("uncategorized"),
+      overridden: income, possible_duplicate: i === 5, voided: false, rule_id: isAlbert ? 1 : null });
+  }
+}
+resetLedger();
+function ledgerRow(t) {
+  const row = { ...t };
+  delete row.rule_id;
+  return { ...row, category_name: ledger.categories.find((c) => c.id === t.category_id)?.name ?? "Nezařazeno" };
+}
+function ledgerDetail(t) {
+  const rule = t.rule_id ? ledger.rules.find((r) => r.id === t.rule_id) : null;
+  const system = rule ? { category_id: rule.category_id, category_name: ledger.categories.find((c) => c.id === rule.category_id)?.name } : null;
+  return { ...ledgerRow(t), account_name: "Ruční / hotovost", value_on: null, ks: null, ss: null,
+    import: t.import_id ? { id: t.import_id, created_at: "2026-11-01T08:00:00" } : null, void_reason: null,
+    category_origin: { kind: t.overridden ? "manual" : rule ? "rule" : "none",
+      rule: rule ? { id: rule.id, description: rule.description, rule_label: rule.rule_label, archived: rule.archived } : null, system } };
+}
+function ruleOut(b, current) {
+  const labels = { merchant_exact: "Obchodník přesně", merchant_contains: "Obchodník obsahuje", description_contains: "Popis obsahuje",
+    counterparty_account: "Účet protistrany", vs: "Variabilní symbol" };
+  const merged = { ...(current ?? { priority: 100, active: true, archived: false, direction: null, account_id: null,
+    amount_min_minor: null, amount_max_minor: null, description: null }), ...b };
+  if (!labels[merged.rule_type]) return { error: "Neznámý druh pravidla." };
+  if (!current || "pattern" in b) {
+    const pattern = fold(b.pattern).trim().replace(/\s+/g, " ");
+    if (!pattern) return { error: "Zadej text, podle kterého se má pravidlo řídit." };
+    merged.pattern = merged.rule_type === "counterparty_account" ? null : pattern;
+  }
+  if (!ledger.categories.some((c) => c.id === merged.category_id && c.key !== "uncategorized")) return { error: "Vyber kategorii." };
+  const exact = ["merchant_exact", "counterparty_account", "vs"].includes(merged.rule_type);
+  return { rule: { ...merged, rule_label: labels[merged.rule_type], specificity: (merged.account_id ? 0 : 2) + (exact ? 0 : 1) } };
+}
+const ruleSort = (a, b) => a.priority - b.priority || a.specificity - b.specificity || a.id - b.id;
+
+function mockOverview(month) {
+  const [y, m] = month.split("-").map(Number);
+  const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const transfers = ledger.categories.find((c) => c.key === "transfers").id;
+  const uncategorized = ledger.categories.find((c) => c.key === "uncategorized").id;
+  const totals = (mon) => {
+    const rows = ledger.txs.filter((t) => !t.voided && t.currency === "CZK" && t.booked_on.startsWith(mon));
+    const sum = (pred) => rows.filter(pred).reduce((a, t) => a + Math.abs(t.amount_minor), 0);
+    const income = sum((t) => t.direction === "in" && t.category_id !== transfers);
+    const expenses = sum((t) => t.direction === "out" && t.category_id !== transfers);
+    return { income_minor: income, expenses_minor: expenses, net_minor: income - expenses,
+      transfers_in_minor: sum((t) => t.direction === "in" && t.category_id === transfers),
+      transfers_out_minor: sum((t) => t.direction === "out" && t.category_id === transfers), count: rows.length, rows };
+  };
+  const cur = totals(month);
+  const prev = totals(prevMonth);
+  const out = cur.rows.filter((t) => t.direction === "out" && t.category_id !== transfers);
+  const byCat = new Map();
+  for (const t of out) {
+    const c = ledger.categories.find((x) => x.id === t.category_id);
+    const key = c?.parent_id ?? t.category_id ?? uncategorized;
+    const e = byCat.get(key) ?? { category_id: key, name: ledger.categories.find((x) => x.id === key)?.name ?? "Nezařazeno", amount_minor: 0, count: 0 };
+    e.amount_minor += Math.abs(t.amount_minor);
+    e.count += 1;
+    byCat.set(key, e);
+  }
+  const ranked = [...byCat.values()].sort((a, b) => b.amount_minor - a.amount_minor || a.category_id - b.category_id);
+  const by_category = ranked.slice(0, 5);
+  if (ranked.length > 5) {
+    const rest = ranked.slice(5);
+    by_category.push({ category_id: null, name: "Ostatní kategorie", amount_minor: rest.reduce((a, r) => a + r.amount_minor, 0),
+      count: rest.reduce((a, r) => a + r.count, 0) });
+  }
+  const pick = (t) => Object.fromEntries(Object.entries(t).filter(([k]) => k !== "rows"));
+  const keys = ["income_minor", "expenses_minor", "net_minor"];
+  const active = ledger.txs.filter((t) => !t.voided);
+  return {
+    month, date_from: `${month}-01`, date_to: `${month}-${String(last).padStart(2, "0")}`, is_current: month === "2026-10", currency: "CZK",
+    totals: pick(cur),
+    previous: { month: prevMonth, ...Object.fromEntries(keys.map((k) => [k, prev[k]])) },
+    difference: Object.fromEntries(keys.map((k) => [k, cur[k] - prev[k]])),
+    by_category,
+    largest_expenses: [...out].sort((a, b) => a.amount_minor - b.amount_minor || b.id - a.id).slice(0, 5).map((t) => ({
+      id: t.id, booked_on: t.booked_on, title: t.counterparty_name || t.description, amount_minor: t.amount_minor,
+      category_id: t.category_id, category_name: ledger.categories.find((c) => c.id === t.category_id)?.name ?? "Nezařazeno" })),
+    review: { uncategorized: active.filter((t) => t.category_id === uncategorized).length,
+      possible_duplicate: active.filter((t) => t.possible_duplicate).length },
+    other_currencies: [],
+  };
+}
+
+function handleLedger(url, req, body, respond) {
+  const path = url.pathname;
+  if (path === "/finance/categories") {
+    const all = url.searchParams.get("include_archived") === "true";
+    if (req.method === "GET") return respond(200, ledger.categories.filter((c) => all || !c.archived), 120);
+    const name = String(body?.name ?? "").trim();
+    if (!name) return respond(422, { detail: "Název je povinný." }, ACTION_DELAY_MS);
+    const parent = body?.parent_id ? ledger.categories.find((c) => c.id === body.parent_id) : null;
+    if (parent && parent.parent_id) return respond(422, { detail: "Kategorie mají nejvýš dvě úrovně." }, ACTION_DELAY_MS);
+    const cat = { id: ++ledger.seq, key: null, name, kind: body?.kind ?? "expense", parent_id: parent?.id ?? null, builtin: false, archived: false };
+    ledger.categories.push(cat);
+    return respond(200, cat, ACTION_DELAY_MS);
+  }
+  const catItem = /^\/finance\/categories\/(\d+)(\/archive)?$/.exec(path);
+  if (catItem) {
+    const cat = ledger.categories.find((c) => c.id === Number(catItem[1]));
+    if (!cat) return respond(404, { detail: "Kategorie neexistuje." }, ACTION_DELAY_MS);
+    if (catItem[2]) {
+      if (cat.builtin) return respond(409, { detail: "Vestavěnou kategorii nejde archivovat." }, ACTION_DELAY_MS);
+      cat.archived = true;
+    } else {
+      const name = String(body?.name ?? "").trim();
+      if (!name) return respond(422, { detail: "Název je povinný." }, ACTION_DELAY_MS);
+      cat.name = name;
+    }
+    return respond(200, cat, ACTION_DELAY_MS);
+  }
+  const accItem = /^\/finance\/accounts\/(\d+)(\/archive)?$/.exec(path);
+  if (accItem) {
+    const acc = financeImport.accounts.find((a) => a.id === Number(accItem[1]));
+    if (!acc) return respond(404, { detail: "Účet neexistuje." }, ACTION_DELAY_MS);
+    if (accItem[2]) {
+      if (acc.builtin) return respond(409, { detail: "Vestavěný účet nejde archivovat." }, ACTION_DELAY_MS);
+      acc.archived = true;
+    } else {
+      if (body?.name) acc.name = String(body.name).trim();
+      if (body?.institution !== undefined) acc.institution = body.institution || null;
+    }
+    return respond(200, acc, ACTION_DELAY_MS);
+  }
+  if (path === "/finance/rules") {
+    if (req.method === "GET") {
+      const all = url.searchParams.get("include_archived") === "true";
+      return respond(200, ledger.rules.filter((r) => all || !r.archived).sort((a, b) => Number(a.archived) - Number(b.archived) || ruleSort(a, b)), 120);
+    }
+    const out = ruleOut(body ?? {}, null);
+    if (out.error) return respond(422, { detail: out.error }, ACTION_DELAY_MS);
+    const rule = { ...out.rule, id: ++ledger.seq };
+    ledger.rules.push(rule);
+    return respond(200, rule, ACTION_DELAY_MS);
+  }
+  const ruleItem = /^\/finance\/rules\/(\d+)(\/archive)?$/.exec(path);
+  if (ruleItem) {
+    const idx = ledger.rules.findIndex((r) => r.id === Number(ruleItem[1]));
+    if (idx < 0) return respond(404, { detail: "Pravidlo neexistuje." }, ACTION_DELAY_MS);
+    if (ruleItem[2]) {
+      ledger.rules[idx] = { ...ledger.rules[idx], archived: true, active: false };
+      return respond(200, ledger.rules[idx], ACTION_DELAY_MS);
+    }
+    const out = ruleOut(body ?? {}, ledger.rules[idx]);
+    if (out.error) return respond(422, { detail: out.error }, ACTION_DELAY_MS);
+    ledger.rules[idx] = out.rule;
+    return respond(200, out.rule, ACTION_DELAY_MS);
+  }
+  if (path === "/finance/ledger" && req.method === "GET") {
+    const p = url.searchParams;
+    const catFilter = p.get("category_id") ? Number(p.get("category_id")) : null;
+    const catIds = catFilter ? [catFilter, ...ledger.categories.filter((c) => c.parent_id === catFilter).map((c) => c.id)] : null;
+    const uncategorized = ledger.categories.find((c) => c.key === "uncategorized").id;
+    const q = fold(p.get("q")).trim();
+    let rows = ledger.txs.filter((t) =>
+      (p.get("show_voided") === "true" || !t.voided) &&
+      (!p.get("account_id") || t.account_id === Number(p.get("account_id"))) &&
+      (!p.get("direction") || t.direction === p.get("direction")) &&
+      (!catIds || catIds.includes(t.category_id)) &&
+      (p.get("review") !== "uncategorized" || t.category_id === uncategorized) &&
+      (p.get("review") !== "possible_duplicate" || t.possible_duplicate) &&
+      (!p.get("import_id") || t.import_id === Number(p.get("import_id"))) &&
+      (!p.get("date_from") || t.booked_on >= p.get("date_from")) &&
+      (!p.get("date_to") || t.booked_on <= p.get("date_to")) &&
+      (!q || fold(`${t.description} ${t.counterparty_name}`).includes(q)));
+    const start = Number(p.get("cursor") || 0);
+    const limit = Number(p.get("limit") || 50);
+    const total = rows.length;
+    const page = rows.slice(start, start + limit);
+    rows = page.map(ledgerRow);
+    return respond(200, { transactions: rows, next_cursor: start + limit < total ? String(start + limit) : null }, 180);
+  }
+  const txItem = /^\/finance\/ledger\/(\d+)(\/category)?$/.exec(path);
+  if (txItem) {
+    const tx = ledger.txs.find((t) => t.id === Number(txItem[1]));
+    if (!tx) return respond(404, { detail: "Transakce neexistuje." }, ACTION_DELAY_MS);
+    if (txItem[2] && req.method === "PUT") {
+      const id = body?.category_id ?? null;
+      if (id === null) {
+        const rule = tx.rule_id ? ledger.rules.find((r) => r.id === tx.rule_id) : null;
+        tx.category_id = rule ? rule.category_id : ledger.categories.find((c) => c.key === "uncategorized").id;
+        tx.overridden = false;
+      } else {
+        if (!ledger.categories.some((c) => c.id === id)) return respond(422, { detail: "Kategorie neexistuje." }, ACTION_DELAY_MS);
+        tx.category_id = id;
+        tx.overridden = true;
+      }
+      return respond(200, ledgerDetail(tx), ACTION_DELAY_MS);
+    }
+    return respond(200, ledgerDetail(tx), 150);
+  }
+  return false;
+}
+
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -657,6 +967,78 @@ createServer(async (req, res) => {
     return respond(200, hit ? { ...hit[1], query: nq } : { query: nq, results: [], total: 0 }, 220);
   }
   if (url.pathname === "/__mock/search-calls") return respond(200, searchCalls.splice(0));
+  // MRK-64: Finance import – stavový mock (účty, náhled, potvrzení, historie). Obsah syntetického souboru řídí
+  // výsledek: „UNKNOWN…" = neznámý formát, „…INVALID…" = 2 neplatné řádky; stejný obsah podruhé = už importováno.
+  // Mock nikdy nevrací nic z obsahu souboru (stejně jako backend).
+  if (url.pathname === "/__mock/finance/reset") {
+    resetFinanceImport();
+    resetLedger();
+    return respond(200, { ok: true }, 0);
+  }
+  if (url.pathname === "/__mock/finance/state") return respond(200, { accounts: financeImport.accounts.length, imports: financeImport.imports.map((i) => i.status) }, 0);
+  if (url.pathname === "/finance/accounts") {
+    if (req.method === "GET") return respond(200, financeImport.accounts.filter((a) => url.searchParams.get("include_archived") === "true" || !a.archived), 120);
+    if (req.method === "POST") {
+      const name = String(body?.name ?? "").trim().replace(/\s+/g, " ");
+      if (!name) return respond(422, { detail: "Název je povinný." }, ACTION_DELAY_MS);
+      const acc = { id: ++financeImport.seq, name, institution: body?.institution || null, kind: "current", currency: "CZK",
+        masked_identifier: null, builtin: false, archived: false };
+      financeImport.accounts.push(acc);
+      return respond(200, acc, ACTION_DELAY_MS);
+    }
+  }
+  // MRK-66: měsíční přehled z mock ledgeru (aktuální měsíc mocku = říjen 2026)
+  if (url.pathname === "/finance/overview" && req.method === "GET") {
+    const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? url.searchParams.get("month") : "2026-10";
+    return respond(200, mockOverview(month), 120);
+  }
+  if (/^\/finance\/(ledger|rules|categories)(\/|$)|^\/finance\/accounts\/\d+/.test(url.pathname)) {
+    if (handleLedger(url, req, body, respond) !== false) return;
+  }
+  if (url.pathname === "/finance/imports/limits" && req.method === "GET") {
+    return respond(200, { max_bytes: 20 * 1024 * 1024, formats: [{ id: "mbank_gpc", version: "1", label: "mBank – GPC (ABO)" }] }, 80);
+  }
+  if (url.pathname === "/finance/imports" && req.method === "GET") {
+    return respond(200, financeImport.imports.filter((i) => i.status !== "previewed").slice().reverse().map(financeRecord), 120);
+  }
+  if (url.pathname === "/finance/imports/preview" && req.method === "POST") {
+    const data = (req.rawBody ?? Buffer.alloc(0)).toString("latin1");
+    const accountId = Number(url.searchParams.get("account_id"));
+    if (!financeImport.accounts.some((a) => a.id === accountId)) return respond(404, { detail: { category: "account_not_found" } }, ACTION_DELAY_MS);
+    if (!data) return respond(400, { detail: { category: "file_empty" } }, ACTION_DELAY_MS);
+    if (data.startsWith("UNKNOWN")) return respond(415, { detail: { category: "unknown_format" } }, ACTION_DELAY_MS);
+    const done = financeImport.imports.find((i) => i.content === data && i.account_id === accountId && i.status === "committed");
+    if (done) return respond(200, financePreview(done), ACTION_DELAY_MS);
+    const invalid = data.includes("INVALID");
+    const imp = { import_id: ++financeImport.seq, account_id: accountId, content: data, status: "previewed",
+      counts: { new: 4, duplicate: 1, changed: 0, pending_skipped: 0, invalid: invalid ? 2 : 0, possible_duplicate: 0 },
+      issues: invalid ? [{ row: 5, code: "amount_invalid", field: "amount" }, { row: 9, code: "date_invalid", field: "booked_on" }] : [],
+      created_at: "2026-10-20T10:00:00", finished_at: null };
+    financeImport.imports.push(imp);
+    return respond(200, financePreview(imp), ACTION_DELAY_MS);
+  }
+  const financeAction = /^\/finance\/imports\/(\d+)-[0-9a-f]{16}\/(commit|cancel)$/.exec(url.pathname);
+  if (financeAction && req.method === "POST") {
+    const imp = financeImport.imports.find((i) => i.import_id === Number(financeAction[1]));
+    if (!imp) return respond(404, { detail: { category: "preview_not_found" } }, ACTION_DELAY_MS);
+    if (imp.status === "committed") return respond(409, { detail: { category: "already_imported" } }, ACTION_DELAY_MS);
+    if (imp.status !== "previewed") return respond(409, { detail: { category: "preview_not_active" } }, ACTION_DELAY_MS);
+    if (financeAction[2] === "cancel") {
+      imp.status = "cancelled";
+      imp.finished_at = "2026-10-20T10:05:00";
+      return respond(200, { import_id: imp.import_id, status: imp.status }, ACTION_DELAY_MS);
+    }
+    if (imp.counts.invalid && url.searchParams.get("skip_invalid") !== "true") {
+      return respond(409, { detail: { category: "invalid_rows_need_consent" } }, ACTION_DELAY_MS);
+    }
+    imp.status = "committed";
+    imp.finished_at = "2026-10-20T10:05:00";
+    return respond(200, financePreview(imp), ACTION_DELAY_MS);
+  }
+  if (url.pathname === "/finance/transactions" && req.method === "GET" && url.searchParams.has("import_id")) {
+    const imp = financeImport.imports.find((i) => i.import_id === Number(url.searchParams.get("import_id")) && i.status === "committed");
+    return respond(200, imp ? fixture("finance-transactions").slice(0, imp.counts.new) : []);
+  }
   // MRK-18 A2: runtime stav modulů jako backend (public_config). Volby z Nastavení (PUT) platí hned, bez buildu.
   // /__mock/modules?disabled=wot,finance&locked=wot simuluje uložené volby a vynucení prostředím; /reset vše vrátí.
   if (url.pathname === "/__mock/modules/reset") {
@@ -975,6 +1357,7 @@ createServer(async (req, res) => {
   }
   if (url.pathname === "/__mock/school/reset") {
     resetSchool();
+    resetPrep();
     progressCalls.length = 0;
     failNextAttendance = false;
     return respond(200, { ok: true });
@@ -1073,6 +1456,48 @@ createServer(async (req, res) => {
     Object.assign(item, b);
     return respond(200, item, 300);
   }
+  // MRK-172: příprava na zkoušky (zjednodušený tvar backendu modules/school/exam_prep.py; „dnes" = 2026-10-11).
+  // Zkouška 1 má plán se skluzem o 1 blok, ostatní bez přípravy. /__mock/school/reset vrátí výchozí stav.
+  if (url.pathname === "/school/exam-prep" && req.method === "GET") {
+    return respond(200, Object.fromEntries(Object.keys(schoolState.prep).map((id) => [id, prepView(Number(id)).status])), 80);
+  }
+  const prepMatch = /^\/school\/exam-prep\/(\d+)(\/apply)?$/.exec(url.pathname);
+  if (prepMatch) {
+    const id = Number(prepMatch[1]);
+    const exam = schoolState.exams.find((e) => e.id === id);
+    if (!exam) return respond(404, { detail: { code: "not_found", message: "Zkouška neexistuje." } });
+    if (req.method === "GET") return respond(200, prepView(id), 150);
+    if (req.method === "PUT") {
+      const b = body || {};
+      if (!(b.hours_needed > 0 && b.hours_needed <= 200)) return respond(400, { detail: { code: "invalid", message: "Hodiny přípravy: víc než 0 a nejvýš 200." } });
+      const old = schoolState.prep[id];
+      schoolState.prep[id] = { settings: { hours_needed: b.hours_needed, max_hours_per_day: b.max_hours_per_day, block_hours: b.block_hours,
+        topics: b.topics || [], reminder_time: b.reminder_time || "17:00" }, blocks: old?.blocks || [], rev: (old?.rev || 0) + 1 };
+      return respond(200, prepView(id), ACTION_DELAY_MS);
+    }
+    if (req.method === "DELETE") {
+      delete schoolState.prep[id];
+      return respond(200, { deleted: true, ...prepView(id) }, ACTION_DELAY_MS);
+    }
+    if (req.method === "POST" && prepMatch[2]) {
+      const view = prepView(id);
+      if (!view.proposal || body?.proposal_key !== view.proposal.key) return respond(409, { detail: { code: "stale", message: "Návrh se mezitím změnil – načti ho znovu." } });
+      const p = schoolState.prep[id];
+      p.blocks = p.blocks.filter((x) => x.done).concat(view.proposal.blocks.map((x) => ({ ...x, id: ++schoolState.prepSeq, done: false, reminder_id: schoolState.prepSeq + 500 })));
+      p.blocks.sort((a, c) => a.day.localeCompare(c.day));
+      return respond(200, prepView(id), ACTION_DELAY_MS);
+    }
+  }
+  const prepBlock = /^\/school\/exam-prep\/blocks\/(\d+)\/(complete|reopen)$/.exec(url.pathname);
+  if (prepBlock && req.method === "POST") {
+    const bid = Number(prepBlock[1]);
+    const entry = Object.entries(schoolState.prep).find(([, p]) => p.blocks.some((x) => x.id === bid));
+    if (!entry) return respond(404, { detail: { code: "not_found", message: "Blok neexistuje." } });
+    const block = entry[1].blocks.find((x) => x.id === bid);
+    if (block.done === (prepBlock[2] === "complete")) return respond(409, { detail: { code: "state", message: "Blok už je v tomhle stavu." } });
+    block.done = prepBlock[2] === "complete";
+    return respond(200, prepView(Number(entry[0])), ACTION_DELAY_MS);
+  }
   const schoolMatch = /^\/school\/(assignment|exam)\/(\d+)\/(complete|reopen|close)$/.exec(url.pathname);
   if (schoolMatch && req.method === "POST") {
     const [, kind, rawId, action] = schoolMatch;
@@ -1151,6 +1576,26 @@ createServer(async (req, res) => {
       backup: { status: "fresh", state: "ok", last_attempt_status: "success", last_attempt_at: new Date(Date.now() - 6 * 3600e3).toISOString(),
         last_success_at: new Date(Date.now() - 6 * 3600e3).toISOString(), age_seconds: 21600, max_age_seconds: 93600 },
     });
+  }
+  // MRK-85: Systém → Diagnostika (tvar backend/diagnostics.py – jen čísla)
+  if (url.pathname === "/system/diagnostics" && req.method === "GET") {
+    const monday = (i) => { const d = new Date(Date.UTC(2026, 11, 14) - i * 7 * 86400e3); return d.toISOString().slice(0, 10); };
+    const areas = [{ school: 14, work: 9, finance: 6, goals: 3, ai: 2 }, { school: 8, reminders: 5 }, {}, { work: 21, memory: 1 },
+      { school: 2 }, {}, { goals: 4, wot: 7 }, { mff: 1 }];
+    return respond(200, {
+      checked_at: new Date().toISOString(),
+      health: { status: "healthy", database: { status: "reachable" }, migrations: { status: "current" }, scheduler: { status: "running" } },
+      backups: [
+        { started_at: new Date(Date.now() - 6 * 3600e3).toISOString(), status: "success", size_bytes: 52_428_800, duration_seconds: 14.2 },
+        { started_at: new Date(Date.now() - 30 * 3600e3).toISOString(), status: "failed", size_bytes: null, duration_seconds: 2.1 },
+        { started_at: new Date(Date.now() - 54 * 3600e3).toISOString(), status: "success", size_bytes: 51_200_000, duration_seconds: 13.8 },
+      ],
+      activity: { weeks: areas.map((a, i) => ({ week: `2026-W${String(51 - i).padStart(2, "0")}`, start: monday(i),
+        total: Object.values(a).reduce((x, y) => x + y, 0), areas: a })) },
+      notifications: { open_ops_alerts: 1 },
+      ai: { day: { requests: 23, llm_calls: 41, errors: 1, rate_limited: 0, tokens: 182400, latency_avg_ms: 1840, latency_p95_ms: 4200 },
+        week: { requests: 118, llm_calls: 205, errors: 3, rate_limited: 2, tokens: 951000, latency_avg_ms: 1710, latency_p95_ms: 3900 } },
+    }, 150);
   }
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
   if (url.pathname === "/__mock/devices/offline") { devicesState.devices[0].offline = true; return respond(200, { ok: true }); }

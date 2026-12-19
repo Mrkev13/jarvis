@@ -59,6 +59,7 @@ declaration. Pilot types:
 | `school.exam.closed` / `.reopened` | `school_service` | `exam_id`, `subject_id`, `outcome`, `result_type`, `completed_at` / `previous_outcome` |
 | `school.subject.updated` / `.archived` / `.restored` | `modules/school/subjects.update_subject` (MRK-75; archive = `active` false, nothing is deleted) | `subject_id`, `active` |
 | `school.subject.credit_changed` | `modules/school/progress.set_credit` (MRK-86; only when status or date changes; weekly attendance is Activity history only) | `subject_id`, `credit_status`, `previous_status`, `credit_date` |
+| `school.prep_block.completed` / `.reopened` | `modules/school/exam_prep` (MRK-172; a block done via its reminder is derived, no event) | `block_id`, `exam_id`, `day`, `hours`, `completed_at` |
 | `habits.entry.done` / `.skipped` | `modules/habits/service.set_entry` (only when the state changes; a note/value edit is Activity history only) | `habit_id`, `entry_id`, `date`, `state`, `previous_state` |
 | `fitness.exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.rehab_exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
@@ -70,8 +71,12 @@ declaration. Pilot types:
 | `wow.collection.acquired` | `modules/wow/collections.sync_collections` (MRK-128; a wish from the „chci získat“ list appears in the account collection from the Blizzard API; conditional update, so only once; a wish already owned when added is ticked without an event) | `wish_id`, `kind` |
 | `computer.device.paired` / `.revoked` | `modules/computer/service.pair` / `.revoke` (MRK-155; revoke also expires pending commands) | `device_id`, `platform` (paired) |
 | `computer.command.completed` / `.failed` / `.expired` | `modules/computer/service.complete_command` / `expire_stale` (MRK-155; result reported by the PC agent, or the command was not picked up / confirmed in time) | `command_id`, `device_id`, `kind` |
-| `finance.import.completed` | `modules/finance/importing/core.commit_import` (MRK-62; same transaction as the ledger rows) | `import_id`, `account_id`, `counts`, `date_from`, `date_to` – never row values |
+| `finance.import.completed` | `modules/finance/importing/core.commit_import` (MRK-62; same transaction as the ledger rows) | `import_id`, `account_id`, `adapter` (MRK-66), `counts`, `date_from`, `date_to` – never row values |
+| `finance.rule.created` / `.updated` / `.archived` | `modules/finance/rules` (MRK-65; create, edit, deactivate/activate, archive) | `rule_id`, `category_id`, `active`, `archived` – never the pattern |
+| `finance.transaction.category_overridden` | `modules/finance/ledger.set_category` (MRK-65; manual category set or cleared) | `transaction_id`, `category_id`, `previous_category_id`, `override` |
 | `system.module.enabled` / `.disabled` | `PUT /modules/{id}` | `module_id`, `enabled`, `previous` |
+| `system.memory.status_changed` | `memory_service.set_status` (MRK-111; manual status change on the Memory page, only when it changes) and the undo of a supersede (status restored, no Activity row of its own – the undo writes one) | `memory_id`, `status`, `previous_status` – never the content |
+| `system.memory.superseded` | `memory_service.supersede` (MRK-111; only after a confirmed `modify_records` action `supersede`; same transaction as the new memory) | `memory_id` (the old one), `superseded_by_id`, `previous_status` – never the content |
 
 **Payload rules:** a JSON object of ids, states, dates and ISO times only – at most 3 levels, 2 KB. No ORM objects,
 no datetimes (use ISO strings), no names/notes/free text, no secrets. Text for people belongs to the

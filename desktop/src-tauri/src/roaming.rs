@@ -1,0 +1,270 @@
+//! MRK-188 (část 1): volný pohyb draka po ploše a ruční ovládání – zpět na bidýlko, nouzové skrytí, ukotvení,
+//! průchozí režim a globální zkratky. Logika pohybu je v `agent_core::roam` (testy na Linuxu); tady jen okno.
+//!
+//! Vlákno `roam` běží 30× za sekundu jen během výletu, jinak jednou za sekundu (žádné průběžné dotazy na okna
+//! ani kurzor). Okno postavičky se posouvá přes `set_position`; nikdy nebere fokus.
+
+use std::str::FromStr;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use agent_core::mascot::{self, Mood};
+use agent_core::roam::{Frame, Geometry, Phase, Rect, RoamInput, RoamStep};
+use agent_core::shortcuts;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+use crate::{load_token, lock, sync_mascot, system, Shared, MASCOT};
+
+const FRAME: Duration = Duration::from_millis(33);
+const IDLE_TICK: Duration = Duration::from_secs(1);
+/// Událost pro postavičku (mascot.js → mascot3d.js): fáze pohybu a směr.
+const ROAM_EVENT: &str = "jarvis-roam";
+
+/// Zkratky, které jsou právě zaregistrované (handler podle nich pozná akci).
+#[derive(Default)]
+pub struct Shortcuts {
+    home: Option<Shortcut>,
+    hide: Option<Shortcut>,
+}
+
+#[derive(Clone, Serialize)]
+struct RoamPayload {
+    phase: Phase,
+    dir: i8,
+}
+
+/// Pracovní plocha monitoru, na kterém postavička je (jinak hlavní monitor), velikost okna a měřítko DPI.
+pub fn geometry(w: &WebviewWindow) -> Option<Geometry> {
+    let monitor = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| w.primary_monitor().ok().flatten())?;
+    let area = monitor.work_area();
+    let size = w.outer_size().ok()?;
+    Some(Geometry {
+        area: Rect {
+            x: area.position.x,
+            y: area.position.y,
+            w: area.size.width as i32,
+            h: area.size.height as i32,
+        },
+        size: (size.width as i32, size.height as i32),
+        scale: monitor.scale_factor(),
+    })
+}
+
+fn emit(app: &AppHandle, frame: &Frame) {
+    let _ = app.emit_to(
+        MASCOT,
+        ROAM_EVENT,
+        RoamPayload {
+            phase: frame.phase,
+            dir: frame.dir,
+        },
+    );
+}
+
+fn emit_rest(app: &AppHandle) {
+    let _ = app.emit_to(
+        MASCOT,
+        ROAM_EVENT,
+        RoamPayload {
+            phase: Phase::Rest,
+            dir: 0,
+        },
+    );
+}
+
+/// Smí drak teď sám vyrazit? Pohyb zapnutý, neukotveno, bez omezeného pohybu, klidný výraz bez bubliny,
+/// uživatel je u PC a nic neběží přes celou obrazovku.
+fn may_start(shared: &Shared, now_unix: u64) -> bool {
+    let (roam, anchored, paused) = {
+        let cfg = lock(&shared.config);
+        (cfg.mascot_roam, cfg.mascot_anchored, cfg.paused)
+    };
+    if !roam || anchored || shared.reduced_motion.load(Ordering::Relaxed) {
+        return false;
+    }
+    let st = lock(&shared.state);
+    let calm = mascot::view(&st, load_token().is_some(), paused, now_unix).mood == Mood::Idle;
+    calm && mascot::bubble_free(&st, now_unix) && !st.life.away && !system::fullscreen_busy()
+}
+
+pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
+    let started = Instant::now();
+    let mut last_phase: Option<(Phase, i8)> = None;
+    loop {
+        let busy = lock(&shared.roam).busy();
+        thread::sleep(if busy { FRAME } else { IDLE_TICK });
+        let Some(w) = app.get_webview_window(MASCOT) else {
+            continue;
+        };
+        let (Some(g), Ok(pos)) = (geometry(&w), w.outer_position()) else {
+            continue;
+        };
+        let now_unix = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        // skrytí kvůli hře / celé obrazovce hlídá power smyčka jednou za sekundu (sync_mascot)
+        let visible = shared.mascot_shown();
+        // dražší kontroly (výraz, celá obrazovka) jen mezi výlety, kdy se rozhoduje o dalším
+        let may = !busy && visible && may_start(&shared, now_unix);
+        let now = started.elapsed().as_secs_f64();
+        // MRK-195: okna se procházejí jen těsně před výletem (ne průběžně); během sezení jen poloha jednoho okna
+        let (windows, seat) = {
+            let r = lock(&shared.roam);
+            (r.wants_windows(now), r.seat_window())
+        };
+        let windows = if may && windows && lock(&shared.config).mascot_windows {
+            system::top_windows()
+        } else {
+            Vec::new()
+        };
+        let input = RoamInput {
+            now,
+            pos: (pos.x, pos.y),
+            perch: lock(&shared.config).mascot_pos,
+            geometry: g,
+            visible,
+            may_start: may,
+            personality: lock(&shared.state).personality,
+            windows,
+            seat_rect: seat.and_then(system::window_rect),
+        };
+        let step = lock(&shared.roam).step(&input);
+        match step {
+            RoamStep::Still => {}
+            RoamStep::Move(frame) => {
+                if frame.pos != input.pos {
+                    let _ = w.set_position(PhysicalPosition::new(frame.pos.0, frame.pos.1));
+                }
+                if last_phase != Some((frame.phase, frame.dir)) {
+                    emit(&app, &frame);
+                    last_phase = Some((frame.phase, frame.dir));
+                }
+            }
+            RoamStep::Stop { pos, grabbed } => {
+                if !grabbed && pos != input.pos {
+                    let _ = w.set_position(PhysicalPosition::new(pos.0, pos.1));
+                }
+                emit_rest(&app);
+                last_phase = None;
+            }
+        }
+    }
+}
+
+/// „Zpět na bidýlko“: okamžitě, i uprostřed přeletu (výlet se zruší bez dohrání animace).
+pub fn go_home(shared: &Shared, app: &AppHandle) {
+    let Some(w) = app.get_webview_window(MASCOT) else {
+        return;
+    };
+    let Some(g) = geometry(&w) else {
+        return;
+    };
+    let perch = lock(&shared.config).mascot_pos;
+    let home = lock(&shared.roam).go_home(perch, &g);
+    let _ = w.set_position(PhysicalPosition::new(home.0, home.1));
+    emit_rest(app);
+    // bidýlko mimo dostupné monitory (odpojený monitor) → nové bezpečné místo se uloží
+    if perch != Some(home) {
+        let _ = shared.update_config(|c| c.mascot_pos = Some(home));
+    }
+}
+
+/// Nouzové skrytí / obnovení (menu v liště, zkratka): hned, nezávisle na animaci. Skrytý drak se vrátí na
+/// bidýlko, takže po obnovení sedí na svém místě.
+pub fn toggle_hidden(shared: &Shared, app: &AppHandle) {
+    let enabled = lock(&shared.config).mascot_enabled;
+    if enabled {
+        go_home(shared, app);
+    }
+    let _ = shared.update_config(|c| c.mascot_enabled = !enabled);
+    sync_mascot(shared, app);
+}
+
+/// Ukotvení: dočasně žádné spontánní výlety; rozběhnutý výlet skončí hned na bidýlku.
+pub fn toggle_anchor(shared: &Shared, app: &AppHandle) {
+    let anchored = !lock(&shared.config).mascot_anchored;
+    let _ = shared.update_config(|c| c.mascot_anchored = anchored);
+    if anchored {
+        go_home(shared, app);
+    }
+}
+
+/// Plně průchozí režim: postavička nezachytává myš (kliky jdou do okna pod ní).
+pub fn apply_click_through(shared: &Shared, app: &AppHandle) {
+    let on = lock(&shared.config).mascot_click_through;
+    if let Some(w) = app.get_webview_window(MASCOT) {
+        let _ = w.set_ignore_cursor_events(on);
+    }
+}
+
+pub fn toggle_click_through(shared: &Shared, app: &AppHandle) {
+    let _ = shared.update_config(|c| c.mascot_click_through = !c.mascot_click_through);
+    apply_click_through(shared, app);
+}
+
+/// Handler pluginu: při stisku porovná zkratku s nastavenými.
+pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, state: ShortcutState) {
+    if state != ShortcutState::Pressed {
+        return;
+    }
+    let shared = app.state::<Arc<Shared>>();
+    let (home, hide) = {
+        let s = lock(&shared.shortcuts);
+        (s.home == Some(*shortcut), s.hide == Some(*shortcut))
+    };
+    if home {
+        go_home(&shared, app);
+    } else if hide {
+        toggle_hidden(&shared, app);
+    }
+}
+
+/// Zaregistruje zkratky z nastavení. Neplatná zkratka nebo konflikt s jinou aplikací → česká chyba (okno ji
+/// ukáže); co jde zaregistrovat, zaregistruje se.
+pub fn register_shortcuts(shared: &Shared, app: &AppHandle) -> Result<(), String> {
+    let (home_raw, hide_raw) = {
+        let cfg = lock(&shared.config);
+        (cfg.shortcut_home.clone(), cfg.shortcut_hide.clone())
+    };
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    *lock(&shared.shortcuts) = Shortcuts::default();
+    let (home, hide) = shortcuts::validate_pair(&home_raw, &hide_raw)?;
+    let mut errors = Vec::new();
+    let mut register = |text: Option<String>, what: &str| -> Option<Shortcut> {
+        let text = text?;
+        let parsed = match Shortcut::from_str(&text) {
+            Ok(s) => s,
+            Err(_) => {
+                errors.push(format!("Zkratku {text} ({what}) nejde použít."));
+                return None;
+            }
+        };
+        match gs.register(parsed) {
+            Ok(()) => Some(parsed),
+            Err(_) => {
+                errors.push(format!(
+                    "Zkratku {text} ({what}) už používá jiná aplikace – nastav jinou."
+                ));
+                None
+            }
+        }
+    };
+    let home = register(home, "zpět na bidýlko");
+    let hide = register(hide, "skrýt draka");
+    *lock(&shared.shortcuts) = Shortcuts { home, hide };
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join(" "))
+    }
+}
