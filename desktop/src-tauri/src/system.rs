@@ -112,6 +112,20 @@ pub fn fullscreen() -> agent_core::desk::Fullscreen {
     platform::fullscreen()
 }
 
+/// MRK-205: procesorový čas (100 ns) a pracovní paměť (bajty) agenta a všech jeho potomků (WebView2 okna
+/// postavičky a okna nastavení). `None` mimo Windows nebo když nejde zjistit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcUsage {
+    pub cpu_100ns: u64,
+    pub ram_bytes: u64,
+    /// kolik procesů se sečetlo (změna = proces skončil / vznikl, rozdíl času pak neplatí)
+    pub processes: usize,
+}
+
+pub fn process_tree_usage() -> Option<ProcUsage> {
+    platform::process_tree_usage()
+}
+
 /// MRK-195: okna na ploše odshora podle z-order (jen geometrie, žádný obsah ani titulky); bez oken Jarvise.
 pub fn top_windows() -> Vec<agent_core::roam::WinInfo> {
     platform::top_windows()
@@ -350,6 +364,66 @@ mod platform {
         }
     }
 
+    pub fn process_tree_usage() -> Option<super::ProcUsage> {
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // seznam (pid, rodič) všech procesů
+        // SAFETY: snímek procesů; struktura má nastavené dwSize, handle se zavře
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return None;
+        }
+        let mut procs = Vec::new();
+        let mut e: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = unsafe { Process32FirstW(snap, &mut e) } != 0;
+        while ok {
+            procs.push((e.th32ProcessID, e.th32ParentProcessID));
+            ok = unsafe { Process32NextW(snap, &mut e) } != 0;
+        }
+        unsafe { CloseHandle(snap) };
+        let me = unsafe { GetCurrentProcessId() };
+        let tree = agent_core::perf::descendants(me, &procs);
+        let ft = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+        let mut usage = super::ProcUsage {
+            cpu_100ns: 0,
+            ram_bytes: 0,
+            processes: 0,
+        };
+        for pid in tree {
+            // SAFETY: jen dotazy na čas a paměť procesu; handle se vždy zavře
+            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if h.is_null() {
+                continue;
+            }
+            let zero = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut c, mut x, mut k, mut u) = (zero, zero, zero, zero);
+            if unsafe { GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u) } != 0 {
+                usage.cpu_100ns += ft(k) + ft(u);
+                usage.processes += 1;
+                let mut m: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+                m.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                if unsafe { K32GetProcessMemoryInfo(h, &mut m, m.cb) } != 0 {
+                    usage.ram_bytes += m.WorkingSetSize as u64;
+                }
+            }
+            unsafe { CloseHandle(h) };
+        }
+        (usage.processes > 0).then_some(usage)
+    }
+
     // ---------- MRK-195: geometrie oken pro sezení draka ----------
 
     use agent_core::roam::{Rect, WinInfo};
@@ -569,6 +643,10 @@ mod platform {
 
     pub fn fullscreen() -> agent_core::desk::Fullscreen {
         agent_core::desk::Fullscreen::None
+    }
+
+    pub fn process_tree_usage() -> Option<super::ProcUsage> {
+        None
     }
 
     pub fn idle_seconds() -> u64 {

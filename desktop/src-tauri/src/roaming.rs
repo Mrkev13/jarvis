@@ -17,7 +17,7 @@ use agent_core::mascot::{self, Mood};
 use agent_core::roam::{Drives, Frame, Geometry, Phase, Reason, Rect, RoamInput, RoamStep};
 use agent_core::shortcuts;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::{load_token, lock, sync_mascot, system, Shared, MASCOT};
@@ -264,6 +264,34 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             }
         }
     }
+}
+
+/// MRK-205: velikost okna postavičky podle nastavené velikosti draka. `keep_feet`: drak zůstane stát na stejném
+/// místě (střed spodní hrany se nehne, výsledek se posune dovnitř plochy a uloží jako bidýlko); při startu
+/// (`false`) jen změní velikost – umístění pak udělá `place_mascot` z uloženého bidýlka.
+pub fn resize_mascot(shared: &Shared, app: &AppHandle, keep_feet: bool) {
+    let Some(w) = app.get_webview_window(MASCOT) else {
+        return;
+    };
+    if keep_feet && lock(&shared.roam).busy() {
+        go_home(shared, app); // rozběhnutý výlet má plán pro starou velikost
+    }
+    let (lw, lh) = agent_core::look::window_size(lock(&shared.config).mascot_size);
+    let before = (w.outer_position(), w.outer_size());
+    if w.set_size(LogicalSize::new(lw, lh)).is_err() || !keep_feet {
+        return;
+    }
+    let (Ok(pos), Ok(old)) = before else {
+        return;
+    };
+    let (Ok(new), Some(g)) = (w.outer_size(), geometry(&w)) else {
+        return;
+    };
+    let x = pos.x + (old.width as i32 - new.width as i32) / 2;
+    let y = pos.y + old.height as i32 - new.height as i32;
+    let home = g.clamp((x, y));
+    let _ = w.set_position(PhysicalPosition::new(home.0, home.1));
+    let _ = shared.update_config(|c| c.mascot_pos = Some(home));
 }
 
 /// „Zpět na bidýlko“: okamžitě, i uprostřed přeletu (výlet se zruší bez dohrání animace).

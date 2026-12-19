@@ -34,6 +34,8 @@ import {
   pupilOffset,
   pupilVisible,
   reactorHex,
+  frameRate,
+  pixelRatio,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 
@@ -42,9 +44,9 @@ const MOOD_COLORS = {
   idle: 0x00d9ff, thinking: 0x00d9ff, success: 0x34d399, warning: 0xfbbf24, error: 0xff5a2e, sleep: 0x00d9ff,
 };
 const GLOW_INTENSITY = 2.2;
-const FPS_ACTIVE = 30; // přechod mezi stavy, kurzor nad postavičkou
-const FPS_IDLE = 15; // klidové smyčky stavů a mrkání
-const FPS_SLEEP = 8; // spánek: jen pomalý dech
+// MRK-205: snímky za s podle režimu výkonu (frameRate v dragon-behavior.js): plynulý 30 / 15 / 8 (pohyb a
+// přechody / klid / spánek), úsporný 20 / 10 / 6
+const FPS_REPORT_MS = 5000; // jak často hlásí agentovi skutečně vykreslené snímky (měření výkonu)
 const FADE = 0.9; // s – prolnutí postoje při změně stavu
 // MRK-179: v klidu občas krátká akce (rozhlédnutí, protažení, zívnutí…); klipy Idle_* z animations.mjs
 const VARIANT_FADE = 0.5; // s – prolnutí z/do Idle
@@ -276,8 +278,13 @@ async function start() {
     jarvis.classList.remove("has-3d"); // bez WebGL zůstává SVG
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  // MRK-205: rozlišení podle režimu výkonu; velikost podle okna (agent ho mění podle nastavené velikosti draka)
+  let power = jarvis.dataset.power || "smooth";
+  const fitRenderer = () => {
+    renderer.setPixelRatio(pixelRatio(window.devicePixelRatio, power));
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  };
+  fitRenderer();
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.4;
@@ -335,7 +342,8 @@ async function start() {
   let lastT = null;
   let raf = 0; // běžící smyčka (čeká na snímek)
   let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
-  let frameFps = FPS_IDLE;
+  let frameFps = frameRate(false, "idle", power);
+  let drawn = 0; // MRK-205: vykreslené snímky od posledního hlášení
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
   let nextVariant = Infinity; // kdy v klidu přijde další krátká akce
   let history = []; // poslední klidové akce – ochrana před opakováním (MRK-185)
@@ -536,7 +544,7 @@ async function start() {
       }
     }
     const busy = roaming || pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix;
-    const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
+    const fps = frameRate(busy, mood, power);
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
     lastFrame = now;
@@ -626,6 +634,7 @@ async function start() {
     });
 
     renderer.render(s.scene, s.camera);
+    drawn++;
     if (alphaWanted) sendAlpha();
   };
   // smyčka se probouzí jen kvůli snímkům, které opravdu kreslí (15/8 za s v klidu/spánku), ne 60× za sekundu
@@ -677,6 +686,30 @@ async function start() {
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
+  // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
+  // hned nový snímek (i při omezeném pohybu)
+  const refit = () => {
+    fitRenderer();
+    lastFrame = -Infinity;
+    if (reduceMotion.matches) still();
+    else run();
+  };
+  window.addEventListener("resize", refit);
+  new MutationObserver(() => {
+    const p = jarvis.dataset.power || "smooth";
+    if (p === power) return;
+    power = p;
+    refit();
+  }).observe(jarvis, { attributes: true, attributeFilter: ["data-power"] });
+  // MRK-205: kolik snímků opravdu vykreslil (měření výkonu v agentovi); schovaný nehlásí nic
+  let reportedAt = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    const fps = (drawn * 1000) / (now - reportedAt);
+    drawn = 0;
+    reportedAt = now;
+    if (!document.hidden) window.__TAURI__?.core.invoke("mascot_perf", { fps }).catch(() => {});
+  }, FPS_REPORT_MS);
   reduceMotion.addEventListener("change", update);
   jarvis.addEventListener("pointermove", (e) => {
     const r = jarvis.getBoundingClientRect();

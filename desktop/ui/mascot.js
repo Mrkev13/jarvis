@@ -8,6 +8,14 @@ const jarvis = document.getElementById("jarvis");
 const bubble = document.getElementById("bubble");
 
 let lastPersonality = "";
+
+// MRK-205: velikost draka – agent mění velikost okna, obsah se přepočítá podle jeho šířky (základ 170 px)
+const fitSize = () => {
+  const k = Math.min(2, Math.max(0.5, (window.innerWidth || 170) / 170));
+  document.documentElement.style.setProperty("--k", String(k));
+};
+fitSize();
+window.addEventListener("resize", fitSize);
 let lastLife = "";
 let lastMilestone = null;
 
@@ -27,6 +35,8 @@ async function refresh() {
       jarvis.dataset.personality = JSON.stringify({ traits: v.personality || null, rev: v.personality_rev || 0 });
       jarvis.dispatchEvent(new CustomEvent("jarvis-personality"));
     }
+    // MRK-205: režim výkonu (mascot3d.js podle něj volí snímky za s a rozlišení)
+    if (jarvis.dataset.power !== (v.power || "smooth")) jarvis.dataset.power = v.power || "smooth";
     // MRK-199: klidová barva reaktoru z nastavení (mascot3d.js ji čte při každém snímku)
     if (jarvis.dataset.reactor !== (v.reactor || "cyan")) jarvis.dataset.reactor = v.reactor || "cyan";
     // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně

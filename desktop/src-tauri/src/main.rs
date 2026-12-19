@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod dragon_menu;
+mod perf_monitor;
 mod roaming;
 mod system;
 
@@ -77,6 +78,8 @@ struct Shared {
     shortcut_error: Mutex<Option<String>>,
     /// postavička je právě vidět (`sync_mascot`; nouzové skrytí ho volá hned, ne až za sekundu)
     shown: Mutex<Option<bool>>,
+    /// MRK-205: průběžné měření výkonu draka
+    perf: Mutex<perf_monitor::PerfState>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -602,6 +605,9 @@ struct View {
     shortcut_error: Option<String>,
     /// MRK-199
     mascot_reactor: String,
+    /// MRK-205
+    mascot_size: u16,
+    mascot_power: String,
 }
 
 #[tauri::command]
@@ -631,6 +637,8 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         shortcut_hide: cfg.shortcut_hide.clone(),
         shortcut_error: lock(&shared.shortcut_error).clone(),
         mascot_reactor: cfg.mascot_reactor.clone(),
+        mascot_size: cfg.mascot_size,
+        mascot_power: cfg.mascot_power.clone(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -712,9 +720,9 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor) = {
+    let (paused, reactor, power) = {
         let c = lock(&shared.config);
-        (c.paused, c.mascot_reactor.clone())
+        (c.paused, c.mascot_reactor.clone(), c.mascot_power.clone())
     };
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -722,6 +730,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         .unwrap_or(0);
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
     view.reactor = reactor;
+    view.power = power;
     view
 }
 
@@ -807,6 +816,28 @@ fn set_dragon_look(shared: State<'_, Arc<Shared>>, reactor: String) -> Result<()
     shared
         .update_config(|c| c.mascot_reactor = reactor)
         .map(|_| ())
+}
+
+/// MRK-205: velikost draka a režim výkonu z okna nastavení. Velikost se projeví hned (okno postavičky se zvětší
+/// nebo zmenší a zůstane stát na stejném místě).
+#[tauri::command]
+fn set_dragon_display(
+    app: AppHandle,
+    shared: State<'_, Arc<Shared>>,
+    size: u16,
+    power: String,
+) -> Result<(), String> {
+    let size = look::validate_size(size)?;
+    let power = look::validate_power(&power)?;
+    let old = lock(&shared.config).mascot_size;
+    shared.update_config(|c| {
+        c.mascot_size = size;
+        c.mascot_power = power;
+    })?;
+    if size != old {
+        roaming::resize_mascot(&shared, &app, true);
+    }
+    Ok(())
 }
 
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
@@ -1129,6 +1160,7 @@ fn main() {
         shortcuts: Mutex::new(roaming::Shortcuts::default()),
         shortcut_error: Mutex::new(None),
         shown: Mutex::new(None),
+        perf: Mutex::new(perf_monitor::PerfState::default()),
     });
 
     tauri::Builder::default()
@@ -1168,13 +1200,19 @@ fn main() {
             reset_dragon_history,
             set_dragon,
             set_dragon_look,
+            set_dragon_display,
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu
+            dragon_menu,
+            perf_monitor::mascot_perf,
+            perf_monitor::perf_report,
+            perf_monitor::perf_reset
         ])
         .setup(move |app| {
             build_tray(app.handle())?;
+            // MRK-205: velikost draka z nastavení ještě před umístěním (uložené bidýlko je pro tuhle velikost)
+            roaming::resize_mascot(&shared, app.handle(), false);
             if let Some(w) = app.get_webview_window(MASCOT) {
                 place_mascot(&w, lock(&shared.config).mascot_pos);
                 // MRK-202: položky rychlého menu draka
@@ -1215,6 +1253,10 @@ fn main() {
             thread::Builder::new()
                 .name("hover".into())
                 .spawn(move || roaming::hover_loop(s5, handle))?;
+            let s6 = shared.clone();
+            thread::Builder::new()
+                .name("perf".into())
+                .spawn(move || perf_monitor::perf_loop(s6))?;
             Ok(())
         })
         .on_window_event(|window, event| {
