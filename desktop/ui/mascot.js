@@ -6,6 +6,7 @@ const tauri = window.__TAURI__;
 const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const jarvis = document.getElementById("jarvis");
 const bubble = document.getElementById("bubble");
+const bubbleText = document.getElementById("bubble-text");
 
 let lastPersonality = "";
 
@@ -26,8 +27,10 @@ async function refresh() {
     jarvis.title = v.title;
     jarvis.setAttribute("aria-label", `${v.title} – otevřít Hub`);
     bubble.hidden = !v.bubble;
-    bubble.textContent = v.bubble || "";
+    bubbleText.textContent = v.bubble || "";
     bubble.classList.toggle("long", (v.bubble || "").length > 90); // ranní pozdrav (MRK-163)
+    // MRK-203: tlačítka bubliny (bubble-actions.js) – jen u termínu z Hubu, který jde vyřídit
+    document.dispatchEvent(new CustomEvent("jarvis-actions", { detail: (v.bubble && v.actions) || null }));
     // MRK-185: osobnost pro řeč těla 3D draka (mascot3d.js) – jen při změně
     const p = JSON.stringify([v.personality || null, v.personality_rev || 0]);
     if (p !== lastPersonality) {
@@ -105,3 +108,5 @@ reportMotion();
 
 refresh();
 setInterval(refresh, 1500);
+// MRK-203: po kliknutí na tlačítko bubliny hned ukázat odpověď draka
+document.addEventListener("jarvis-refresh", () => refresh());

@@ -10,7 +10,7 @@ if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
 import device_mascot_bridge as bridge  # noqa: E402
-from models import Notification, Reminder, WotMilestone  # noqa: E402
+from models import ActivityLog, Assignment, DomainEvent, Notification, Reminder, Subject, WotMilestone  # noqa: E402
 from modules.habits.models import Habit  # noqa: E402
 import test_computer_devices as tcd  # noqa: E402
 
@@ -32,8 +32,11 @@ class ComposeTestCase(unittest.TestCase):
         items = [timed("reminder:1", "Zavolat babičce", "10:12")]
         self.assertEqual(bridge.compose(day("09:50", items), 9), [], "víc než 15 min předem nic")
         soon = bridge.compose(day("10:00", items), 10)
+        snooze = [{"id": "15m", "label": "+15 min"}, {"id": "1h", "label": "+1 h"}, {"id": "3h", "label": "+3 h"},
+                  {"id": "tomorrow", "label": "Zítra 8:00"}]
         self.assertEqual(soon, [{"id": "soon:reminder:1:2026-12-17:10:12:15", "kind": "soon", "mood": "idle",
-                                 "text": "V 10:12: Zavolat babičce", "priority": bridge.PRIORITY["soon"]}])
+                                 "text": "V 10:12: Zavolat babičce", "priority": bridge.PRIORITY["soon"],
+                                 "ref": "reminder:1", "actions": ["done", "snooze"], "snooze": snooze}])
         urgent = bridge.compose(day("10:08", items), 10)[0]
         self.assertEqual((urgent["kind"], urgent["mood"], urgent["text"]), ("urgent", "warning", "Už v 10:12: Zavolat babičce"))
         self.assertNotEqual(urgent["id"], soon[0]["id"], "druhé, neklidnější upozornění má vlastní id")
@@ -46,6 +49,20 @@ class ComposeTestCase(unittest.TestCase):
                  timed("habit:1", "Bez času", None, type_="habit"),
                  timed("calendar_event:abc", "Matematika", "10:10", type_="calendar_event")]
         self.assertEqual([e["text"] for e in bridge.compose(day("10:00", items), 10)], ["V 10:10: Matematika"])
+
+    def test_actions_only_for_reminders_and_assignments(self):
+        # MRK-203: z bubliny jde vyřídit připomínka (hotovo/odložit) a školní úkol (hotovo); zbytek jen ukazuje
+        items = [timed("reminder:3", "A", "10:05"), timed("assignment:4", "B", "10:06", type_="assignment"),
+                 timed("exam:5", "C", "10:07", type_="exam"), timed("calendar_event:abc", "D", "10:08", type_="calendar_event"),
+                 timed("reminder:x", "E", "10:09")]
+        ev = {e["text"].split(": ")[1]: e for e in bridge.compose(day("10:00", items), 10)}
+        self.assertEqual((ev["A"]["ref"], ev["A"]["actions"]), ("reminder:3", ["done", "snooze"]))
+        self.assertEqual((ev["B"]["ref"], ev["B"]["actions"]), ("assignment:4", ["done"]))
+        self.assertNotIn("snooze", ev["B"])
+        for key in ("C", "D", "E"):
+            self.assertNotIn("actions", ev[key], key)
+        ops = bridge.compose(day(), 10, ops=[(1, "X")])[0]
+        self.assertNotIn("ref", ops)
 
     def test_habits_in_evening_and_joy_when_done(self):
         items = [habit("habit:1", "Pít vodu"), habit("habit:2", "Čtení", "done")]
@@ -147,3 +164,105 @@ class EventsApiTestCase(unittest.TestCase):
         agent, device_id, auth = self._pair()
         self.assertEqual(self.client.post(f"/devices/{device_id}/revoke").status_code, 200)
         self.assertEqual(agent.get("/device/agent/events", headers=auth).status_code, 401)
+
+
+class EventActionApiTestCase(unittest.TestCase):
+    """MRK-203: Hotovo / Odložit z bubliny – přes služby s auditem, bez tichých zápisů."""
+    PIN = tcd.DeviceApiTestCase.PIN
+    setUp = tcd.DeviceApiTestCase.setUp
+    tearDown = tcd.DeviceApiTestCase.tearDown
+    _login = tcd.DeviceApiTestCase._login
+    _pair = tcd.DeviceApiTestCase._pair
+    NOW = datetime(2026, 12, 17, 9, 0)  # 10:00 Praha
+
+    def _add(self, obj):
+        db = self.Session()
+        db.add(obj)
+        db.commit()
+        ident = obj.id
+        db.close()
+        return ident
+
+    def _reminder(self):
+        return self._add(Reminder(title="Zavolat babičce", due_at=datetime(2026, 12, 17, 9, 10), created_at=self.NOW))
+
+    def _act(self, agent, auth, body):
+        with patch("time_utils.utc_now", return_value=self.NOW), patch("today_service.utc_now", return_value=self.NOW), \
+                patch("reminder_service.utc_now", return_value=self.NOW):
+            return agent.post("/device/agent/events/act", json=body, headers=auth)
+
+    def _events(self, agent, auth):
+        with patch("time_utils.utc_now", return_value=self.NOW), patch("today_service.utc_now", return_value=self.NOW):
+            return agent.get("/device/agent/events", headers=auth).json()["events"]
+
+    def test_needs_device_token(self):
+        self._pair()
+        body = {"ref": "reminder:1", "action": "done"}
+        self.assertEqual(self.client.post("/device/agent/events/act", json=body).status_code, 401, "session nestačí")
+
+    def test_done_reminder_is_audited_and_leaves_the_feed(self):
+        agent, _, auth = self._pair()
+        rid = self._reminder()
+        before = self._events(agent, auth)
+        self.assertEqual([(e["ref"], e["actions"]) for e in before], [(f"reminder:{rid}", ["done", "snooze"])])
+        r = self._act(agent, auth, {"ref": f"reminder:{rid}", "action": "done"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), {"ok": True, "text": "Hotovo, odškrtnuto."})
+        db = self.Session()
+        self.assertEqual(db.get(Reminder, rid).status, "done")
+        log = db.query(ActivityLog).filter(ActivityLog.entity_type == "Reminder", ActivityLog.entity_id == rid).all()
+        self.assertEqual([(a.action_type, a.user_context) for a in log if a.action_type == "complete"], [("complete", "desktop")])
+        db.close()
+        self.assertEqual(self._events(agent, auth), [], "vyřízené z kanálu zmizí → bublina se zavře")
+        again = self._act(agent, auth, {"ref": f"reminder:{rid}", "action": "done"})
+        self.assertEqual(again.status_code, 409, "vyřízené jinde se podruhé nezapíše")
+
+    def test_snooze_uses_server_options(self):
+        agent, _, auth = self._pair()
+        rid = self._reminder()
+        r = self._act(agent, auth, {"ref": f"reminder:{rid}", "action": "snooze", "option": "1h"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["text"], "Odloženo na 11:00.")
+        db = self.Session()
+        self.assertEqual(db.get(Reminder, rid).due_at, datetime(2026, 12, 17, 10, 0))
+        self.assertEqual(db.query(ActivityLog).filter(ActivityLog.action_type == "snooze").one().user_context, "desktop")
+        db.close()
+        tomorrow = self._act(agent, auth, {"ref": f"reminder:{rid}", "action": "snooze", "option": "tomorrow"})
+        self.assertEqual(tomorrow.json()["text"], "Odloženo na zítra 08:00.")
+        bad = self._act(agent, auth, {"ref": f"reminder:{rid}", "action": "snooze", "option": "99d"})
+        self.assertEqual(bad.status_code, 400, "libovolný čas od agenta neprojde")
+
+    def test_assignment_done_goes_through_domain_event(self):
+        agent, _, auth = self._pair()
+        sid = self._add(Subject(name="Matematika"))
+        aid = self._add(Assignment(title="Úloha 3", subject_id=sid, status="todo"))
+        r = self._act(agent, auth, {"ref": f"assignment:{aid}", "action": "done"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = self.Session()
+        self.assertEqual(db.get(Assignment, aid).status, "done")
+        self.assertEqual(db.query(DomainEvent).filter(DomainEvent.event_type == "school.assignment.completed").count(), 1)
+        db.close()
+        self.assertEqual(self._act(agent, auth, {"ref": f"assignment:{aid}", "action": "done"}).status_code, 409)
+        self.assertEqual(self._act(agent, auth, {"ref": f"assignment:{aid}", "action": "snooze", "option": "1h"})
+                         .status_code, 400, "úkol se neodkládá")
+
+    def test_unknown_refs_are_refused_without_writes(self):
+        agent, _, auth = self._pair()
+        for body, status in (({"ref": "transaction:1", "action": "done"}, 400),
+                             ({"ref": "reminder:abc", "action": "done"}, 400),
+                             ({"ref": "reminder:1", "action": "delete"}, 400),
+                             ({"ref": "reminder:999", "action": "done"}, 404)):
+            self.assertEqual(self._act(agent, auth, body).status_code, status, body)
+        db = self.Session()
+        self.assertEqual(db.query(ActivityLog).filter(ActivityLog.area == "reminders").count(), 0)
+        db.close()
+
+    def test_disabled_school_refuses_assignment(self):
+        agent, _, auth = self._pair()
+        aid = self._add(Assignment(title="Úloha", subject_id=self._add(Subject(name="Fyzika")), status="todo"))
+        with patch.dict(os.environ, {"MODULE_SCHOOL_ENABLED": "false"}):
+            r = self._act(agent, auth, {"ref": f"assignment:{aid}", "action": "done"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (404, "Modul Škola je vypnutý."))
+        db = self.Session()
+        self.assertEqual(db.get(Assignment, aid).status, "todo")
+        db.close()

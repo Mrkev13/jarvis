@@ -45,6 +45,8 @@ pub struct MascotView {
     pub reactor: String,
     /// MRK-205: režim výkonu z nastavení (doplňuje agent; tady výchozí)
     pub power: String,
+    /// MRK-203: tlačítka bubliny („Hotovo“, volby odložení) – jen když bublina právě ukazuje termín z Hubu
+    pub actions: Option<crate::events::NoticeActions>,
 }
 
 fn short(text: &str) -> String {
@@ -81,8 +83,10 @@ pub fn bubble_free(state: &AgentState, now_unix: u64) -> bool {
 /// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak událost z Hubu,
 /// pak ranní pozdrav, jinak klid.
 pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> MascotView {
-    let (mood, bubble, title) = mood_view(state, paired, paused, now_unix);
+    let mut actions = None;
+    let (mood, bubble, title) = mood_view(state, paired, paused, now_unix, &mut actions);
     MascotView {
+        actions,
         mood,
         bubble,
         title,
@@ -100,6 +104,7 @@ fn mood_view(
     paired: bool,
     paused: bool,
     now_unix: u64,
+    actions: &mut Option<crate::events::NoticeActions>,
 ) -> (Mood, Option<String>, String) {
     if !paired {
         return (
@@ -157,6 +162,7 @@ fn mood_view(
             Tone::Alert => Mood::Warning,
             Tone::Calm => Mood::Idle,
         };
+        actions.clone_from(&n.actions);
         return (mood, Some(short(&n.text)), "Jarvis – z Hubu".into());
     }
     let greeting = state
@@ -334,12 +340,36 @@ mod tests {
     }
 
     fn notice(tone: Tone, at: u64) -> crate::events::Notice {
-        crate::events::Notice {
-            id: "x".into(),
-            text: "Za 5 min: Schůzka".into(),
+        crate::events::Notice::plain(
+            "x".into(),
+            "Za 5 min: Schůzka".into(),
             tone,
             at,
-        }
+            crate::events::SHOW_SECONDS,
+        )
+    }
+
+    #[test]
+    fn buttons_only_while_the_hub_notice_is_on_screen() {
+        // MRK-203: tlačítka patří k bublině termínu; čerstvý příkaz nebo časovač ji překryje i s tlačítky
+        let mut st = connected();
+        let mut n = notice(Tone::Calm, 100);
+        n.actions = Some(crate::events::NoticeActions {
+            reference: "reminder:5".into(),
+            done: true,
+            snooze: vec![],
+        });
+        n.hold = crate::events::ACTION_SHOW_SECONDS;
+        st.notice = Some(n);
+        assert!(view(&st, true, false, 130).actions.is_some_and(|a| a.done));
+        assert!(
+            view(&st, true, false, 100 + crate::events::ACTION_SHOW_SECONDS)
+                .actions
+                .is_none()
+        );
+        st.recent.push_front(event(true, 129));
+        assert!(view(&st, true, false, 130).actions.is_none());
+        assert!(view(&connected(), true, false, 130).actions.is_none());
     }
 
     #[test]

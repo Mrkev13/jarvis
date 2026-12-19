@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 import database
 import device_greeting_bridge
+import device_mascot_actions
 import device_mascot_bridge
 import jarvis_personality
 import device_replay_bridge
@@ -207,6 +208,24 @@ def agent_events(token: str = Depends(require_device)):
     def go(db):
         _device(db, token)
         return device_mascot_bridge.events(db)
+    return _run(go)
+
+
+class EventActionBody(BaseModel):
+    ref: str
+    action: str
+    option: str | None = None
+
+
+@agent_router.post("/events/act")
+def agent_event_act(body: EventActionBody, token: str = Depends(require_device)):
+    """MRK-203: „Hotovo“ / „Odložit“ z bubliny draka. Zápis přes stávající služby s auditem (zdroj „desktop“)."""
+    def go(db):
+        _device(db, token)
+        try:
+            return device_mascot_actions.act(db, body.ref, body.action, body.option)
+        except device_mascot_actions.ActionError as err:
+            raise service.DeviceError(err.status, err.message) from None
     return _run(go)
 
 
