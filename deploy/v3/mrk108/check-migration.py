@@ -173,12 +173,15 @@ def eval_condition(node, consts, name):
 
 
 def check_new_column_op(call, op, table, added, consts, name, notes):
+    """`table` is (schema, table name); `added` holds (schema, table name, column)."""
     """MRK-206: constraint / default change on a column this migration added to `table` before."""
+    label = ".".join(t for t in table if t)
+
     def new_column(col):
-        if (table, col) not in added:
-            raise NotAdditive(f"{where(call, name)}: {op} on {table}.{col}, which this migration did not add")
+        if (*table, col) not in added:
+            raise NotAdditive(f"{where(call, name)}: {op} on {label}.{col}, which this migration did not add")
     kw = {k.arg: k.value for k in call.keywords}
-    if any(k is None for k in kw):
+    if any(k is None for k in kw) or "schema" in kw:
         raise NotAdditive(f"{where(call, name)}: **kwargs")
     if op == "create_check_constraint":
         if len(call.args) != 2 or kw:
@@ -189,7 +192,7 @@ def check_new_column_op(call, op, table, added, consts, name, notes):
         if not m or (m.group(1) and m.group(1) != m.group(2)):
             raise NotAdditive(f"{where(call, name)}: check condition {sql!r} is not `col IN (...)`")
         new_column(m.group(2))
-        notes.append(f"MIGRATION_CHECK: {table}.{ck}: {sql}")
+        notes.append(f"MIGRATION_CHECK: {label}.{ck}: {sql}")
     elif op == "create_foreign_key":
         if len(call.args) != 4 or set(kw) - {"ondelete", "onupdate"}:
             raise NotAdditive(f"{where(call, name)}: create_foreign_key(name, table, [cols], [cols]) only")
@@ -206,7 +209,18 @@ def check_new_column_op(call, op, table, added, consts, name, notes):
             raise NotAdditive(f"{where(call, name)}: alter_column(col, server_default=None) only")
         col = const_str(call.args[0], name)
         new_column(col)
-        notes.append(f"MIGRATION_NOTE: {table}.{col}: server_default dropped - inserts must supply it")
+        notes.append(f"MIGRATION_NOTE: {label}.{col}: server_default dropped - inserts must supply it")
+
+
+def schema_of(call, name):
+    """MRK-206 (Codex P2): `schema=` is part of a table's identity; only a constant string or None."""
+    for k in call.keywords:
+        if k.arg == "schema":
+            v = k.value
+            if isinstance(v, ast.Constant) and (v.value is None or isinstance(v.value, str)):
+                return v.value
+            raise NotAdditive(f"{where(call, name)}: schema must be a constant string")
+    return None
 
 
 def added_column(call, name):
@@ -257,7 +271,7 @@ def check_upgrade(fn, name, consts=None, notes=None):
                 call = stmt.value
                 if not call.args:
                     raise NotAdditive(f"{where(call, name)}: add_column needs a table")
-                added.add((const_str(call.args[0], name), added_column(call, name)))
+                added.add((schema_of(call, name), const_str(call.args[0], name), added_column(call, name)))
             continue
         if isinstance(stmt, ast.With) and len(stmt.items) == 1:
             item = stmt.items[0]
@@ -267,7 +281,7 @@ def check_upgrade(fn, name, consts=None, notes=None):
                     and isinstance(item.optional_vars, ast.Name)):
                 if not ctx.args:
                     raise NotAdditive(f"{where(ctx, name)}: batch_alter_table needs a table")
-                table = const_str(ctx.args[0], name)
+                table = (schema_of(ctx, name), const_str(ctx.args[0], name))
                 for a in ctx.args:
                     check_expr(a, name)
                 for k in ctx.keywords:
@@ -288,7 +302,7 @@ def check_upgrade(fn, name, consts=None, notes=None):
                         ops.append(call.func.attr)
                         continue
                     check_call(call, alias, name, ops)
-                    added.add((table, added_column(call, name)))
+                    added.add((*table, added_column(call, name)))
                 ops.append("batch_alter_table")
                 continue
         raise NotAdditive(f"{where(stmt, name)}: {type(stmt).__name__} is not allowed in upgrade()")

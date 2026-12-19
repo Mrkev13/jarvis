@@ -650,3 +650,31 @@ def test_check_migration_refuses_other_constraint_shapes(m, tmp_path, extra, mod
     r = subprocess.run(['python3', '-I', str(m.trusted / 'check-migration.py'), str(v), 'a', 'b'],
                        capture_output=True, text=True)
     assert r.returncode == 1 and 'MIGRATION_OPS_NOT_ADDITIVE' in r.stdout, (extra, r.stdout)
+
+
+_ADD_KIND = 'sa.Column("kind", sa.String(), nullable=True)'
+
+
+@pytest.mark.parametrize('body, ok', [
+    # Codex P2: the same table/column name in another schema is a different, existing column
+    (f'    with op.batch_alter_table("t", schema="new_schema") as b:\n        b.add_column({_ADD_KIND})\n'
+     '    with op.batch_alter_table("t", schema="existing_schema") as b2:\n'
+     '        b2.alter_column("kind", server_default=None)', False),
+    (f'    op.add_column("t", {_ADD_KIND}, schema="new_schema")\n'
+     '    with op.batch_alter_table("t") as b:\n        b.create_foreign_key("fk", "u", ["kind"], ["id"])', False),
+    (f'    op.add_column("t", {_ADD_KIND})\n'
+     '    with op.batch_alter_table("t", schema="other") as b:\n'
+     '        b.create_check_constraint("ck", "kind IN (\'a\')")', False),
+    ('    with op.batch_alter_table("t", schema=sa.String()) as b:\n'
+     f'        b.add_column({_ADD_KIND})', False),
+    # the same schema (explicit or default) is the column this migration added
+    (f'    op.add_column("t", {_ADD_KIND}, schema="s")\n'
+     '    with op.batch_alter_table("t", schema="s") as b:\n        b.alter_column("kind", server_default=None)', True),
+    (f'    op.add_column("t", {_ADD_KIND})\n'
+     '    with op.batch_alter_table("t") as b:\n        b.create_check_constraint("ck", "kind IN (\'a\')")', True),
+])
+def test_check_migration_new_column_identity_includes_schema(m, tmp_path, body, ok):
+    v = _migration_file(tmp_path, body)
+    r = subprocess.run(['python3', '-I', str(m.trusted / 'check-migration.py'), str(v), 'a', 'b'],
+                       capture_output=True, text=True)
+    assert (r.returncode == 0) == ok, (body, r.stdout)
