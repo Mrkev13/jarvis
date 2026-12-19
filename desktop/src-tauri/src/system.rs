@@ -111,6 +111,12 @@ pub fn top_windows() -> Vec<agent_core::roam::WinInfo> {
     platform::top_windows()
 }
 
+/// MRK-201: okno v popředí (jen jeho identita, žádný obsah ani titulek); `None` = žádné, vlastní okno Jarvise nebo
+/// neviditelné. Drak podle změny pozná, že se uživatel přepnul jinam (zvědavost).
+pub fn foreground_window() -> Option<u64> {
+    platform::foreground_window()
+}
+
 /// MRK-195: poloha jednoho okna; `None` = zavřené, minimalizované nebo skryté.
 pub fn window_rect(id: u64) -> Option<agent_core::roam::Rect> {
     platform::window_rect(id)
@@ -403,6 +409,24 @@ mod platform {
         out
     }
 
+    pub fn foreground_window() -> Option<u64> {
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        // SAFETY: dotazy bez vstupních ukazatelů; GetWindowThreadProcessId jen zapíše PID do proměnné
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() || !shown(hwnd) {
+            return None;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == unsafe { GetCurrentProcessId() } {
+            return None;
+        }
+        Some(hwnd as usize as u64)
+    }
+
     pub fn window_rect(id: u64) -> Option<Rect> {
         let hwnd = hwnd_of(id);
         if !shown(hwnd) {
@@ -522,6 +546,10 @@ mod platform {
     }
 
     pub fn window_rect(_id: u64) -> Option<agent_core::roam::Rect> {
+        None
+    }
+
+    pub fn foreground_window() -> Option<u64> {
         None
     }
 }

@@ -581,6 +581,8 @@ test("pohyb po ploše: drak se natočí směrem cesty a v klidu zpět k divákov
   assert.ok(Math.abs(behavior.roamBank("walk", -1)) < Math.abs(behavior.roamBank("fly", -1)), "chůze jen nepatrně");
   for (const phase of ["land", "rest", undefined]) assert.equal(behavior.roamBank(phase, -1), 0, `${phase}: rovně`);
   assert.equal(behavior.roamBank("fly", 0), 0, "bez směru rovně");
+  // MRK-201: plachtění (fáze z roam.rs) se naklání jako let – kamera je ověřená na náklon letu
+  assert.equal(behavior.roamBank("glide", -1), behavior.roamBank("fly", -1));
 });
 
 test("vzhled 2: výraz očí pro každou náladu má uzly v modelu, zornice jen u otevřených očí (MRK-199)", () => {
@@ -739,4 +741,18 @@ test("maska: obdélník (bublina, SVG) a posunuté plátno", () => {
   assert.equal(at(4, 15), 0, "vpravo od pixelu");
   assert.equal(at(1, 14), 0, "nad plátnem");
   assert.equal(at(1, 18), 0, "pod pixelem");
+});
+
+test("pohyb: každá fáze a důvod z agenta (roam.rs) má obsluhu v postavičce (MRK-201)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rs = await readFile(new URL("../../agent-core/src/roam.rs", import.meta.url), "utf8");
+  const variants = (name) => {
+    const body = rs.match(new RegExp(`pub enum ${name} \\{([\\s\\S]*?)\\n\\}`))[1];
+    return [...body.matchAll(/^\s{4}([A-Z][A-Za-z]+),/gm)].map((m) => m[1].replace(/(?!^)[A-Z]/g, (c) => `_${c}`).toLowerCase());
+  };
+  const phases = variants("Phase");
+  assert.deepEqual(phases, ["rest", "walk", "take_off", "fly", "glide", "land"]);
+  const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  for (const p of phases.filter((p) => p !== "rest")) assert.ok(js.includes(`phase === "${p}"`), `fáze ${p} nemá obsluhu`);
+  assert.deepEqual(variants("Reason"), ["boredom", "curiosity", "tired", "event", "home"]);
 });
