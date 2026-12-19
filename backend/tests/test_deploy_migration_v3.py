@@ -588,3 +588,93 @@ def test_old_app_names_the_new_revision_unknown(m):
     health = json.loads(subprocess.run(['docker', 'exec', 'standa-hub-backend', 'python', '-c', 'x'], env=m.env,
                                        capture_output=True, text=True, check=True).stdout)
     assert health['migrations'] == {'status': 'mismatch', 'current': ['unknown'], 'head': [OLD]}
+
+
+# ---------- MRK-206: constraints and default changes on a column added by the same migration ----------
+
+_NEW_COL = ('    with op.batch_alter_table("t") as batch:\n'
+            '        batch.add_column(sa.Column("kind", sa.String(length=20), nullable=False, server_default="a"))\n'
+            '        batch.add_column(sa.Column("ref", sa.Integer(), nullable=True))\n')
+_KINDS = 'KINDS = ("a", "b")\n'
+
+
+@pytest.mark.parametrize('extra, module_extra', [
+    ('        batch.create_check_constraint("ck_t_kind", "kind IN (" + ", ".join(repr(k) for k in KINDS) + ")")',
+     _KINDS),
+    ('        batch.create_check_constraint("ck_t_kind", "kind IS NULL OR kind IN (\'a\', \'b\')")', ''),
+    ('        batch.create_foreign_key("fk_t_ref", "u", ["ref"], ["id"], ondelete="RESTRICT")', ''),
+    ('    with op.batch_alter_table("t") as b2:\n        b2.alter_column("kind", server_default=None)', ''),
+])
+def test_check_migration_accepts_constraints_on_new_columns(m, tmp_path, extra, module_extra):
+    v = _migration_file(tmp_path, _NEW_COL + extra, module_extra)
+    r = subprocess.run(['python3', '-I', str(m.trusted / 'check-migration.py'), str(v), 'a', 'b'],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
+    if 'check' in extra:
+        assert "MIGRATION_CHECK: t.ck_t_kind: kind" in r.stdout and "IN ('a', 'b')" in r.stdout
+    if 'alter_column' in extra:
+        assert 'MIGRATION_NOTE: t.kind: server_default dropped' in r.stdout
+
+
+@pytest.mark.parametrize('extra, module_extra', [
+    # existing column (not added by this migration)
+    ('        batch.create_check_constraint("ck_t_old", "old IN (\'a\')")', ''),
+    ('        batch.create_foreign_key("fk_t_old", "u", ["old"], ["id"])', ''),
+    ('        batch.alter_column("old", server_default=None)', ''),
+    # constraint before the column exists / on another table
+    ('    with op.batch_alter_table("x") as b2:\n        b2.alter_column("kind", server_default=None)', ''),
+    # anything but dropping the default
+    ('        batch.alter_column("kind", nullable=True)', ''),
+    ('        batch.alter_column("kind", server_default="b")', ''),
+    # conditions that are not `col IN (...)` or not built from constants
+    ('        batch.create_check_constraint("ck", "kind IN (\'a\') OR 1=1")', ''),
+    ('        batch.create_check_constraint("ck", "kind IN (\'a\'); DROP TABLE t")', ''),
+    ('        batch.create_check_constraint("ck", "kind IN (" + ", ".join(repr(k) for k in kinds) + ")")',
+     'kinds = ("a",)\n'),
+    ('        batch.create_check_constraint("ck", "kind IN (" + ", ".join(str(k) for k in KINDS) + ")")', _KINDS),
+    ('        batch.create_check_constraint("ck", "kind IN (" + ", ".join(repr(k) for k in KINDS if k) + ")")',
+     _KINDS),
+    ('        batch.create_check_constraint("ck", "kind IN (" + ", ".join(repr(k) for k in K2) + ")")',
+     'K2 = ("a", "x\'); DROP TABLE t; --")\n'),
+    ('        batch.create_check_constraint("ck", sa.text("kind IN (\'a\')"))', ''),
+    # constants: only literal strings, once
+    ('', 'KINDS = (open("/etc/passwd"),)\n'),
+    ('', 'KINDS = ("a",)\nKINDS = ("b",)\n'),
+    ('', 'kinds = ("a",)\n'),
+    # other new-column-free operations stay refused
+    ('        batch.drop_constraint("ck_t_kind")', ''),
+    ('        batch.create_foreign_key("fk", "u", ["ref"], ["id"], ondelete=sa.text("CASCADE"))', ''),
+])
+def test_check_migration_refuses_other_constraint_shapes(m, tmp_path, extra, module_extra):
+    v = _migration_file(tmp_path, _NEW_COL + extra, module_extra)
+    r = subprocess.run(['python3', '-I', str(m.trusted / 'check-migration.py'), str(v), 'a', 'b'],
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and 'MIGRATION_OPS_NOT_ADDITIVE' in r.stdout, (extra, r.stdout)
+
+
+_ADD_KIND = 'sa.Column("kind", sa.String(), nullable=True)'
+
+
+@pytest.mark.parametrize('body, ok', [
+    # Codex P2: the same table/column name in another schema is a different, existing column
+    (f'    with op.batch_alter_table("t", schema="new_schema") as b:\n        b.add_column({_ADD_KIND})\n'
+     '    with op.batch_alter_table("t", schema="existing_schema") as b2:\n'
+     '        b2.alter_column("kind", server_default=None)', False),
+    (f'    op.add_column("t", {_ADD_KIND}, schema="new_schema")\n'
+     '    with op.batch_alter_table("t") as b:\n        b.create_foreign_key("fk", "u", ["kind"], ["id"])', False),
+    (f'    op.add_column("t", {_ADD_KIND})\n'
+     '    with op.batch_alter_table("t", schema="other") as b:\n'
+     '        b.create_check_constraint("ck", "kind IN (\'a\')")', False),
+    ('    with op.batch_alter_table("t", schema=sa.String()) as b:\n'
+     f'        b.add_column({_ADD_KIND})', False),
+    # the same schema (explicit or default) is the column this migration added
+    (f'    op.add_column("t", {_ADD_KIND}, schema="s")\n'
+     '    with op.batch_alter_table("t", schema="s") as b:\n        b.alter_column("kind", server_default=None)', True),
+    (f'    op.add_column("t", {_ADD_KIND})\n'
+     '    with op.batch_alter_table("t") as b:\n        b.create_check_constraint("ck", "kind IN (\'a\')")', True),
+])
+def test_check_migration_new_column_identity_includes_schema(m, tmp_path, body, ok):
+    v = _migration_file(tmp_path, body)
+    r = subprocess.run(['python3', '-I', str(m.trusted / 'check-migration.py'), str(v), 'a', 'b'],
+                       capture_output=True, text=True)
+    assert (r.returncode == 0) == ok, (body, r.stdout)

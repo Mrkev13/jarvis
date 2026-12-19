@@ -149,7 +149,10 @@ What it does - journal `$STATE_DIR/migration-v3-<SHA>/journal.json`, helper `mrk
    commit; CI gate; verified release and image provenance; old and new head from the images (must differ, single
    head each); the production database **exactly at the old head** (a database migrated outside this procedure is
    never accepted); `mrk108/check-migration.py` allows only additive operations (`create_table`, `create_index`,
-   `add_column` with `nullable=True` or a `server_default`) - necessary, not sufficient.
+   `add_column` with `nullable=True` or a `server_default`) and, only on a column added earlier in the same
+   migration (MRK-206), a `col IN (...)` check constraint built from string constants (printed as
+   `MIGRATION_CHECK`), a foreign key and dropping its `server_default` (printed as `MIGRATION_NOTE`) - necessary,
+   not sufficient.
 2. **Rehearsal** on a throwaway PostgreSQL (same image as production, internal network, tmpfs, no ports) restored from
    the newest verified backup: the old app passes health + ORM smoke (baseline), `alembic upgrade head` with the new
    image, the **new app** is healthy + ORM smoke, the **old app on the migrated copy** passes the ORM smoke of every
