@@ -594,6 +594,7 @@ struct View {
     /// MRK-188: pohyb draka a ruční ovládání
     mascot_roam: bool,
     mascot_windows: bool,
+    mascot_dodge: bool,
     mascot_anchored: bool,
     mascot_click_through: bool,
     shortcut_home: String,
@@ -623,6 +624,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         dragon: cfg.dragon_history.summary(&system::local_date()),
         mascot_roam: cfg.mascot_roam,
         mascot_windows: cfg.mascot_windows,
+        mascot_dodge: cfg.mascot_dodge,
         mascot_anchored: cfg.mascot_anchored,
         mascot_click_through: cfg.mascot_click_through,
         shortcut_home: cfg.shortcut_home.clone(),
@@ -815,6 +817,9 @@ struct DragonSettings {
     roam: bool,
     /// MRK-195: sezení na oknech
     windows: bool,
+    /// MRK-197: uhýbání (starší okno nastavení ho neposílá → vypnuto)
+    #[serde(default)]
+    dodge: bool,
     anchored: bool,
     click_through: bool,
     shortcut_home: String,
@@ -830,6 +835,7 @@ fn set_dragon(
     let DragonSettings {
         roam,
         windows,
+        dodge,
         anchored,
         click_through,
         shortcut_home,
@@ -840,6 +846,7 @@ fn set_dragon(
     shared.update_config(|c| {
         c.mascot_roam = roam;
         c.mascot_windows = windows;
+        c.mascot_dodge = dodge;
         c.mascot_anchored = anchored;
         c.mascot_click_through = click_through;
         c.shortcut_home = home.unwrap_or_default();
