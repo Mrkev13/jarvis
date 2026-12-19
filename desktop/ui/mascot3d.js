@@ -343,7 +343,6 @@ async function start() {
   let raf = 0; // běžící smyčka (čeká na snímek)
   let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
   let frameFps = frameRate(false, "idle", power);
-  let drawn = 0; // MRK-205: vykreslené snímky od posledního hlášení
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
   let nextVariant = Infinity; // kdy v klidu přijde další krátká akce
   let history = []; // poslední klidové akce – ochrana před opakováním (MRK-185)
@@ -634,7 +633,6 @@ async function start() {
     });
 
     renderer.render(s.scene, s.camera);
-    drawn++;
     if (alphaWanted) sendAlpha();
   };
   // smyčka se probouzí jen kvůli snímkům, které opravdu kreslí (15/8 za s v klidu/spánku), ne 60× za sekundu
@@ -701,12 +699,15 @@ async function start() {
     power = p;
     refit();
   }).observe(jarvis, { attributes: true, attributeFilter: ["data-power"] });
-  // MRK-205: kolik snímků opravdu vykreslil (měření výkonu v agentovi); schovaný nehlásí nic
+  // MRK-205: kolik snímků opravdu vykreslil (měření výkonu v agentovi); schovaný nehlásí nic. Čítá všechna
+  // renderer.render – i snímky pro masku průchozího kliknutí (jarvis-alpha-request) při omezeném pohybu.
   let reportedAt = performance.now();
+  let reportedFrames = renderer.info.render.frame;
   setInterval(() => {
     const now = performance.now();
-    const fps = (drawn * 1000) / (now - reportedAt);
-    drawn = 0;
+    const frames = renderer.info.render.frame;
+    const fps = ((frames - reportedFrames) * 1000) / (now - reportedAt);
+    reportedFrames = frames;
     reportedAt = now;
     if (!document.hidden) window.__TAURI__?.core.invoke("mascot_perf", { fps }).catch(() => {});
   }, FPS_REPORT_MS);
