@@ -677,7 +677,8 @@ async function start() {
       current = action;
       if (prev !== action) {
         action.reset().setEffectiveWeight(1).play();
-        if (prev) action.crossFadeFrom(prev, 0.25, false);
+        // MRK-200: rozejít se (ze sedu na všechny čtyři) chce delší prolnutí než přepnutí mezi smyčkami
+        if (prev) action.crossFadeFrom(prev, action === m.walk ? 0.45 : 0.25, false);
       }
     };
     if (phase === "walk") {
@@ -710,7 +711,7 @@ async function start() {
         const prev = current;
         current = next;
         next.reset().setEffectiveWeight(1).play();
-        next.crossFadeFrom(prev, 0.3, false);
+        next.crossFadeFrom(prev, prev === m.walk ? 0.5 : 0.3, false); // MRK-200: zastavení z chůze = posadit se
         s.zzz.visible = mood === "sleep";
         if (mood === "idle") scheduleVariant(t, VARIANT_SETTLE);
       }

@@ -199,13 +199,16 @@ export function buildDragon() {
     b.titanium.push(armorBand([v3(side * 0.358, 0.72, 0.146), v3(side * 0.355, 0.6, 0.2), v3(side * 0.349, 0.47, 0.284)],
       (t) => 0.093 - 0.012 * t, { ...arc(-0.5, 2.1), thick: 0.016, side: sideDir, arcSeg: 8, segments: 6 }));
     b.glow.push(plateBetween(v3(side * 0.43, 0.68, 0.172), v3(side * 0.425, 0.55, 0.243), 0.014, 0.012, 0.005));
-    // tlapa: zaoblená (dřív kvádr), titanový kryt prstů
+    b.flush(arm, mats);
+    // tlapa: zaoblená (dřív kvádr), titanový kryt prstů; MRK-200: vlastní uzel s kloubem v zápěstí, aby mohla zůstat
+    // naplocho na zemi, i když je noha natočená (chůze, ležení)
+    const paw = node(`Paw_${L}`, arm, wr.clone().sub(sh).toArray());
     b.graphite.push(PAW().translate(side * 0.34, 0.06 + DROP, 0.47));
     b.titanium.push(shell(1, [0.07, 0.035, 0.075], 0, Math.PI * 2, 0, Math.PI * 0.45, 8).translate(side * 0.34, 0.08 + DROP, 0.47));
     for (const dx of [-0.06, 0, 0.06]) {
       b.joint.push(cone(v3(side * 0.34 + dx, 0.05 + DROP, 0.59), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
     }
-    b.flush(arm, mats);
+    b.flush(paw, mats);
   }
 
   // --- krk (o ~20 % kratší než dřív) a hlava ---
@@ -521,6 +524,8 @@ export const EXPRESSION_NODES = ["L", "R"].flatMap((s) => ["Focus", "Wide", "Ste
 
 /** MRK-200: zadní nohy s kloubem v kyčli (jen přidané uzly pod Hips). */
 export const LEG_NODES = ["Leg_L", "Leg_R"];
+/** MRK-200: přední tlapy s kloubem v zápěstí (pod Arm_L/R). */
+export const PAW_NODES = ["Paw_L", "Paw_R"];
 
 /** Všechny uzly, které animace a postavička smí ovládat (kontrolováno v testu). */
-export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES, ...LEG_NODES];
+export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES, ...LEG_NODES, ...PAW_NODES];

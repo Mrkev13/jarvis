@@ -56,7 +56,7 @@ test("rozpočet geometrie: malý desktopový model", () => {
     if (o.isMesh) meshes += 1;
   });
   // MRK-200: zadní nohy jsou samostatné uzly (+3 meshe), proto limit 96
-  assert.ok(meshes < 96, `meshů (≈ draw callů): ${meshes}`);
+  assert.ok(meshes < 102, `meshů (≈ draw callů): ${meshes}`); // MRK-200: zadní nohy a tlapy jsou zvlášť (+9)
 });
 
 test("každý výraz má vlastní klip a klipy hýbou jen existujícími uzly", () => {
@@ -182,8 +182,17 @@ test("usínání a probouzení navazují na Idle a Sleep, reakce na klik na Idle
     mixer.uncacheRoot(root);
     return Object.fromEntries(out);
   };
+  // klip bez stopy pro uzel (např. tlapy v Idle) = klidová póza uzlu
+  const restRoot = buildDragon().root;
+  const restOf = (k) => {
+    const [name, prop] = k.split(".");
+    return restRoot.getObjectByName(name)[prop].toArray();
+  };
   const same = (a, b, label) => {
-    for (const [k, v] of Object.entries(a)) v.forEach((x, i) => assert.ok(Math.abs(x - b[k][i]) < 2e-3, `${label}: ${k}`));
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const [u, w] = [a[k] ?? restOf(k), b[k] ?? restOf(k)];
+      u.forEach((x, i) => assert.ok(Math.abs(x - w[i]) < 2e-3, `${label}: ${k}`));
+    }
   };
   const idle0 = pose(byName("Idle"), 0);
   const sleep0 = pose(byName("Sleep"), 0);
@@ -651,9 +660,10 @@ test("chůze: všechny čtyři nohy kráčí a tlapa na zemi stojí – délka k
   const T = WALK.cycle;
   const N = 168;
   for (const leg of ["Arm_L", "Arm_R", ...LEG_NODES]) {
-    const node = gltf.scene.getObjectByName(leg);
+    // přední noha: chodidlo nese tlapa (kloub v zápěstí)
+    const node = gltf.scene.getObjectByName(leg.startsWith("Arm") ? `Paw_${leg.slice(-1)}` : leg);
     // opěrný bod tlapy v souřadnicích nohy (z klidové pózy) → sleduje se s animací
-    const local = new THREE.Vector3(...FEET[leg]).applyMatrix4(pivot.matrixWorld).applyMatrix4(rest[leg].clone().invert());
+    const local = new THREE.Vector3(...FEET[leg]).applyMatrix4(pivot.matrixWorld).applyMatrix4(rest[node.name].clone().invert());
     const samples = [];
     for (let i = 0; i <= N; i += 1) {
       const t = (i / N) * T * 0.999;
