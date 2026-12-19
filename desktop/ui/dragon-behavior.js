@@ -289,9 +289,9 @@ export function roamFacing(dir, currentYaw, viewYaw, phase) {
 
 /**
  * MRK-200: náklon v letu – v rovině obrazovky se drak nakloní do směru letu (vršek napřed), při chůzi jen
- * nepatrně; přistání a klid ho srovnají. Kladné = proti směru hodinových ručiček (doleva).
+ * nepatrně; přistání a klid ho srovnají. MRK-201: plachtění stejně jako let (větší náklon by vytlačil křídla z výřezu kamery). Kladné = proti směru hodinových ručiček (doleva).
  */
-export const ROAM_BANK = { fly: 0.16, take_off: 0.1, walk: 0.03 };
+export const ROAM_BANK = { fly: 0.16, glide: 0.16, take_off: 0.1, walk: 0.03 };
 export function roamBank(phase, dir) {
   const k = ROAM_BANK[phase] || 0;
   return dir < 0 ? k : dir > 0 ? -k : 0;

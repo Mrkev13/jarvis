@@ -11,8 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_core::hitmask;
+use agent_core::life::Daypart;
 use agent_core::mascot::{self, Mood};
-use agent_core::roam::{Frame, Geometry, Phase, Rect, RoamInput, RoamStep};
+use agent_core::roam::{Drives, Frame, Geometry, Phase, Reason, Rect, RoamInput, RoamStep};
 use agent_core::shortcuts;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
@@ -36,6 +37,8 @@ pub struct Shortcuts {
 struct RoamPayload {
     phase: Phase,
     dir: i8,
+    /// MRK-201: proč drak letí / jde (`None` v klidu)
+    reason: Option<Reason>,
 }
 
 /// Pracovní plocha monitoru, na kterém postavička je (jinak hlavní monitor), velikost okna a měřítko DPI.
@@ -59,13 +62,14 @@ pub fn geometry(w: &WebviewWindow) -> Option<Geometry> {
     })
 }
 
-fn emit(app: &AppHandle, frame: &Frame) {
+fn emit(app: &AppHandle, frame: &Frame, reason: Option<Reason>) {
     let _ = app.emit_to(
         MASCOT,
         ROAM_EVENT,
         RoamPayload {
             phase: frame.phase,
             dir: frame.dir,
+            reason,
         },
     );
 }
@@ -77,6 +81,7 @@ fn emit_rest(app: &AppHandle) {
         RoamPayload {
             phase: Phase::Rest,
             dir: 0,
+            reason: None,
         },
     );
 }
@@ -98,7 +103,7 @@ fn may_start(shared: &Shared, now_unix: u64) -> bool {
 
 pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
     let started = Instant::now();
-    let mut last_phase: Option<(Phase, i8)> = None;
+    let mut last_phase: Option<(Phase, i8, Option<Reason>)> = None;
     loop {
         let busy = lock(&shared.roam).busy();
         thread::sleep(if busy { FRAME } else { IDLE_TICK });
@@ -127,6 +132,21 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
         } else {
             Vec::new()
         };
+        // MRK-201: podklad pro důvod výletu – únava a denní doba (agent je už zná), událost z Hubu (identita = čas
+        // objevení) a okno v popředí jen mezi výlety (levný dotaz na identitu okna, žádný obsah)
+        let drives = {
+            let st = lock(&shared.state);
+            Drives {
+                fatigue: st.life.fatigue,
+                night: st.life.daypart == Daypart::Night,
+                foreground: if busy {
+                    None
+                } else {
+                    system::foreground_window()
+                },
+                event: st.notice.as_ref().map(|n| n.at),
+            }
+        };
         let input = RoamInput {
             now,
             pos: (pos.x, pos.y),
@@ -137,17 +157,22 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             personality: lock(&shared.state).personality,
             windows,
             seat_rect: seat.and_then(system::window_rect),
+            drives,
         };
-        let step = lock(&shared.roam).step(&input);
+        let (step, reason) = {
+            let mut r = lock(&shared.roam);
+            let step = r.step(&input);
+            (step, r.reason(now))
+        };
         match step {
             RoamStep::Still => {}
             RoamStep::Move(frame) => {
                 if frame.pos != input.pos {
                     let _ = w.set_position(PhysicalPosition::new(frame.pos.0, frame.pos.1));
                 }
-                if last_phase != Some((frame.phase, frame.dir)) {
-                    emit(&app, &frame);
-                    last_phase = Some((frame.phase, frame.dir));
+                if last_phase != Some((frame.phase, frame.dir, reason)) {
+                    emit(&app, &frame, reason);
+                    last_phase = Some((frame.phase, frame.dir, reason));
                 }
             }
             RoamStep::Stop { pos, grabbed } => {

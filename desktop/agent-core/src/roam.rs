@@ -35,6 +35,27 @@ const SEAT_MIN_HEIGHT: f64 = 120.0;
 const SEAT_EDGE: f64 = 8.0;
 /// Okno se „nepohnulo“, když se jeho horní hrana a šířka liší nejvýš o tolik px (zaokrouhlení DWM).
 const SEAT_TOLERANCE: i32 = 2;
+/// MRK-201: horní pruh okna (px × DPI) s ovládáním – titulek, tlačítka, záložky, adresní řádek. Drak ho nezakryje.
+const CONTROL_BAND: f64 = 56.0;
+/// MRK-201: let delší než tohle (s, bez vzletu a přistání) má uprostřed plachtění; kratší jen mává.
+const GLIDE_MIN: f64 = 1.4;
+/// MRK-201: rozjezd a brzdění letu (podíl délky letu); mezi nimi stálá rychlost.
+const FLY_ACCEL: f64 = 0.22;
+const FLY_BRAKE: f64 = 0.3;
+/// MRK-201: po návratu z výletu aspoň tolik s klidu, než ho zvědavost nebo událost zase zvedne.
+const SETTLE: f64 = 45.0;
+/// Zvědavost: nové okno v popředí musí zůstat aspoň tolik s (uživatel se k němu opravdu přepnul).
+const CURIOUS_SETTLE: f64 = 4.0;
+/// Zvědavost nejvýš jednou za tolik s.
+const CURIOUS_COOLDOWN: f64 = 180.0;
+/// Událost z Hubu starší než tohle (s od chvíle, kdy ji agent viděl) už drakovi nestojí za přelet.
+const EVENT_WINDOW: f64 = 180.0;
+/// Únava: od této únavy (0–100) nebo v noci si drak místo výletu z nudy hledá klidné místo na spánek.
+const TIRED_FATIGUE: u8 = 70;
+/// Hledání místa na spánek nejvýš jednou za tolik s.
+const TIRED_COOLDOWN: f64 = 30.0 * 60.0;
+/// Událost: blíž k uživateli = do střední části spodního okraje; když už je blíž než tohle (px × DPI), neletí.
+const EVENT_NEAR: f64 = 260.0;
 
 /// Pravoúhelník ve fyzických pixelech obrazovky.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +110,39 @@ pub enum Phase {
     Walk,
     TakeOff,
     Fly,
+    /// MRK-201: uprostřed delšího letu plachtí (křídla roztažená, mávne jen občas)
+    Glide,
     Land,
+}
+
+/// MRK-201: proč drak letí. Rozhoduje o tom jen `Roamer::decide` (jeden řadič chování) a podle důvodu se vybírá
+/// místo; postavička důvod dostane spolu s fází (výraz, natočení).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// nuda po delším klidu – krátký výlet po zemi nebo na okno
+    Boredom,
+    /// zvědavost – uživatel se přepnul do jiného okna, drak se jde podívat (sedne si na jeho hranu)
+    Curiosity,
+    /// únava / noc – hledá klidné místo na spánek
+    Tired,
+    /// událost z Hubu – přiletí blíž k uživateli
+    Event,
+    /// návrat domů na bidýlko
+    Home,
+}
+
+/// MRK-201: co drak ví o svém okolí a stavu (jen geometrie a stav agenta, žádný obsah oken).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Drives {
+    /// únava 0–100 (MRK-180)
+    pub fatigue: u8,
+    /// noc podle místní hodiny PC
+    pub night: bool,
+    /// okno v popředí (HWND); `None` = teď neznámé (aplikace se během výletu neptá)
+    pub foreground: Option<u64>,
+    /// událost z Hubu, kterou drak ukazuje nebo ukázal (identita = čas objevení, unix s)
+    pub event: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,13 +177,40 @@ pub struct Trip {
     pub legs: Vec<Leg>,
 }
 
-fn smooth(x: f64) -> f64 {
-    let c = x.clamp(0.0, 1.0);
-    c * c * (3.0 - 2.0 * c)
-}
-
 fn lerp(a: i32, b: i32, k: f64) -> f64 {
     f64::from(a) + f64::from(b - a) * k
+}
+
+/// MRK-201: ujetá část dráhy letu v čase `p` (0–1): rovnoměrně zrychlí, letí stálou rychlostí a rovnoměrně
+/// zabrzdí před přistáním (lichoběžníkový průběh rychlosti, rychlost je spojitá).
+fn fly_progress(p: f64) -> f64 {
+    let p = p.clamp(0.0, 1.0);
+    let (a, b) = (FLY_ACCEL, FLY_BRAKE);
+    let v = 1.0 / (1.0 - a / 2.0 - b / 2.0); // stálá rychlost
+    if p < a {
+        v * p * p / (2.0 * a)
+    } else if p <= 1.0 - b {
+        v * (a / 2.0 + (p - a))
+    } else {
+        let q = 1.0 - p;
+        1.0 - v * q * q / (2.0 * b)
+    }
+}
+
+/// MRK-201: bod kubické Bézierovy křivky letu: obě řídicí body jsou o `lift` nad startem / cílem a čtvrtinu cesty
+/// od nich – dráha stoupá, nese se a klesá k místu přistání; vrchol leží `0.75 × lift` nad nižším koncem.
+fn bezier(from: (i32, i32), to: (i32, i32), lift: f64, s: f64) -> (f64, f64) {
+    let (x0, y0) = (f64::from(from.0), f64::from(from.1));
+    let (x3, y3) = (f64::from(to.0), f64::from(to.1));
+    let dx = x3 - x0;
+    let (x1, y1) = (x0 + dx * 0.25, y0 - lift);
+    let (x2, y2) = (x3 - dx * 0.25, y3 - lift);
+    let u = 1.0 - s;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * s, 3.0 * u * s * s, s * s * s);
+    (
+        a * x0 + b * x1 + c * x2 + d * x3,
+        a * y0 + b * y1 + c * y2 + d * y3,
+    )
 }
 
 fn dir_of(from: (i32, i32), to: (i32, i32)) -> i8 {
@@ -201,14 +281,12 @@ impl Leg {
                 } else {
                     1.0
                 };
-                let k = smooth(p);
-                let lift = self.arc * 4.0 * p * (1.0 - p);
+                // MRK-201: rozjezd (mává), plachtění, brzdění před přistáním (mává proti směru)
+                let (x, y) = bezier(self.from, self.to, self.arc / 0.75, fly_progress(p));
+                let glide = flight >= GLIDE_MIN && p > FLY_ACCEL && p < 1.0 - FLY_BRAKE;
                 Frame {
-                    pos: (
-                        lerp(self.from.0, self.to.0, k).round() as i32,
-                        (lerp(self.from.1, self.to.1, k) - lift).round() as i32,
-                    ),
-                    phase: Phase::Fly,
+                    pos: (x.round() as i32, y.round() as i32),
+                    phase: if glide { Phase::Glide } else { Phase::Fly },
                     dir,
                 }
             }
@@ -391,10 +469,49 @@ pub fn window_seats(windows: &[WinInfo], g: &Geometry) -> Vec<Seat> {
             if windows[..i].iter().any(|o| intersects(o.rect, body)) {
                 continue;
             }
+            // MRK-201: ani na hraně okna nesmí zakrýt ovládání okna pod sebou (titulek, tlačítka, záložky)
+            if covers_controls((x, y), g, windows) {
+                continue;
+            }
             seats.push(Seat { window: *win, pos });
         }
     }
     seats
+}
+
+/// MRK-201: postavička na `pos` by zakryla horní pruh s ovládáním některého okna (titulek, tlačítka zavřít /
+/// minimalizovat, záložky, adresní řádek). Seznam oken je prázdný, když je aplikace nezjišťuje – pak nic neví.
+pub fn covers_controls(pos: (i32, i32), g: &Geometry, windows: &[WinInfo]) -> bool {
+    let body = Rect {
+        x: pos.0,
+        y: pos.1,
+        w: g.size.0,
+        h: g.size.1,
+    };
+    let band = (CONTROL_BAND * g.scale).round() as i32;
+    windows.iter().any(|w| {
+        intersects(
+            body,
+            Rect {
+                h: band.min(w.rect.h),
+                ..w.rect
+            },
+        )
+    })
+}
+
+/// MRK-201: místo na zemi (spodní okraj plochy) co nejblíž `x`, které nezakrývá ovládání oken; zkouší posuny
+/// doleva i doprava po krocích. `None`, když takové místo není.
+fn ground_spot(x: i32, g: &Geometry, windows: &[WinInfo]) -> Option<(i32, i32)> {
+    let (x0, x1, _, y1) = g.bounds();
+    let step = (40.0 * g.scale).round().max(1.0) as i32;
+    (0..=(x1 - x0) / step + 1).find_map(|k| {
+        [x - k * step, x + k * step]
+            .into_iter()
+            .filter(|cx| (x0..=x1).contains(cx))
+            .map(|cx| (cx, y1))
+            .find(|p| !covers_controls(*p, g, windows))
+    })
 }
 
 /// Pravděpodobnost, že si drak na výlet vybere okno (zvědavost), když nějaké vhodné je.
@@ -420,6 +537,53 @@ fn same_seat(a: Rect, b: Rect) -> bool {
     (a.x - b.x).abs() <= SEAT_TOLERANCE
         && (a.y - b.y).abs() <= SEAT_TOLERANCE
         && (a.w - b.w).abs() <= SEAT_TOLERANCE
+}
+
+/// MRK-201: výlet na dané místo, posezení `rest` s a návrat. Pěšky jen když `fly` není a obě místa leží na zemi.
+pub fn plan_visit(
+    perch: (i32, i32),
+    spot: (i32, i32),
+    rest: f64,
+    fly: bool,
+    g: &Geometry,
+) -> Option<Trip> {
+    if spot == perch {
+        return None;
+    }
+    let kind = if fly || !g.on_ground(perch) || !g.on_ground(spot) {
+        LegKind::Fly
+    } else {
+        LegKind::Walk
+    };
+    let out = leg(kind, perch, spot, 0.0, g);
+    let rest = Leg {
+        duration: rest,
+        ..leg(LegKind::Rest, spot, spot, out.duration, g)
+    };
+    let back = leg(kind, spot, perch, rest.start + rest.duration, g);
+    Some(Trip {
+        legs: vec![out, rest, back],
+    })
+}
+
+/// MRK-201: únava – klidné místo na spánek: roh na zemi u bližšího okraje plochy (mimo ovládání oken). Když už
+/// drak u okraje sedí, nikam nejde (`None`) – usne tam, kde je.
+pub fn tired_spot(perch: (i32, i32), g: &Geometry, windows: &[WinInfo]) -> Option<(i32, i32)> {
+    let (x0, x1, _, _) = g.bounds();
+    let edge = if perch.0 - x0 <= x1 - perch.0 { x0 } else { x1 };
+    if f64::from((perch.0 - edge).abs()) < 200.0 * g.scale && g.on_ground(perch) {
+        return None;
+    }
+    ground_spot(edge, g, windows)
+}
+
+/// MRK-201: událost z Hubu – blíž k uživateli: střed spodního okraje plochy (tam, kam se při práci dívá a kam
+/// sahá myší nejčastěji), mimo ovládání oken. `None`, když už je blízko.
+pub fn event_spot(perch: (i32, i32), g: &Geometry, windows: &[WinInfo]) -> Option<(i32, i32)> {
+    let a = g.area;
+    let spot = ground_spot(a.x + (a.w - g.size.0) / 2, g, windows)?;
+    let dist = f64::from(spot.0 - perch.0).hypot(f64::from(spot.1 - perch.1));
+    (dist >= EVENT_NEAR * g.scale).then_some(spot)
 }
 
 /// Výlet z bidýlka a zpět: tam (chůze nebo let), chvíli posedí, zpátky. `None`, když na ploše není kam jít.
@@ -488,6 +652,8 @@ pub struct RoamInput {
     /// MRK-195: aktuální poloha okna, na kterém drak sedí (`Roamer::seat_window`); `None` = zavřené, minimalizované
     /// nebo skryté.
     pub seat_rect: Option<Rect>,
+    /// MRK-201: únava, noc, okno v popředí a událost z Hubu – podklad pro důvod výletu
+    pub drives: Drives,
 }
 
 /// Výsledek kroku: posunout okno a/nebo změnit klip modelu.
@@ -511,6 +677,19 @@ pub struct Roamer {
     rng: Rng,
     /// MRK-195: okno, na které výlet míří, a do kdy (s od začátku výletu) se hlídá, že je pořád na místě
     seat: Option<(Seat, f64)>,
+    /// MRK-201: důvod rozběhnutého výletu (poslední úsek je vždy návrat domů)
+    reason: Option<Reason>,
+    /// kdy skončil poslední výlet (klid po návratu)
+    last_end: Option<f64>,
+    /// okno v popředí a od kdy tam je
+    foreground: Option<(u64, f64)>,
+    /// okno v popředí, na které už zvědavost reagovala (nebo které tam bylo od začátku)
+    foreground_done: Option<u64>,
+    last_curious: Option<f64>,
+    last_tired: Option<f64>,
+    /// poslední událost z Hubu, kterou drak zaznamenal, a kdy; `event_pending` = ještě na ni nereagoval
+    event_seen: Option<u64>,
+    event_pending: Option<f64>,
 }
 
 impl Roamer {
@@ -521,7 +700,130 @@ impl Roamer {
             next_trip_at: None,
             rng: Rng::new(seed),
             seat: None,
+            reason: None,
+            last_end: None,
+            foreground: None,
+            foreground_done: None,
+            last_curious: None,
+            last_tired: None,
+            event_seen: None,
+            event_pending: None,
         }
+    }
+
+    /// MRK-201: proč drak právě letí / jde (`None` = sedí na bidýlku). Poslední úsek výletu je návrat domů.
+    pub fn reason(&self, now: f64) -> Option<Reason> {
+        let (trip, started) = self.trip.as_ref()?;
+        let back = trip.legs.last().map(|l| l.start).unwrap_or(0.0);
+        if trip.legs.len() > 1 && now - started >= back {
+            Some(Reason::Home)
+        } else {
+            self.reason
+        }
+    }
+
+    /// MRK-201: zapamatuje si, co se kolem děje (okno v popředí, událost) – i během výletu a když nesmí vyrazit,
+    /// aby na to mohl zareagovat, až bude moct.
+    fn observe(&mut self, now: f64, d: &Drives) {
+        if let Some(fg) = d.foreground {
+            match self.foreground {
+                Some((id, _)) if id == fg => {}
+                None => {
+                    // první okno po startu není „nové“
+                    self.foreground = Some((fg, now));
+                    self.foreground_done = Some(fg);
+                }
+                Some(_) => self.foreground = Some((fg, now)),
+            }
+        }
+        if let Some(ev) = d.event {
+            if self.event_seen != Some(ev) {
+                self.event_seen = Some(ev);
+                self.event_pending = Some(now);
+            }
+        }
+        if self.event_pending.is_some_and(|at| now - at > EVENT_WINDOW) {
+            self.event_pending = None;
+        }
+    }
+
+    fn settled(&self, now: f64) -> bool {
+        self.last_end.is_none_or(|end| now - end >= SETTLE)
+    }
+
+    fn curiosity_due(&self, now: f64) -> bool {
+        matches!(self.foreground, Some((id, since))
+            if Some(id) != self.foreground_done && now - since >= CURIOUS_SETTLE)
+            && self
+                .last_curious
+                .is_none_or(|t| now - t >= CURIOUS_COOLDOWN)
+            && self.settled(now)
+    }
+
+    fn event_due(&self, now: f64) -> bool {
+        self.event_pending.is_some() && self.settled(now)
+    }
+
+    fn boredom_due(&self, now: f64) -> bool {
+        self.next_trip_at.is_some_and(|at| now >= at)
+    }
+
+    /// MRK-201: jediné místo, kde se rozhoduje, jestli a proč vyrazit (osobnost, únava, okolí, poslední výlet).
+    /// Volá se jen mezi výlety, když drak smí sám vyrazit. Pořadí: událost z Hubu, zvědavost, a když přišel čas
+    /// výletu z nudy, při únavě / v noci místo něj hledání místa na spánek.
+    fn decide(&mut self, inp: &RoamInput) -> Option<Reason> {
+        let now = inp.now;
+        if self.event_due(now) {
+            self.event_pending = None;
+            return Some(Reason::Event);
+        }
+        if self.curiosity_due(now) {
+            self.foreground_done = self.foreground.map(|(id, _)| id);
+            self.last_curious = Some(now);
+            // zvědavost osobnosti rozhodne, jestli ho nové okno vůbec zajímá
+            if self.rng.unit() < window_chance(&inp.personality) {
+                return Some(Reason::Curiosity);
+            }
+        }
+        if !self.boredom_due(now) {
+            return None;
+        }
+        self.next_trip_at = None;
+        let d = inp.drives;
+        let tired = d.fatigue >= TIRED_FATIGUE || d.night;
+        if tired && self.last_tired.is_none_or(|t| now - t >= TIRED_COOLDOWN) {
+            self.last_tired = Some(now);
+            return Some(Reason::Tired);
+        }
+        Some(Reason::Boredom)
+    }
+
+    /// MRK-201: výlet podle důvodu – výběr místa a způsobu cesty.
+    fn plan_for(&mut self, reason: Reason, start: (i32, i32), inp: &RoamInput) -> Option<Trip> {
+        let g = &inp.geometry;
+        let p = &inp.personality;
+        let trip = match reason {
+            Reason::Boredom => self.plan_window(start, inp, None).or_else(|| {
+                plan_trip(start, g, p, &mut self.rng)
+                    .filter(|t| !covers_controls(t.legs[0].to, g, &inp.windows))
+            }),
+            Reason::Curiosity => {
+                let fg = self.foreground.map(|(id, _)| id)?;
+                self.plan_window(start, inp, Some(fg))
+            }
+            Reason::Tired => {
+                let spot = tired_spot(start, g, &inp.windows)?;
+                let rest = self.rng.range(120.0, 240.0);
+                plan_visit(start, spot, rest, false, g)
+            }
+            Reason::Event => {
+                let spot = event_spot(start, g, &inp.windows)?;
+                let rest = self.rng.range(20.0, 40.0);
+                plan_visit(start, spot, rest, true, g)
+            }
+            Reason::Home => None,
+        };
+        trip.filter(|t| t.inside(g))
     }
 
     /// Běží výlet (okno je mimo bidýlko nebo se hýbe)? Mezitím se pozice okna neukládá jako bidýlko.
@@ -531,7 +833,8 @@ impl Roamer {
 
     /// MRK-195: chce teď seznam oken? Jen když je čas vyrazit – aplikace okna neprochází průběžně.
     pub fn wants_windows(&self, now: f64) -> bool {
-        self.trip.is_none() && self.next_trip_at.is_some_and(|at| now >= at)
+        self.trip.is_none()
+            && (self.boredom_due(now) || self.curiosity_due(now) || self.event_due(now))
     }
 
     /// MRK-195: okno, jehož polohu má aplikace v každém kroku dodat (`RoamInput::seat_rect`).
@@ -543,12 +846,14 @@ impl Roamer {
         self.trip = None;
         self.seat = None;
         self.next_trip_at = None;
+        self.reason = None;
     }
 
     /// Okno, na které drak letí nebo na kterém sedí, se pohnulo / zmizelo: přeletí z místa, kde právě je, zpátky
     /// na bidýlko. Ve vzduchu bez nového vzletu.
     fn fly_home_from(&mut self, trip: &Trip, t: f64, now: f64, g: &Geometry) -> RoamStep {
         self.seat = None;
+        self.reason = Some(Reason::Home);
         let frame = trip.sample(t);
         let home = trip.legs.last().map(|l| l.to).unwrap_or(frame.pos);
         if frame.pos == home {
@@ -574,13 +879,24 @@ impl Roamer {
         RoamStep::Move(f)
     }
 
-    /// Výlet na okno (zvědavost), když nějaké vhodné je.
-    fn plan_window(&mut self, start: (i32, i32), inp: &RoamInput) -> Option<Trip> {
-        if inp.windows.is_empty() || self.rng.unit() >= window_chance(&inp.personality) {
+    /// Výlet na okno: z nudy podle zvědavosti osobnosti na kterékoli vhodné okno, ze zvědavosti (`only`) vždy na
+    /// okno v popředí, když na jeho hraně je místo.
+    fn plan_window(
+        &mut self,
+        start: (i32, i32),
+        inp: &RoamInput,
+        only: Option<u64>,
+    ) -> Option<Trip> {
+        if inp.windows.is_empty()
+            || (only.is_none() && self.rng.unit() >= window_chance(&inp.personality))
+        {
             return None;
         }
         let g = &inp.geometry;
-        let seats = window_seats(&inp.windows, g);
+        let mut seats = window_seats(&inp.windows, g);
+        if let Some(id) = only {
+            seats.retain(|s| s.window.id == id);
+        }
         if seats.is_empty() {
             return None;
         }
@@ -606,6 +922,7 @@ impl Roamer {
     /// Jeden krok (aplikace volá ~30× za s během výletu, jinak jednou za s).
     pub fn step(&mut self, inp: &RoamInput) -> RoamStep {
         let g = &inp.geometry;
+        self.observe(inp.now, &inp.drives);
         if let Some((trip, started)) = self.trip.clone() {
             // ruční přesun má přednost: okno není tam, kam ho výlet naposledy poslal
             if let Some(set) = self.last_set {
@@ -644,6 +961,7 @@ impl Roamer {
             if t >= trip.duration() {
                 let end = trip.sample(trip.duration()).pos;
                 self.end_trip();
+                self.last_end = Some(inp.now);
                 self.last_set = Some(end);
                 return RoamStep::Stop {
                     pos: end,
@@ -669,28 +987,26 @@ impl Roamer {
             self.next_trip_at = None;
             return RoamStep::Still;
         }
-        let Some(at) = self.next_trip_at else {
+        if self.next_trip_at.is_none() {
             self.next_trip_at = trip_gap(&inp.personality, &mut self.rng).map(|g| inp.now + g);
-            return RoamStep::Still;
-        };
-        if inp.now < at {
-            return RoamStep::Still;
         }
-        self.next_trip_at = None;
         let perch = inp.perch.unwrap_or(inp.pos);
         // výlet začíná tam, kde drak opravdu sedí (bidýlko je jen uložená hodnota)
         let start = g.clamp(inp.pos);
         if start != g.clamp(perch) {
+            // není na bidýlku (např. těsně po přetažení): co by ho teď zvedlo, propadne
+            let _ = self.decide(inp);
             return RoamStep::Still;
         }
-        let trip = self.plan_window(start, inp).or_else(|| {
-            plan_trip(start, g, &inp.personality, &mut self.rng).filter(|t| t.inside(g))
-        });
-        match trip {
+        let Some(reason) = self.decide(inp) else {
+            return RoamStep::Still;
+        };
+        match self.plan_for(reason, start, inp) {
             Some(trip) => {
                 let frame = trip.sample(0.0);
                 self.last_set = Some(frame.pos);
                 self.trip = Some((trip, inp.now));
+                self.reason = Some(reason);
                 RoamStep::Move(frame)
             }
             None => RoamStep::Still,
@@ -731,6 +1047,7 @@ mod tests {
             personality: Personality::default(),
             windows: Vec::new(),
             seat_rect: None,
+            drives: Drives::default(),
         }
     }
 
@@ -1265,5 +1582,246 @@ mod tests {
         assert_eq!(r.step(&input(0.0, perch)), RoamStep::Still);
         assert!(!r.wants_windows(1.0), "čeká na termín");
         assert!(r.wants_windows(100_000.0));
+    }
+
+    // ——— MRK-201: důvody, výběr místa, dráha letu ———
+
+    #[test]
+    fn flight_accelerates_cruises_and_brakes_before_landing() {
+        assert_eq!(fly_progress(0.0), 0.0);
+        assert!((fly_progress(1.0) - 1.0).abs() < 1e-9);
+        let n = 200;
+        let speed: Vec<f64> = (0..n)
+            .map(|i| fly_progress((i + 1) as f64 / n as f64) - fly_progress(i as f64 / n as f64))
+            .collect();
+        assert!(speed.iter().all(|v| *v >= 0.0), "nikdy necouvá");
+        let top = speed.iter().cloned().fold(0.0, f64::max);
+        assert!(speed[0] < top * 0.1, "rozjíždí se");
+        assert!(speed[n - 1] < top * 0.1, "před přistáním zpomalí");
+        assert!(
+            (speed[n / 2] - top).abs() < top * 0.02,
+            "uprostřed stálá rychlost"
+        );
+        // rychlost je spojitá (bez skoku na hranách úseků)
+        assert!(speed.windows(2).all(|w| (w[1] - w[0]).abs() < top * 0.05));
+    }
+
+    #[test]
+    fn long_flight_glides_in_the_middle_short_one_only_flaps() {
+        let g = geo();
+        let long = leg(LegKind::Fly, (1700, 782), (100, 782), 0.0, &g);
+        let phases: Vec<Phase> = (0..=300)
+            .map(|i| long.sample(long.duration * i as f64 / 300.0).phase)
+            .collect();
+        let first_air = phases.iter().position(|p| *p == Phase::Fly).unwrap();
+        let first_glide = phases
+            .iter()
+            .position(|p| *p == Phase::Glide)
+            .expect("plachtí");
+        let last_glide = phases.iter().rposition(|p| *p == Phase::Glide).unwrap();
+        assert!(first_air < first_glide, "nejdřív mává (rozjezd)");
+        assert!(
+            phases[last_glide..].contains(&Phase::Fly),
+            "před přistáním zase mává (brzdí)"
+        );
+        assert_eq!(phases.last(), Some(&Phase::Rest));
+        let short = leg(LegKind::Fly, (1700, 782), (1550, 782), 0.0, &g);
+        assert!((0..=100)
+            .all(|i| short.sample(short.duration * i as f64 / 100.0).phase != Phase::Glide));
+    }
+
+    #[test]
+    fn flight_path_is_a_smooth_curve_above_both_ends() {
+        let g = geo();
+        let l = leg(LegKind::Fly, (1500, 782), (300, 500), 0.0, &g);
+        let pts: Vec<(i32, i32)> = (0..=200)
+            .map(|i| {
+                l.sample(TAKEOFF + (l.duration - TAKEOFF - LANDING) * i as f64 / 200.0)
+                    .pos
+            })
+            .collect();
+        let top = pts.iter().map(|p| p.1).min().unwrap();
+        assert!(top < 500, "stoupá nad cíl");
+        assert!(
+            f64::from(500 - top) <= l.arc + 1.0,
+            "nevyletí výš než oblouk"
+        );
+        // bez skoků mezi sousedními vzorky
+        assert!(pts
+            .windows(2)
+            .all(|w| (w[1].0 - w[0].0).abs() <= 25 && (w[1].1 - w[0].1).abs() <= 25));
+        assert_eq!(*pts.last().unwrap(), (300, 500));
+    }
+
+    #[test]
+    fn spots_never_cover_window_controls() {
+        let g = geo();
+        // okno pod místem na hraně jiného okna: jeho titulek by drak zakryl
+        let lower = win(2, 700, 180, 600, 600);
+        let seat_win = win(1, 250, 400, 1000, 500);
+        let seats = window_seats(&[seat_win, lower], &g);
+        let all = window_seats(&[seat_win], &g).len();
+        assert!(
+            !seats.is_empty() && seats.len() < all,
+            "{} z {all}",
+            seats.len()
+        );
+        for s in &seats {
+            assert!(!covers_controls(s.pos, &g, &[seat_win, lower]));
+        }
+        // místo na zemi uhne z dosahu titulku nízkého okna
+        let low = win(3, 0, 800, 900, 232);
+        let spot = ground_spot(100, &g, &[low]).expect("je kam");
+        assert!(spot.0 >= 900, "mimo titulek okna: {spot:?}");
+        assert_eq!(ground_spot(100, &g, &[]), Some((100, 782)));
+    }
+
+    fn drives_input(now: f64, pos: (i32, i32), d: Drives) -> RoamInput {
+        let mut inp = input(now, pos);
+        inp.drives = d;
+        inp
+    }
+
+    #[test]
+    fn curiosity_flies_to_newly_focused_window_after_user_settles() {
+        let perch = geo().default_perch();
+        let a = win(10, 200, 500, 900, 400);
+        let b = win(11, 300, 400, 800, 500);
+        let mut started = None;
+        for seed in 1..50 {
+            let mut r = Roamer::new(seed);
+            let fg = |id| Drives {
+                foreground: Some(id),
+                ..Default::default()
+            };
+            let mut inp = drives_input(0.0, perch, fg(a.id));
+            inp.personality = curious();
+            assert_eq!(r.step(&inp), RoamStep::Still, "okno od začátku není nové");
+            inp = drives_input(1.0, perch, fg(b.id));
+            inp.personality = curious();
+            assert_eq!(r.step(&inp), RoamStep::Still);
+            assert!(
+                !r.wants_windows(2.0),
+                "čeká, jestli uživatel u okna zůstane"
+            );
+            assert!(r.wants_windows(1.0 + CURIOUS_SETTLE));
+            inp = drives_input(1.0 + CURIOUS_SETTLE, perch, fg(b.id));
+            inp.personality = curious();
+            inp.windows = vec![b, a];
+            if let RoamStep::Move(f) = r.step(&inp) {
+                assert_eq!(f.phase, Phase::TakeOff);
+                assert_eq!(r.seat_window(), Some(b.id), "letí na okno v popředí");
+                assert_eq!(r.reason(1.0 + CURIOUS_SETTLE), Some(Reason::Curiosity));
+                started = Some(r);
+                break;
+            }
+        }
+        let mut r = started.expect("zvědavý drak se jde podívat");
+        // na zpáteční cestě je důvod „domů“
+        let (trip, t0) = r.trip.clone().unwrap();
+        assert_eq!(r.reason(t0 + trip.legs[2].start + 0.1), Some(Reason::Home));
+        // stejné okno ho podruhé nezvedne
+        r.go_home(Some(perch), &geo());
+        assert!(!r.curiosity_due(1000.0));
+    }
+
+    #[test]
+    fn hub_event_brings_dragon_closer_once_even_if_seen_during_bubble() {
+        let g = geo();
+        let perch = g.default_perch();
+        let mut r = Roamer::new(5);
+        let ev = Drives {
+            event: Some(1_700_000_000),
+            ..Default::default()
+        };
+        // bublina: nesmí vyrazit, ale událost si zapamatuje
+        let mut inp = drives_input(0.0, perch, ev);
+        inp.may_start = false;
+        assert_eq!(r.step(&inp), RoamStep::Still);
+        // bublina zmizela a s ní i událost ve stavu agenta
+        let RoamStep::Move(f) = r.step(&drives_input(10.0, perch, Drives::default())) else {
+            panic!("přiletí blíž");
+        };
+        assert_eq!(f.phase, Phase::TakeOff);
+        assert_eq!(r.reason(10.0), Some(Reason::Event));
+        let (trip, _) = r.trip.clone().unwrap();
+        let spot = trip.legs[0].to;
+        assert!(
+            (spot.0 + g.size.0 / 2 - 960).abs() < 60,
+            "doprostřed: {spot:?}"
+        );
+        assert!(g.on_ground(spot));
+        assert!(
+            trip.legs.iter().all(|l| l.kind != LegKind::Walk),
+            "spěchá – letí"
+        );
+        // stejná událost znovu nic nespustí
+        r.go_home(Some(perch), &g);
+        assert!(!r.event_due(10_000.0));
+    }
+
+    #[test]
+    fn old_event_or_dragon_already_near_does_not_fly() {
+        let g = geo();
+        let mut r = Roamer::new(5);
+        let ev = Drives {
+            event: Some(42),
+            ..Default::default()
+        };
+        let mut inp = drives_input(0.0, g.default_perch(), ev);
+        inp.may_start = false;
+        r.step(&inp);
+        assert_eq!(
+            r.step(&drives_input(EVENT_WINDOW + 1.0, g.default_perch(), ev)),
+            RoamStep::Still,
+            "na starou událost už nereaguje"
+        );
+        let center = (960 - 85, 782);
+        assert_eq!(event_spot(center, &g, &[]), None);
+    }
+
+    #[test]
+    fn tired_dragon_looks_for_quiet_corner_instead_of_boredom_trip() {
+        let g = geo();
+        let perch = (1100, 782);
+        let mut r = Roamer::new(9);
+        r.trip_now();
+        let d = Drives {
+            fatigue: 90,
+            ..Default::default()
+        };
+        let RoamStep::Move(_) = r.step(&drives_input(0.0, perch, d)) else {
+            panic!("jde si lehnout");
+        };
+        assert_eq!(r.reason(0.0), Some(Reason::Tired));
+        let (trip, _) = r.trip.clone().unwrap();
+        assert_eq!(trip.legs[0].to, (1920 - 170, 782), "do bližšího rohu");
+        assert!(trip.legs[1].duration >= 120.0, "dlouhé posezení");
+        assert_eq!(
+            trip.legs[0].kind,
+            LegKind::Walk,
+            "unavený na zemi jde pěšky"
+        );
+        // v rohu už sedí → nikam nejde
+        assert_eq!(tired_spot((1920 - 170, 782), &g, &[]), None);
+        // podruhé hned po sobě se už neunavuje (výlet z nudy)
+        r.go_home(Some(perch), &g);
+        r.trip_now();
+        let _ = r.step(&drives_input(10.0, perch, d));
+        assert_eq!(r.reason(10.0), Some(Reason::Boredom));
+    }
+
+    #[test]
+    fn after_a_trip_dragon_settles_before_curiosity_or_event() {
+        let perch = geo().default_perch();
+        let mut r = Roamer::new(2);
+        r.last_end = Some(100.0);
+        r.event_pending = Some(100.0);
+        assert!(!r.event_due(120.0));
+        assert!(r.event_due(100.0 + SETTLE));
+        r.foreground = Some((5, 0.0));
+        assert!(!r.curiosity_due(120.0));
+        assert!(r.curiosity_due(100.0 + SETTLE));
+        let _ = perch;
     }
 }
