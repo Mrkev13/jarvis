@@ -463,7 +463,7 @@ const flap = (p) => Math.sin(p * TAU); // jeden mávnutí za smyčku letu
 // MRK-200 (2. kolo): v letu ho nesou křídla – trup skoro vodorovně, krk a hlava míří vpřed, přední tlapy přitažené
 // pod hruď, zadní natažené dozadu podél ocasu, ocas narovnaný za tělem (napůl rozvine klidové stočení), křídla
 // rozevřená mezi „half“ a „spread“ a mávají s velkým zdvihem
-export const FLY_POSE = { body: 0.9, uncurl: 0.1 };
+export const FLY_POSE = { body: 0.9, uncurl: 0.16 };
 const FLY = {
   body: (p) => [FLY_POSE.body + 0.03 * flap(p - 0.3), 0, 0],
   lift: (p) => 0.32 + 0.03 * flap(p - 0.2),
@@ -479,7 +479,8 @@ const FLY = {
   chest: (p) => breathScale(flap(p), 0.6),
   core: (p) => pulse(1.08 + 0.06 * flap(p)),
   legs: () => [1.6, 0.18],
-  wings: (p) => ({ yaw: 0.8, lift: -0.3 + 0.45 * flap(p), roll: 0.6, hand: 0.05 + 0.2 * flap(p - 0.08) }),
+  // MRK-200: silnější záběr dolů než nahoru; konce (ruka) se ohýbají se zpožděním za paží
+  wings: (p) => ({ yaw: 0.8, lift: -0.3 + (flap(p) > 0 ? 0.45 : 0.62) * flap(p), roll: 0.6, hand: 0.05 + 0.32 * flap(p - 0.16) }),
 };
 
 /**
@@ -604,8 +605,9 @@ function moveLand(root) {
   // MRK-200: před dosednutím se trup napřímí (brzdí tělem), křídla se roztáhnou dopředu proti směru letu, přední tlapy
   // se vysunou vpřed k zemi; při dopadu se trup propadne a pruží zpět, hlava a ocas se setrvačností dohoupnou
   return transition(root, "Move_Land", 0.7, FLY, IDLE, (p) => smooth(p / 0.62), {
-    lift: (p) => 0.06 * win(p, 0, 0.4) - 0.05 * win(p, 0.45, 0.88, 0.22) + 0.014 * win(p, 0.8, 1, 0.4),
-    body: (p) => [-0.22 * win(p, 0.05, 0.5) + 0.08 * win(p, 0.45, 0.9, 0.25), 0, 0],
+    lift: (p) => 0.06 * win(p, 0, 0.4) - 0.05 * win(p, 0.45, 0.88, 0.22) + 0.014 * win(p, 0.8, 1, 0.4) - 0.012 * wiggle(p, 0.6, 1, 1.5),
+    // po dopadu se hrudník setrvačností zhoupne dopředu a zpět (tlumeně)
+    body: (p) => [-0.22 * win(p, 0.05, 0.5) + 0.08 * win(p, 0.45, 0.9, 0.25) + 0.05 * wiggle(p, 0.55, 1, 1.5), 0, 0],
     arms: (p) => -0.75 * win(p, 0.08, 0.6),
     neck: (p) => [0.12 * win(p, 0.05, 0.45) + 0.14 * win(p, 0.45, 0.85, 0.3), 0, 0],
     head: (p) => [-0.1 * win(p, 0.5, 0.95, 0.3), 0, 0],

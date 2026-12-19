@@ -138,6 +138,7 @@ async function build(renderer) {
     return n;
   };
   const head = node("Head");
+  const tailBase = ["Tail_01", "Tail_02", "Tail_03"].map((n) => root.getObjectByName(n)).filter(Boolean); // MRK-200
   const eyes = ["L", "R"].map((s) => ({
     eye: node(`Eye_${s}`),
     open: node(`Eye_${s}_Open`),
@@ -262,7 +263,7 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, eyes, reactorLight, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -330,6 +331,9 @@ async function start() {
   let roaming = false; // MRK-188: drak právě jde / letí (okno posouvá agent), výraz mění jen oči a světla
   let yawTarget = s.pivot.rotation.y; // natočení podle směru cesty
   let bankTarget = 0; // MRK-200: náklon do směru letu
+  let tailSwing = 0; // MRK-200: opoždění ocasu při otočení
+  const tailQ = new THREE.Quaternion();
+  const Y_AXIS = new THREE.Vector3(0, 1, 0);
   const all = () => [...Object.values(s.actions), ...s.variants, ...Object.values(s.special).filter(Boolean), ...Object.values(s.moves).filter(Boolean)];
   const isMove = (a) => Object.values(s.moves).includes(a);
   const scheduleVariant = (t, extra = 0) => {
@@ -516,7 +520,12 @@ async function start() {
     s.mixer.timeScale = mood === "idle" && !once && !roaming ? lifeSpeed(life) : 1;
     s.mixer.update(dt);
     // MRK-188: otočení podle směru cesty (plynule, ~0,3 s)
+    const yawBefore = s.pivot.rotation.y;
     s.pivot.rotation.y += (yawTarget - s.pivot.rotation.y) * (force ? 1 : 1 - Math.exp(-dt * 8));
+    // MRK-200: ocas se při otočení setrvačností opozdí za tělem a pak dorovná (klip stopy ocasu přepíše každý snímek)
+    const yawVel = dt > 0 ? (s.pivot.rotation.y - yawBefore) / dt : 0;
+    tailSwing += (Math.max(-0.5, Math.min(0.5, -0.22 * yawVel)) - tailSwing) * (force ? 1 : 1 - Math.exp(-dt * 3));
+    if (Math.abs(tailSwing) > 1e-3) for (const n of s.tailBase) n.quaternion.multiply(tailQ.setFromAxisAngle(Y_AXIS, tailSwing / s.tailBase.length));
     s.pivot.rotation.z += (bankTarget - s.pivot.rotation.z) * (force ? 1 : 1 - Math.exp(-dt * 4));
 
     // světla podle výrazu: plynulý přechod barvy, ve spánku tlumené, při přemýšlení pulz
