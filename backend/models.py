@@ -203,6 +203,11 @@ class Goal(Base):
 
 class Memory(Base):
     __tablename__ = "memories"
+    __table_args__ = (
+        # MRK-111: statuses.MEMORY_STATUSES / MEMORY_SOURCES
+        CheckConstraint("status IN ('considered', 'confirmed', 'cancelled', 'superseded')", name="ck_memories_status"),
+        CheckConstraint("source IS NULL OR source IN ('chat', 'manual', 'import')", name="ck_memories_source"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
 
@@ -219,6 +224,11 @@ class Memory(Base):
     expires_at = Column(DateTime, nullable=True)
     supersedes_id = Column(Integer, ForeignKey("memories.id", name="fk_memories_supersedes_id", ondelete="SET NULL"),
                            nullable=True)
+    # MRK-111: stav platnosti (statuses.MEMORY_STATUSES) a zdroj (statuses.MEMORY_SOURCES, NULL = před MRK-111);
+    # source_at = kdy vzpomínka ze zdroje vznikla (naive UTC; NULL = použij created_at)
+    status = Column(String(20), nullable=False, default="confirmed", server_default="confirmed")
+    source = Column(String(20), nullable=True)
+    source_at = Column(DateTime, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(

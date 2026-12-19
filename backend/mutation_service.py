@@ -32,6 +32,8 @@ from time_utils import to_local, utc_now
 from text_utils import clip, fold_text, format_num_cz
 
 ACTION_UPDATE, ACTION_DELETE, ACTION_COMPLETE = "update", "delete", "complete"
+# MRK-111: „X nahrazuje Y“ – jen paměť; nová vzpomínka (changes = její obsah) + stará `superseded` (memory_service)
+ACTION_SUPERSEDE = "supersede"
 MAX_BATCH = 20
 MAX_CANDIDATES = 5
 MAX_SCAN = 2000  # kolik nejnovějších řádků se prohledává textovým filtrem
@@ -244,6 +246,12 @@ def _memory_desc(m: Memory) -> str:
     return f"[{m.area}/{m.category}] {_short(m.content, 70)}"
 
 
+def _memory_valid(m: Memory) -> bool:
+    """AI mění jen aktivní vzpomínky, které nejsou zrušené ani nahrazené (MRK-111)."""
+    from memory_service import is_usable
+    return is_usable(m)
+
+
 def _fmt_money(v) -> str:
     return f"{_num(v)} Kč"
 
@@ -345,13 +353,13 @@ ENTITIES: dict[str, EntityDef] = {
                 "preference", "decision", "context", "routine", "constraint", "plan")),
             "area": FieldDef("area", "Oblast", _v_str(required=True, max_len=50)),
         },
-        actions=frozenset({ACTION_UPDATE, ACTION_DELETE}),
+        actions=frozenset({ACTION_UPDATE, ACTION_DELETE, ACTION_SUPERSEDE}),
         text_of=lambda m: m.content or "",
         describe=_memory_desc,
         type_of=lambda m: m.area or "",
         order_key=lambda m: (m.updated_at or m.created_at or datetime.min, m.id),
-        base_filter=lambda m: bool(m.active),
-        snapshot_attrs=("area", "category", "content", "importance", "active"),
+        base_filter=_memory_valid,
+        snapshot_attrs=("area", "category", "content", "importance", "active", "status", "expires_at"),
     ),
 }
 
@@ -359,6 +367,7 @@ _ACTION_TITLES = {
     ACTION_UPDATE: "Upravit",
     ACTION_DELETE: "Smazat",
     ACTION_COMPLETE: "Označit jako hotové",
+    ACTION_SUPERSEDE: "Nahradit",
 }
 
 
@@ -468,7 +477,10 @@ def _find_targets(db: Session, entity: EntityDef, action: str, target: dict) -> 
 
 
 def _parse_changes(entity: EntityDef, action: str, changes) -> dict:
-    if action != ACTION_UPDATE:
+    if action == ACTION_SUPERSEDE:
+        if not isinstance(changes, dict) or not str(changes.get("content") or "").strip():
+            raise MutationRefused("invalid_changes", "Nahrazení potřebuje changes.content – text nové vzpomínky.")
+    elif action != ACTION_UPDATE:
         return dict(entity.complete_changes) if action == ACTION_COMPLETE else {}
     if not isinstance(changes, dict) or not changes:
         raise MutationRefused("invalid_changes", "Úprava potřebuje changes s novými hodnotami.")
@@ -520,6 +532,8 @@ def _warnings(entity: EntityDef, action: str, objs: list, changes: dict) -> list
             notes.append("Progres ručního cíle se nastaví na 100 %.")
     if entity.name == "memory" and action == ACTION_DELETE:
         notes.append("Paměť se deaktivuje (jako v aplikaci), obsah zůstane uložen.")
+    if entity.name == "memory" and action == ACTION_SUPERSEDE:
+        notes.append("Vznikne nová vzpomínka a původní se označí jako nahrazená – Jarvis ji přestane používat.")
     return notes
 
 
@@ -534,7 +548,7 @@ def resolve_mutation(db: Session, entity: str, action: str, target: dict, change
         raise MutationRefused(
             "unsupported_action", f"{ent.label}: podporované akce {sorted(ent.actions)}",
         )
-    if action != ACTION_UPDATE and changes:
+    if action not in (ACTION_UPDATE, ACTION_SUPERSEDE) and changes:
         # Mazání/dokončení nemá nové hodnoty – nejasný záměr se raději nevykoná.
         raise MutationRefused("invalid_changes", f"Akce '{action}' nepřijímá changes; pro úpravu použij update.")
 
@@ -628,6 +642,17 @@ def _apply_one(db: Session, ent: EntityDef, action: str, obj, changes: dict, use
     effects: dict = {}
     label = ent.describe(obj)
     old_values = {k: _plain(getattr(obj, ent.fields[k].attr)) for k in changes if k in ent.fields}
+
+    if action == ACTION_SUPERSEDE:
+        import memory_service
+        try:
+            new = memory_service.supersede(
+                db, obj, content=changes["content"], area=changes.get("area"), category=changes.get("category"),
+                importance=changes.get("importance"), user_context=user_context)
+        except memory_service.MemoryError as exc:
+            raise StaleTarget(str(exc)) from None
+        db.flush()
+        return {"new_id": new.id, "new_snapshot": _snapshot(ent, new)}
 
     if action == ACTION_DELETE:
         delta = {attr: {"old": _plain(getattr(obj, attr, None)), "new": None} for attr in ent.snapshot_attrs}
@@ -731,7 +756,7 @@ UNDO_SUPPORTED = frozenset({
     ("school_exam", ACTION_UPDATE), ("school_exam", ACTION_DELETE),
     ("goal", ACTION_UPDATE), ("goal", ACTION_COMPLETE),
     ("wot_grind", ACTION_UPDATE), ("wot_grind", ACTION_DELETE),
-    ("memory", ACTION_UPDATE), ("memory", ACTION_DELETE),
+    ("memory", ACTION_UPDATE), ("memory", ACTION_DELETE), ("memory", ACTION_SUPERSEDE),
 })
 UNDO_UNSUPPORTED_REASONS = {
     ("goal", ACTION_DELETE): "smazání cíle smaže i jeho historii progresu, tu nelze obnovit",
@@ -785,6 +810,8 @@ def _undo_item(db: Session, ent: EntityDef, action: str, item: dict, *, apply: b
     """
     model = ent.model
     obj = db.get(model, int(item["id"]))
+    if action == ACTION_SUPERSEDE:
+        return _undo_supersede(db, ent, obj, item, apply=apply)
     hard_delete = action == ACTION_DELETE and ent.name != "memory"
     if hard_delete:
         if obj is not None:
@@ -835,6 +862,34 @@ def _undo_item(db: Session, ent: EntityDef, action: str, item: dict, *, apply: b
         diff.append({"label": "Příjem z práce", "old": _fmt_money(linked["after"]), "new": _fmt_money(linked["before"])})
         if apply:
             tx.amount = float(linked["before"])
+    return diff
+
+
+def _undo_supersede(db: Session, ent: EntityDef, old, item: dict, *, apply: bool) -> list[dict]:
+    """MRK-111: vrácení nahrazení – nová vzpomínka se smaže a původní dostane zpět svůj stav.
+
+    Jen když se od nahrazení nic nezměnilo: původní vzpomínka = snímek PO, nová = snímek při vzniku (a nic ji
+    mezitím nenahradilo)."""
+    if old is None:
+        raise StaleTarget(f"{ent.label} (id {item['id']}) mezitím zmizel – nic jsem nevrátil.")
+    if _snapshot(ent, old) != item.get("after"):
+        raise StaleTarget(f"{ent.label} (id {item['id']}) se od nahrazení upravil – nic jsem nevrátil.")
+    new = db.get(Memory, int(item.get("new_id") or 0))
+    if new is None or new.supersedes_id != old.id or _snapshot(ent, new) != item.get("new_snapshot"):
+        raise StaleTarget("Nová vzpomínka se od nahrazení změnila nebo zmizela – nic jsem nevrátil.")
+    if db.query(Memory.id).filter(Memory.supersedes_id == new.id).first() is not None:
+        raise StaleTarget("Novou vzpomínku už nahradila další – nic jsem nevrátil.")
+    previous = (item.get("before") or {}).get("status") or "confirmed"
+    diff = [{"label": "Stav", "old": "nahrazeno", "new": previous},
+            {"label": "Nová vzpomínka", "old": _short(new.content, 80), "new": "smazána"}]
+    if apply:
+        from domain_events import append_domain_event
+        old.status = previous
+        append_domain_event(
+            db, event_type="system.memory.status_changed", aggregate_type="memory", aggregate_id=old.id,
+            payload={"memory_id": old.id, "status": previous, "previous_status": "superseded"})
+        db.delete(new)
+        db.flush()
     return diff
 
 
