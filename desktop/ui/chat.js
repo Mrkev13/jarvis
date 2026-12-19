@@ -11,6 +11,34 @@ export function entries(messages, actions, waiting) {
   return out;
 }
 
+/** Chyba z agenta: `{text, unsure}` (unsure = Hub mohl zápis provést, jen odpověď se ztratila). */
+export function errorOf(e) {
+  if (e && typeof e === "object" && typeof e.text === "string") return { text: e.text, unsure: !!e.unsure };
+  return { text: String(e), unsure: false };
+}
+
+/** Je poslední uživatelská zpráva v historii z Hubu právě tahle? (ověření po ztracené odpovědi) */
+export function lastUserIs(messages, text) {
+  const users = (messages || []).filter((m) => m && m.role === "user");
+  return users.length > 0 && String(users[users.length - 1].content || "").trim() === text.trim();
+}
+
+/**
+ * Co říct po ztracené odpovědi na odeslání, podle historie načtené z Hubu (`view` = null, když ani načtení nešlo).
+ * Nikdy netvrdí „neodeslalo se“ bez důkazu: zpráva v historii = dorazila; bez historie = nevíme.
+ */
+export function afterLostSend(view, text) {
+  if (!view) {
+    return { arrived: null, keepText: true,
+      text: "Hub neodpověděl – nevím, jestli zpráva dorazila. Než ji pošleš znovu, podívej se do Hubu." };
+  }
+  if (lastUserIs(view.messages, text)) {
+    return { arrived: true, keepText: false,
+      text: "Zpráva dorazila, jen se ztratila odpověď. Historie je načtená z Hubu (případný návrh změny najdeš tam)." };
+  }
+  return { arrived: false, keepText: true, text: "Hub neodpověděl a zpráva v historii není – můžeš ji poslat znovu." };
+}
+
 /** Enter odešle, Shift+Enter dělá nový řádek (a během psaní IME nic). */
 export const sendsOnKey = (e) => e.key === "Enter" && !e.shiftKey && !e.isComposing;
 
@@ -62,9 +90,12 @@ function mount() {
         if (r.ok || cmd === "chat_reject") state.actions = state.actions.filter((x) => x.id !== a.id);
         else for (const b of buttons.querySelectorAll("button")) b.disabled = false;
       } catch (e) {
-        result.textContent = String(e);
+        const err = errorOf(e);
+        result.textContent = err.text;
         result.className = "result bad";
-        for (const b of buttons.querySelectorAll("button")) b.disabled = false;
+        // neurčitý výsledek: změna už mohla proběhnout – žádné opakování odsud, stav ukáže Hub
+        if (err.unsure) state.actions = state.actions.filter((x) => x.id !== a.id);
+        else for (const b of buttons.querySelectorAll("button")) b.disabled = false;
       }
       result.hidden = false;
     };
@@ -118,7 +149,7 @@ function mount() {
       showError("");
     } catch (e) {
       title.textContent = "bez spojení";
-      showError(String(e));
+      showError(errorOf(e).text);
     }
     render();
   };
@@ -137,10 +168,25 @@ function mount() {
       state.messages = [...state.messages, { role: "assistant", content: r.answer }];
       state.actions = [...state.actions, ...(r.actions || [])];
       showError(r.ok ? "" : "Jarvis teď neodpověděl – zkus to za chvíli.");
-    } catch (err) {
-      // nic se neodeslalo: zpráva zůstane v políčku
+    } catch (e) {
+      const err = errorOf(e);
       state.messages = state.messages.slice(0, -1);
-      showError(String(err));
+      if (!err.unsure) {
+        // jisté odmítnutí před zápisem: nic se neodeslalo, zpráva zůstane v políčku
+        showError(err.text);
+      } else {
+        // odpověď se ztratila, zpráva ale mohla být uložená (Hub ji ukládá před AI) – ověřit z historie
+        let view = null;
+        try {
+          view = await invoke("chat_load", { conversationId: state.conversationId });
+        } catch {
+          view = null;
+        }
+        const r = afterLostSend(view, text);
+        if (view && r.arrived) apply(view);
+        if (!r.keepText) input.value = "";
+        showError(r.text);
+      }
     }
     state.waiting = false;
     render();
@@ -158,7 +204,7 @@ function mount() {
       state.actions = [];
       showError("");
     } catch (e) {
-      showError(String(e));
+      showError(errorOf(e).text);
     }
     render();
     input.focus();

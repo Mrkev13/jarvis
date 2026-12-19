@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use agent_core::chat::{self, ActionResult, ChatApi, ChatReply, ChatView};
+use agent_core::chat::{self, ActionResult, ChatApi, ChatError, ChatReply, ChatView, Op};
 use agent_core::client::{ApiError, HttpHub};
 use tauri::{AppHandle, LogicalPosition, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -24,16 +24,18 @@ fn now_unix() -> u64 {
 }
 
 /// Spojení s Hubem jako hlavní smyčka agenta (adresa z nastavení, token ze Správce pověření).
-fn hub(shared: &Shared) -> Result<HttpHub, String> {
+fn hub(shared: &Shared) -> Result<HttpHub, ChatError> {
     let url = lock(&shared.config).hub_url.clone();
     match load_token() {
         Some(token) if !url.is_empty() => Ok(HttpHub::new(&url, &token)),
-        _ => Err("PC není spárované s Hubem.".into()),
+        _ => Err(ChatError::refused(
+            "PC není spárované s Hubem – nic se neodeslalo.",
+        )),
     }
 }
 
-/// Blokující volání Hubu mimo hlavní vlákno; chyba česky pro okno chatu.
-async fn call<T, F>(shared: &Shared, f: F) -> Result<T, String>
+/// Blokující volání Hubu mimo hlavní vlákno; chyba česky pro okno chatu podle operace (`chat::chat_error`).
+async fn call<T, F>(shared: &Shared, op: Op, f: F) -> Result<T, ChatError>
 where
     T: Send + 'static,
     F: FnOnce(&HttpHub) -> Result<T, ApiError> + Send + 'static,
@@ -41,8 +43,8 @@ where
     let hub = hub(shared)?;
     tauri::async_runtime::spawn_blocking(move || f(&hub))
         .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| chat::error_text(&e))
+        .unwrap_or_else(|e| Err(ApiError::Network(e.to_string())))
+        .map_err(|e| chat::chat_error(op, &e))
 }
 
 /// Otevře (nebo vytáhne) okno chatu vedle draka – vlevo, když je vpravo málo místa.
@@ -103,13 +105,13 @@ pub fn place(dragon: (f64, f64, f64, f64), area: (f64, f64, f64, f64)) -> (f64, 
 pub async fn chat_load(
     shared: State<'_, Arc<Shared>>,
     conversation_id: Option<i64>,
-) -> Result<ChatView, String> {
-    call(&shared, move |h| h.chat_view(conversation_id)).await
+) -> Result<ChatView, ChatError> {
+    call(&shared, Op::Load, move |h| h.chat_view(conversation_id)).await
 }
 
 #[tauri::command]
-pub async fn chat_new(shared: State<'_, Arc<Shared>>) -> Result<ChatView, String> {
-    call(&shared, |h| h.chat_new()).await
+pub async fn chat_new(shared: State<'_, Arc<Shared>>) -> Result<ChatView, ChatError> {
+    call(&shared, Op::New, |h| h.chat_new()).await
 }
 
 /// Zpráva Jarvisovi. Během čekání drak přemýšlí, po odpovědi se zaraduje.
@@ -118,10 +120,13 @@ pub async fn chat_send(
     shared: State<'_, Arc<Shared>>,
     conversation_id: Option<i64>,
     message: String,
-) -> Result<ChatReply, String> {
-    let text = chat::clean_message(&message)?;
+) -> Result<ChatReply, ChatError> {
+    let text = chat::clean_message(&message).map_err(ChatError::refused)?;
     lock(&shared.state).chat_waiting += 1;
-    let reply = call(&shared, move |h| h.chat_send(conversation_id, &text)).await;
+    let reply = call(&shared, Op::Send, move |h| {
+        h.chat_send(conversation_id, &text)
+    })
+    .await;
     let mut st = lock(&shared.state);
     st.chat_waiting = st.chat_waiting.saturating_sub(1);
     if reply.as_ref().is_ok_and(|r| r.ok) {
@@ -135,16 +140,16 @@ pub async fn chat_send(
 pub async fn chat_confirm(
     shared: State<'_, Arc<Shared>>,
     action_id: String,
-) -> Result<ActionResult, String> {
-    call(&shared, move |h| h.chat_confirm(&action_id)).await
+) -> Result<ActionResult, ChatError> {
+    call(&shared, Op::Confirm, move |h| h.chat_confirm(&action_id)).await
 }
 
 #[tauri::command]
 pub async fn chat_reject(
     shared: State<'_, Arc<Shared>>,
     action_id: String,
-) -> Result<ActionResult, String> {
-    call(&shared, move |h| h.chat_reject(&action_id)).await
+) -> Result<ActionResult, ChatError> {
+    call(&shared, Op::Reject, move |h| h.chat_reject(&action_id)).await
 }
 
 #[cfg(test)]
