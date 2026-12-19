@@ -4,6 +4,7 @@ Agent Jarvise na Windows PC: spustí aplikaci, vypne / uspí / zamkne PC (i s č
 replaye. Tenhle dokument popisuje backendový základ (MRK-155): párování, token zařízení, stav a frontu příkazů.
 Aplikace pro Windows je MRK-156, stránka Počítač a Jarvis MRK-157, replaye MRK-158 (níže), postavička MRK-17,
 ranní pozdrav MRK-163.
+Analýza obrazovky na vyžádání (Vision) je zatím jen návrh: [vision-spike.md](vision-spike.md) (MRK-190).
 
 ## Principy bezpečnosti
 
