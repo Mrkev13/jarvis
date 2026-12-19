@@ -67,6 +67,9 @@ const DODGE_OVERLAP: f64 = 0.15;
 const DODGE_WALK: f64 = 420.0;
 /// MRK-196: posezení na sousedním monitoru (s)
 const CROSS_REST: (f64, f64) = (20.0, 60.0);
+/// MRK-196: jak dlouho musí okno stát na místě mimo připojené plochy, než ho drak zachrání (s). Ruční přetažení
+/// mezi monitory nebo přes okraj plochy se hýbe, odpojený monitor ne.
+pub const RESCUE_SETTLE: f64 = 1.5;
 
 /// Pravoúhelník ve fyzických pixelech obrazovky.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -799,6 +802,9 @@ pub struct RoamInput {
     /// MRK-197: okno, se kterým uživatel právě pracuje. Aplikace ho dodá jen se zapnutým uhýbáním, když je
     /// uživatel aktivní a kurzor není na drakovi (přiblížení myši / pohlazení nikdy nevyvolá útěk).
     pub obstacle: Option<Rect>,
+    /// MRK-197: smí si drak sednout na okno (volba „sedat na okna“)? Seznam oken (`windows`) chodí i bez ní –
+    /// slouží i k tomu, aby drak při uhýbání a dalších cestách nezakryl ovládání jiného okna.
+    pub seats: bool,
 }
 
 /// Výsledek kroku: posunout okno a/nebo změnit klip modelu.
@@ -841,6 +847,8 @@ pub struct Roamer {
     /// MRK-197: od kdy drak zakrývá okno, se kterým uživatel pracuje, a kdy naposledy uhnul
     blocking_since: Option<f64>,
     last_dodge: Option<f64>,
+    /// MRK-196: poslední pozice okna, jak ji drak viděl, a od kdy se nehýbe (záchrana jen u stojícího okna)
+    still_at: Option<((i32, i32), f64)>,
 }
 
 impl Roamer {
@@ -858,6 +866,7 @@ impl Roamer {
             last_curious: None,
             last_tired: None,
             event_seen: None,
+            still_at: None,
             event_pending: None,
             last_scale: None,
             blocking_since: None,
@@ -1032,9 +1041,15 @@ impl Roamer {
     }
 
     /// MRK-195: chce teď seznam oken? Jen když je čas vyrazit – aplikace okna neprochází průběžně.
+    ///
+    /// MRK-197: i když drak zakrývá okno, se kterým uživatel pracuje (`blocking_since`) – uhnutí přijde nejdřív po
+    /// `DODGE_DELAY`, takže v kroku, kdy uhýbá, už seznam má a nezakryje ovládání jiného okna.
     pub fn wants_windows(&self, now: f64) -> bool {
         self.trip.is_none()
-            && (self.boredom_due(now) || self.curiosity_due(now) || self.event_due(now))
+            && (self.blocking_since.is_some()
+                || self.boredom_due(now)
+                || self.curiosity_due(now)
+                || self.event_due(now))
     }
 
     /// MRK-195: okno, jehož polohu má aplikace v každém kroku dodat (`RoamInput::seat_rect`).
@@ -1087,7 +1102,8 @@ impl Roamer {
         inp: &RoamInput,
         only: Option<u64>,
     ) -> Option<Trip> {
-        if inp.windows.is_empty()
+        if !inp.seats
+            || inp.windows.is_empty()
             || (only.is_none() && self.rng.unit() >= window_chance(&inp.personality))
         {
             return None;
@@ -1208,8 +1224,21 @@ impl Roamer {
         }
 
         // MRK-196: okno zůstalo na odpojeném monitoru (nebo ho změna rozlišení vystrčila mimo plochu) → zpět na
-        // bezpečné místo, i když drak teď nesmí sám vyrazit
-        if inp.visible && !desk::on_desk(inp.pos, g, &inp.monitors) {
+        // bezpečné místo, i když drak teď nesmí sám vyrazit. Okno přes dva připojené monitory je v pořádku
+        // (`covered` = celé na sjednocení ploch) a záchrana čeká, až okno chvíli stojí: ruční přetažení přes
+        // hranici nebo okraj se hýbe a drak se uživateli nevytrhne z ruky.
+        let since = match self.still_at {
+            Some((p, t)) if p == inp.pos => t,
+            _ => {
+                self.still_at = Some((inp.pos, inp.now));
+                inp.now
+            }
+        };
+        if inp.visible
+            && !inp.monitors.is_empty()
+            && !desk::covered(inp.pos, g, &inp.monitors)
+            && inp.now - since >= RESCUE_SETTLE
+        {
             let home = self.go_home(inp.perch, g, &inp.monitors);
             if home != inp.pos {
                 return RoamStep::Stop {
@@ -1305,6 +1334,7 @@ mod tests {
             monitors: Vec::new(),
             avoid: None,
             obstacle: None,
+            seats: true,
         }
     }
 
@@ -2301,17 +2331,54 @@ mod tests {
         inp.may_start = false; // i když teď nesmí sám vyrazit
         assert_eq!(
             r.step(&inp),
+            RoamStep::Still,
+            "nejdřív chvíli počká, jestli to není přetahování"
+        );
+        inp.now = RESCUE_SETTLE;
+        assert_eq!(
+            r.step(&inp),
             RoamStep::Stop {
                 pos: (1920 - 170, 782),
                 grabbed: false
             }
         );
         // bidýlko z odpojeného monitoru neblokuje další výlety: start je tam, kde drak opravdu je
-        let mut inp = input(1.0, (1750, 782));
+        let mut inp = input(RESCUE_SETTLE + 1.0, (1750, 782));
         inp.perch = Some(perch);
         inp.monitors = only.to_vec();
         r.trip_now();
         assert!(matches!(r.step(&inp), RoamStep::Move(_)));
+    }
+
+    #[test]
+    fn manual_drag_across_monitor_border_is_not_a_rescue() {
+        // Codex P2 (#215): okno přes hranici dvou připojených monitorů (stejné DPI) není „mimo plochu“
+        let ms = [mon(0, 0, 1920, 1032, 1.0), mon(1920, 0, 1920, 1032, 1.0)];
+        let mut r = Roamer::new(5);
+        for (i, x) in [1700, 1780, 1850, 1850, 1850].into_iter().enumerate() {
+            let mut inp = input(i as f64, (x, 400));
+            inp.perch = Some((1700, 782));
+            inp.monitors = ms.to_vec();
+            inp.may_start = false;
+            assert!(
+                !matches!(r.step(&inp), RoamStep::Stop { grabbed: false, .. }),
+                "krok {i}: drak se nevrací na bidýlko"
+            );
+        }
+        // přes okraj plochy (mimo všechny monitory): dokud se hýbe, nic; až stojí, záchrana
+        let mut r = Roamer::new(6);
+        let mut out = input(0.0, (3800, 400));
+        out.monitors = ms.to_vec();
+        out.may_start = false;
+        assert_eq!(r.step(&out), RoamStep::Still);
+        out.pos = (3820, 400);
+        out.now = 1.0;
+        assert_eq!(r.step(&out), RoamStep::Still, "pořád se táhne");
+        out.now = 1.0 + RESCUE_SETTLE;
+        assert!(matches!(
+            r.step(&out),
+            RoamStep::Stop { grabbed: false, .. }
+        ));
     }
 
     #[test]
@@ -2430,6 +2497,51 @@ mod tests {
             "těsně vedle okna: {end:?}"
         );
         assert!(!blocks(end, &geo(), work_window()));
+    }
+
+    #[test]
+    fn dodge_gets_window_list_like_the_app_loop_and_spares_other_controls() {
+        // Codex P2 (#216): aplikace dodá seznam oken, jen když o něj řadič řekne (wants_windows) – uhnutí ho
+        // potřebuje, aby nezakrylo ovládání dalšího okna
+        let perch = geo().default_perch();
+        let other = win(2, 1300, 800, 200, 232);
+        let all = vec![other];
+        let mut r = Roamer::new(5);
+        assert!(!r.wants_windows(0.0), "bez překážky seznam netřeba");
+        let mut pos = perch;
+        let mut t = 0.0;
+        let end = loop {
+            let mut inp = blocked_input(t, pos);
+            inp.perch = Some(perch);
+            inp.seats = false; // sezení na oknech vypnuté – na uhnutí nemá vliv
+            if r.wants_windows(t) {
+                inp.windows = all.clone();
+            }
+            match r.step(&inp) {
+                RoamStep::Move(f) => pos = f.pos,
+                RoamStep::Stop { pos, .. } => break pos,
+                RoamStep::Still => assert!(t < 30.0, "uhnutí nepřišlo"),
+            }
+            t += 1.0 / 30.0;
+        };
+        assert!(!blocks(end, &geo(), work_window()));
+        assert!(
+            !covers_controls(end, &geo(), &all),
+            "nezakryje ovládání okna vedle: {end:?}"
+        );
+    }
+
+    #[test]
+    fn window_list_without_seat_option_never_seats() {
+        let perch = geo().default_perch();
+        let mut r = Roamer::new(1);
+        let mut inp = input(0.0, perch);
+        inp.windows = vec![win(1, 400, 500, 800, 400)];
+        inp.personality.curiosity = 100;
+        inp.seats = false;
+        assert!((0..50).all(|_| r.plan_window(perch, &inp, Some(1)).is_none()));
+        inp.seats = true;
+        assert!(r.plan_window(perch, &inp, Some(1)).is_some());
     }
 
     #[test]

@@ -771,6 +771,16 @@ test("výkon: režim plynulý drží dosavadní limit snímků, úsporný kresl�
   assert.equal(behavior.pixelRatio(undefined, "smooth"), 1);
 });
 
+test("výkon: FPS počítá všechna vykreslení, i snímky pro masku klikání (MRK-205, Codex P2)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  // čítač three.js roste v každém renderer.render – i v obsluze jarvis-alpha-request mimo hlavní smyčku
+  assert.match(js, /renderer\.info\.render\.frame/);
+  assert.doesNotMatch(js, /drawn\+\+/, "ruční čítač jen v draw() přehlížel snímky masky");
+  const renders = js.match(/renderer\.render\(/g) || [];
+  assert.ok(renders.length >= 2, "hlavní smyčka i snímek pro masku");
+});
+
 test("výkon: volby velikosti a režimu v okně nastavení souhlasí s agentem (MRK-205)", async () => {
   const { readFile } = await import("node:fs/promises");
   const rs = await readFile(new URL("../../agent-core/src/look.rs", import.meta.url), "utf8");
