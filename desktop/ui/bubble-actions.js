@@ -1,6 +1,6 @@
 // MRK-203: tlačítka v bublině draka – „Hotovo“ a „Odložit“ (po kliknutí volby odložení z Hubu).
-// Agent posílá v mascot_state jen `actions = {done, snooze: [{id, label}]}`; položku (ref) drží u sebe, takže okno
-// pošle jen akci a id volby (notice_action). Zápis i audit dělá Hub, výsledek řekne drak v bublině.
+// Agent posílá v mascot_state jen `actions = {notice, done, snooze: [{id, label}]}`; položku (ref) drží u sebe, takže
+// okno pošle jen identitu bubliny, akci a id volby (notice_action). Zápis i audit dělá Hub, výsledek řekne drak v bublině.
 
 /** Co ukázat: hlavní řádek (Hotovo / Odložit), nebo rozbalené volby odložení. Čistá funkce pro testy. */
 export function buttonsFor(actions, expanded) {
@@ -45,7 +45,8 @@ function mount() {
         }
         busy = true;
         draw();
-        tauri.core.invoke("notice_action", { action: b.action, option: b.option })
+        // identita bubliny: agent odmítne kliknutí, pokud se bublina mezitím vyměnila (Codex review #218)
+        tauri.core.invoke("notice_action", { notice: current?.notice ?? "", action: b.action, option: b.option })
           .catch(() => {})
           .finally(() => {
             busy = false;
