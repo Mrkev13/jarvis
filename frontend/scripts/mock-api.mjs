@@ -1577,6 +1577,26 @@ createServer(async (req, res) => {
         last_success_at: new Date(Date.now() - 6 * 3600e3).toISOString(), age_seconds: 21600, max_age_seconds: 93600 },
     });
   }
+  // MRK-85: Systém → Diagnostika (tvar backend/diagnostics.py – jen čísla)
+  if (url.pathname === "/system/diagnostics" && req.method === "GET") {
+    const monday = (i) => { const d = new Date(Date.UTC(2026, 11, 14) - i * 7 * 86400e3); return d.toISOString().slice(0, 10); };
+    const areas = [{ school: 14, work: 9, finance: 6, goals: 3, ai: 2 }, { school: 8, reminders: 5 }, {}, { work: 21, memory: 1 },
+      { school: 2 }, {}, { goals: 4, wot: 7 }, { mff: 1 }];
+    return respond(200, {
+      checked_at: new Date().toISOString(),
+      health: { status: "healthy", database: { status: "reachable" }, migrations: { status: "current" }, scheduler: { status: "running" } },
+      backups: [
+        { started_at: new Date(Date.now() - 6 * 3600e3).toISOString(), status: "success", size_bytes: 52_428_800, duration_seconds: 14.2 },
+        { started_at: new Date(Date.now() - 30 * 3600e3).toISOString(), status: "failed", size_bytes: null, duration_seconds: 2.1 },
+        { started_at: new Date(Date.now() - 54 * 3600e3).toISOString(), status: "success", size_bytes: 51_200_000, duration_seconds: 13.8 },
+      ],
+      activity: { weeks: areas.map((a, i) => ({ week: `2026-W${String(51 - i).padStart(2, "0")}`, start: monday(i),
+        total: Object.values(a).reduce((x, y) => x + y, 0), areas: a })) },
+      notifications: { open_ops_alerts: 1 },
+      ai: { day: { requests: 23, llm_calls: 41, errors: 1, rate_limited: 0, tokens: 182400, latency_avg_ms: 1840, latency_p95_ms: 4200 },
+        week: { requests: 118, llm_calls: 205, errors: 3, rate_limited: 2, tokens: 951000, latency_avg_ms: 1710, latency_p95_ms: 3900 } },
+    }, 150);
+  }
   if (url.pathname === "/__mock/devices/reset") { devicesState = devicesInitial(); return respond(200, { ok: true }); }
   if (url.pathname === "/__mock/devices/offline") { devicesState.devices[0].offline = true; return respond(200, { ok: true }); }
   {

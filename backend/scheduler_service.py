@@ -84,6 +84,16 @@ def _run_hourly_job() -> None:
         except Exception:
             print("[scheduler] off-site step failed")
         try:
+            # MRK-85: retence metrik AI chatu (30 dní)
+            from ai_metrics import prune as prune_ai_metrics
+            removed = prune_ai_metrics(db)
+            db.commit()
+            if removed:
+                print(f"[scheduler] ai metrics pruned: {removed}")
+        except Exception:
+            db.rollback()
+            print("[scheduler] ai metrics prune failed")
+        try:
             # MRK-151: zastavené nasazení (stavový soubor updateru, read-only mount) → jedno oznámení na cíl
             from deploy_notice import check_updater_status
             result = check_updater_status(db)

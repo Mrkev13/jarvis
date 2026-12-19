@@ -518,7 +518,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
   const card = page.locator("[data-settings-history]");
   await card.waitFor();
   const links = await card.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-  check("nastavení: karta vede na Co se změnilo, Aktivitu a Paměť", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory"]), JSON.stringify(links));
+  check("nastavení: karta vede na Co se změnilo, Aktivitu, Paměť a Diagnostiku", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory", "/server#diagnostika"]), JSON.stringify(links));
   check("nastavení: odkazy ≥ 44 px", (await card.locator("a").evaluateAll((as) => as.every((a) => a.getBoundingClientRect().height >= 44))));
   await card.locator('a[href="/activity"]').click();
   await page.waitForURL("**/activity", { timeout: 5000 }).catch(() => undefined);
@@ -4607,7 +4607,7 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
 }
 
-// ===== 45. MRK-167: rychlé akce ze zkratek na ploše telefonu + Stav serveru =====
+// ===== 45. MRK-167: rychlé akce ze zkratek na ploše telefonu + Stav serveru (+ MRK-85 Diagnostika) =====
 {
   await fetch(`${MOCK}/__mock/devices/reset`).catch(() => undefined);
   {
@@ -4642,7 +4642,18 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`stav serveru ${label}: řádky`, (await card.locator("[data-server-row]").count()) === 5
       && /V pořádku/.test(await card.innerText().catch(() => "")) && /Poslední záloha/.test(await card.innerText().catch(() => "")));
     check(`stav serveru ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    // MRK-85: Diagnostika – jen čísla po týdnech, poslední zálohy, otevřená upozornění
+    const diag = page.locator("[data-diagnostics]");
+    await diag.locator("[data-diagnostics-week]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const diagText = await diag.innerText().catch(() => "");
+    check(`diagnostika ${label}: 8 týdnů, 3 zálohy, 1 upozornění`,
+      (await diag.locator("[data-diagnostics-week]").count()) === 8 && (await diag.locator("[data-diagnostics-backup]").count()) === 3
+      && (await diag.locator('[data-diagnostics-ops="1"]').count()) === 1, diagText.slice(0, 200));
+    check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
+      && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
+    check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
+    await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });
     check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
     await ctx.close();
   }
