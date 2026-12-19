@@ -343,13 +343,14 @@ function buildHead(head, mats) {
   // čelist (samostatně ovladatelná)
   const jaw = node("Jaw", head, [0, -0.085, 0.06]);
   const j = bucket();
-  j.graphite.push(taperTube([v3(0, 0, -0.02), v3(0, -0.025, 0.15), v3(0, -0.035, 0.28)], (t) => 0.135 - 0.07 * t, { radial: 16, segments: 10, width: 1.0, depth: 0.5 }));
-  // MRK-199: čelist kryjí tvarované pláty po stranách a pod bradou místo plochých destiček
-  const JAW = [v3(0, 0, -0.02), v3(0, -0.025, 0.15), v3(0, -0.035, 0.28)];
-  const jawR = (t) => 0.135 - 0.07 * t;
+  // MRK-199: čelist sahá až pod špičku čenichu a v klidu na něj dosedá (zavřená tlama, žádná mezera)
+  const JAW = [v3(0, 0.004, -0.02), v3(0, -0.012, 0.16), v3(0, -0.014, 0.33)];
+  const jawR = (t) => 0.135 - 0.085 * t;
+  j.graphite.push(taperTube(JAW, jawR, { radial: 16, segments: 10, width: 1.0, depth: 0.5 }));
+  // čelist kryjí tvarované pláty po stranách a pod bradou místo plochých destiček
   const jawSide = armorBand(JAW, (t) => jawR(t) + 0.01, { a0: -1.05, a1: 0.25, thick: 0.016, width: 1.0, depth: 0.5, arcSeg: 6, segments: 7 });
   j.titanium.push(jawSide, mirrorX(jawSide.clone()));
-  j.graphite.push(armorBand(JAW.slice(1).concat([v3(0, -0.04, 0.3)]), (t) => jawR(0.5 + 0.5 * t) + 0.018,
+  j.graphite.push(armorBand(JAW.slice(1).concat([v3(0, -0.016, 0.35)]), (t) => jawR(0.5 + 0.5 * t) + 0.018,
     { a0: -Math.PI / 2 - 0.45, a1: -Math.PI / 2 + 0.45, thick: 0.014, width: 1.0, depth: 0.5, arcSeg: 5, segments: 4 }));
   j.flush(jaw, mats, false);
 

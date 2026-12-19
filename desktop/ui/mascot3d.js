@@ -109,9 +109,10 @@ async function build(renderer) {
   key.position.set(3, 4, 5);
   const fill = new THREE.DirectionalLight(0xc8d6ff, 0.9);
   fill.position.set(-4, 1.5, 3);
-  const rim = new THREE.DirectionalLight(0xd8f4ff, 3.2);
+  // MRK-199: silnější protisvětla – tmavý pancíř drží obrys i na tmavé tapetě
+  const rim = new THREE.DirectionalLight(0xd8f4ff, 4.4);
   rim.position.set(-2.5, 3, -4.5);
-  const rim2 = new THREE.DirectionalLight(0xd8f4ff, 1.6);
+  const rim2 = new THREE.DirectionalLight(0xd8f4ff, 2.6);
   rim2.position.set(4, 1.5, -3);
   scene.add(key, fill, rim, rim2);
 

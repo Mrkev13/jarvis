@@ -10,6 +10,18 @@
   <p class="bubble" id="bubble" role="status" aria-live="polite" hidden></p>
   <button class="jarvis" id="jarvis" type="button" data-mood="idle" aria-label="Jarvis – otevřít Hub">
     <canvas class="model" id="jarvis3d" aria-hidden="true"></canvas>
+    <!-- MRK-199: obrys jen kolem pevné siluety (alfa ≥ 0,6) – měkký stín pod drakem a záře reaktoru ho nedostanou -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <filter id="dragon-outline" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB">
+        <feComponentTransfer in="SourceAlpha" result="solid"><feFuncA type="discrete" tableValues="0 0 0 0 0 0 1 1 1 1"/></feComponentTransfer>
+        <feMorphology in="solid" operator="dilate" radius="1" result="grow"/>
+        <feComposite in="grow" in2="solid" operator="out" result="edge"/>
+        <feGaussianBlur in="edge" stdDeviation="0.5" result="soft"/>
+        <feFlood flood-color="#c8e4ff" flood-opacity="0.5"/>
+        <feComposite in2="soft" operator="in" result="line"/>
+        <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="line"/></feMerge>
+      </filter>
+    </svg>
     <img src="jarvis-shell.svg" alt="" draggable="false">
     <svg class="eyes" viewBox="0 0 180 180" aria-hidden="true">
       <g class="m-idle m-warning"><path d="M61 84h18"/><path d="M103 84h18"/></g>
