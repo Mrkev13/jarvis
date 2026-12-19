@@ -94,6 +94,12 @@ function torsoSurface(y, dir = 1) {
 }
 
 const DROP = 0.12;
+const HIP = [0.22, 0.56, -0.24]; // kyčelní kloub (pravá strana; levá zrcadlově)
+/** MRK-200: opěrný bod každé nohy na zemi v klidové póze (světové souřadnice) – z něj chůze počítá došlap. */
+export const FEET = {
+  Arm_L: [-0.34, 0.015, 0.47], Arm_R: [0.34, 0.015, 0.47],
+  Leg_L: [-0.42, 0.005, 0.05], Leg_R: [0.42, 0.005, 0.05],
+};
 // MRK-199: tlapa – shora tvar s náznakem tří prstů (dřív kvádr), ležící na zemi; počátek = zadní střed chodidla
 const PAW = () => {
   const g = shapedPlate(smoothOutline([[-0.06, -0.09], [0.06, -0.09], [0.085, 0.0], [0.075, 0.07], [0.04, 0.1], [0.0, 0.085],
@@ -257,12 +263,14 @@ export function buildDragon() {
   for (const side of [1, -1]) buildWing(body, side, mats);
 
   // ================= Hips (stehna a zadní tlapy – stojí na zemi) =================
+  // MRK-200: každá zadní noha je vlastní uzel Leg_L/R s kloubem v kyčli (chůze); Hips zůstává jako dřív
   const hips = node("Hips", root);
-  b = bucket();
   for (const side of [1, -1]) {
     const sideDir = v3(side, 0, 0);
+    const leg = node(`Leg_${side > 0 ? "R" : "L"}`, hips, [side * HIP[0], HIP[1], HIP[2]]);
+    b = bucket();
     // tři logické segmenty: stehno (kloub v pánvi) → bérec → chodidlo; stehno je zploštělé a kryté tvarovaným plátem
-    const hip = v3(side * 0.22, 0.56, -0.24);
+    const hip = v3(side * HIP[0], HIP[1], HIP[2]);
     const knee = v3(side * 0.37, 0.36, 0.06);
     const heel = v3(side * 0.41, 0.1, -0.15);
     const thigh = [hip, v3(side * 0.33, 0.5, -0.1), knee];
@@ -280,8 +288,8 @@ export function buildDragon() {
     for (const dx of [-0.055, 0, 0.055]) {
       b.joint.push(cone(v3(side * 0.42 + dx, 0.04, 0.22), v3(dx * 0.4, -0.25, 1), 0.1, 0.022, 8));
     }
+    b.flush(leg, mats);
   }
-  b.flush(hips, mats);
 
   // trup níž (kompaktnější sed, kratší přední nohy) – tlapy výše počítají s DROP, takže stojí na zemi
   body.position.y -= DROP;
@@ -511,5 +519,8 @@ export const BASE_RIG_NODES = [
 /** MRK-199: přidané výrazy očí a zornice (jen přepínání / posun v mascot3d.js, klipy na ně nesahají). */
 export const EXPRESSION_NODES = ["L", "R"].flatMap((s) => ["Focus", "Wide", "Stern", "Pupil"].map((n) => `Eye_${s}_${n}`));
 
+/** MRK-200: zadní nohy s kloubem v kyčli (jen přidané uzly pod Hips). */
+export const LEG_NODES = ["Leg_L", "Leg_R"];
+
 /** Všechny uzly, které animace a postavička smí ovládat (kontrolováno v testu). */
-export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES];
+export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES, ...LEG_NODES];
