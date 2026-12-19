@@ -103,6 +103,16 @@ impl Geometry {
         (x.clamp(x0, x1), y.clamp(y0, y1))
     }
 
+    /// MRK-205: velikost draka vůči základnímu oknu 170 px (DPI × velikost z nastavení) – rychlost chůze se jí
+    /// přizpůsobí, aby tlapy po ploše neklouzaly.
+    pub(crate) fn body(&self) -> f64 {
+        if self.size.0 > 0 {
+            f64::from(self.size.0) / 170.0
+        } else {
+            self.scale
+        }
+    }
+
     /// Výchozí bidýlko: vpravo dole nad hlavním panelem.
     pub fn default_perch(&self) -> (i32, i32) {
         let (_, x1, _, y1) = self.bounds();
@@ -402,7 +412,7 @@ fn leg(kind: LegKind, from: (i32, i32), to: (i32, i32), start: f64, g: &Geometry
             from,
             to,
             start,
-            duration: dist / (WALK_SPEED * g.scale),
+            duration: dist / (WALK_SPEED * g.body()),
             arc: 0.0,
         },
         LegKind::Fly => {
@@ -2614,5 +2624,22 @@ mod tests {
         let (trip, _) = r.trip.clone().unwrap();
         assert_eq!(trip.legs.len(), 1);
         assert!(trip.legs[0].to.0 + 170 <= 200);
+    }
+
+    #[test]
+    fn bigger_dragon_walks_faster_so_paws_do_not_slip() {
+        // MRK-205: okno 120 % (204 px) – chůze o 20 % rychlejší než při 100 %, let beze změny
+        let g = geo();
+        let big = Geometry {
+            size: (204, 300),
+            ..g
+        };
+        let w100 = leg(LegKind::Walk, (100, 782), (520, 782), 0.0, &g).duration;
+        let w120 = leg(LegKind::Walk, (100, 782), (520, 782), 0.0, &big).duration;
+        assert!((w100 / w120 - 1.2).abs() < 1e-9, "{w100} / {w120}");
+        assert_eq!(
+            leg(LegKind::Fly, (100, 782), (520, 782), 0.0, &g).duration,
+            leg(LegKind::Fly, (100, 782), (520, 782), 0.0, &big).duration
+        );
     }
 }

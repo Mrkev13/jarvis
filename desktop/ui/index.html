@@ -105,6 +105,38 @@
         </select>
       </label>
       <p class="muted">Úspěch, upozornění a chyba mají dál vlastní barvu, aby šly poznat na první pohled.</p>
+      <!-- MRK-205: velikost a režim výkonu -->
+      <label>Velikost draka
+        <select id="dragon-size">
+          <option value="75">75 %</option>
+          <option value="90">90 %</option>
+          <option value="100">100 %</option>
+          <option value="120">120 % (výchozí)</option>
+          <option value="135">135 %</option>
+          <option value="150">150 %</option>
+        </select>
+      </label>
+      <label>Výkon
+        <select id="dragon-power">
+          <option value="smooth">Plynulý – 30 snímků za s v pohybu, 15 v klidu (výchozí)</option>
+          <option value="saver">Úsporný – 20 / 10 snímků za s, nižší rozlišení</option>
+        </select>
+      </label>
+
+      <!-- MRK-205: průběžné měření výkonu (jen na tomhle PC, nic se neodesílá) -->
+      <h3>Měření výkonu</h3>
+      <p class="muted">Jarvis od spuštění každých 5 s měří procesor a paměť svou i okna draka a kolik snímků drak opravdu
+        vykreslil. Hodnoty jsou rozdělené podle toho, co drak dělal. Text jde zkopírovat do PR nebo poznámek.</p>
+      <table class="perf" id="perf-table">
+        <thead><tr><th>Stav</th><th>Vzorků</th><th>CPU ø / max</th><th>RAM ø</th><th>Snímky/s</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted" id="perf-info"></p>
+      <div class="row">
+        <button type="button" class="ghost" id="perf-refresh">Obnovit</button>
+        <button type="button" class="ghost" id="perf-copy">Zkopírovat jako tabulku</button>
+        <button type="button" class="ghost" id="perf-reset">Měřit znovu od nuly</button>
+      </div>
     </section>
 
     <!-- MRK-191: historie interakcí s drakem – jen počty, nic z obrazovky ani klávesnice -->

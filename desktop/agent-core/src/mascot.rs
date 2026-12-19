@@ -43,6 +43,8 @@ pub struct MascotView {
     pub life: Life,
     /// MRK-199: klidová barva reaktoru z nastavení (doplňuje agent z configu; tady výchozí)
     pub reactor: String,
+    /// MRK-205: režim výkonu z nastavení (doplňuje agent; tady výchozí)
+    pub power: String,
 }
 
 fn short(text: &str) -> String {
@@ -89,6 +91,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         milestone_rev: state.milestone_rev,
         life: state.life,
         reactor: crate::look::default_reactor(),
+        power: crate::look::default_power(),
     }
 }
 
