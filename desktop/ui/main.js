@@ -116,6 +116,7 @@ function renderMascot(v) {
   $("dragon-windows").disabled = !v.mascot_roam;
   $("dragon-anchored").checked = v.mascot_anchored;
   $("dragon-through").checked = v.mascot_click_through;
+  $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
   if (!keysTouched) {
     $("shortcut-home").value = v.shortcut_home || "";
     $("shortcut-hide").value = v.shortcut_hide || "";
@@ -268,6 +269,8 @@ $("mascot-form").addEventListener("submit", (e) => {
     .then(() => { webUrlTouched = false; });
 });
 for (const id of ["dragon-roam", "dragon-windows", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
+$("dragon-reactor").addEventListener("change", (e) =>
+  act(() => invoke("set_dragon_look", { reactor: e.target.value }), "Barva reaktoru uložena."));
 for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });
 $("dragon-keys-form").addEventListener("submit", (e) => {
   e.preventDefault();

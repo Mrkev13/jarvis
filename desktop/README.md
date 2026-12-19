@@ -74,6 +74,11 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Vypnout jde v okně (**Jarvis na ploše**), z ikony v liště (**Jarvis na ploše: zobrazit / skrýt**) nebo Alt+F4 na
   postavičce.
 - Omezený pohyb (Windows: Nastavení → Usnadnění → Efekty animace) vypne vznášení a mrkání.
+- **Vzhled (MRK-199):** oči mají výraz podle stavu – klid otevřené, přemýšlení soustředěně přimhouřené, úspěch
+  úsměv, upozornění vykulené, chyba zamračené, spánek zavřené. Zornice sledují kurzor, unavený drak má těžší víčka.
+  Reaktor nasvěcuje pancíř kolem sebe. **Barvu reaktoru a očí v klidu** zvolíš v okně (**Jarvis na ploše → Vzhled**);
+  úspěch, upozornění a chyba mají dál svou barvu. Nové části modelu jsou jen přidané – kostra a animace se nemění
+  (hlídá test otisku kostry).
 
 ### Pohyb po ploše (MRK-188)
 
