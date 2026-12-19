@@ -392,6 +392,7 @@ mod tests {
         let mut n = notice(Tone::Calm, 100);
         n.actions = Some(crate::events::NoticeActions {
             reference: "reminder:5".into(),
+            notice: "n".into(),
             done: true,
             snooze: vec![],
         });

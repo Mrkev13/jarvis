@@ -767,12 +767,13 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     view
 }
 
-/// MRK-203: „Hotovo“ / „Odložit“ z bubliny draka. Okno pošle jen akci a id volby; položku (`ref`) bere agent
-/// z právě ukázané bubliny, takže okno nemůže vyřídit nic jiného. Zápis dělá Hub (audit); výsledek – i chybu
-/// nebo offline – drak řekne v bublině.
+/// MRK-203: „Hotovo“ / „Odložit“ z bubliny draka. Okno pošle identitu ukázané bubliny, akci a id volby; položku
+/// (`ref`) bere agent z bubliny jen tehdy, když je to pořád ta samá (`events::claim_action`), takže okno nemůže
+/// vyřídit nic jiného ani novější bublinu. Zápis dělá Hub (audit); výsledek – i chybu nebo offline – drak řekne.
 #[tauri::command]
 async fn notice_action(
     shared: State<'_, Arc<Shared>>,
+    notice: String,
     action: String,
     option: Option<String>,
 ) -> Result<(), String> {
@@ -780,38 +781,39 @@ async fn notice_action(
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let reference = {
-        let mut st = lock(&shared.state);
-        let Some(n) = st.notice.as_mut().filter(|n| n.fresh(now)) else {
-            return Err("Bublina už zmizela.".into());
-        };
-        let Some(a) = n
-            .actions
-            .as_ref()
-            .filter(|a| a.allows(&action, option.as_deref()))
-        else {
-            return Err("Tohle tlačítko bublina nenabízí.".into());
-        };
-        let reference = a.reference.clone();
-        // bez tlačítek, dokud Hub neodpoví – druhé kliknutí nic neodešle
-        *n = Notice::plain(n.id.clone(), "Moment…".into(), Tone::Calm, now, 30);
-        reference
-    };
+    let reference = agent_core::events::claim_action(
+        &mut lock(&shared.state).notice,
+        &notice,
+        &action,
+        option.as_deref(),
+        now,
+    )?;
     let hub_url = lock(&shared.config).hub_url.clone();
-    let result = match load_token() {
-        Some(token) if !hub_url.is_empty() => tauri::async_runtime::spawn_blocking(move || {
-            use agent_core::events::ActApi;
-            HttpHub::new(&hub_url, &token).act(&reference, &action, option.as_deref())
-        })
-        .await
-        .unwrap_or_else(|e| Err(agent_core::client::ApiError::Network(e.to_string()))),
-        _ => Err(agent_core::client::ApiError::Network("nespárováno".into())),
+    let token = load_token().filter(|_| !hub_url.is_empty());
+    let reply = match token {
+        Some(token) => {
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                use agent_core::events::ActApi;
+                HttpHub::new(&hub_url, &token).act(&reference, &action, option.as_deref())
+            })
+            .await
+            .unwrap_or_else(|e| Err(agent_core::client::ApiError::Network(e.to_string())));
+            let done = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(now);
+            agent_core::events::action_reply(result, done)
+        }
+        // nespárováno: nic se neodeslalo – to jde říct jistě
+        None => Notice::plain(
+            format!("reply:{now}"),
+            "Nejsem spárovaný s Hubem, nic se neuložilo.".into(),
+            Tone::Alert,
+            now,
+            agent_core::events::REPLY_SECONDS,
+        ),
     };
-    let done = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(now);
-    lock(&shared.state).notice = Some(agent_core::events::action_reply(result, done));
+    lock(&shared.state).notice = Some(reply);
     Ok(())
 }
 
