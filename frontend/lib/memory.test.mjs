@@ -56,3 +56,25 @@ test("draft validation and payload", async () => {
   assert.match(body.expires_at, /^2026-11-29T\d\d:59:00\.000Z$/);
   assert.equal("kind" in m.memoryPayload(base), false, "úprava neposílá druh");
 });
+
+// MRK-111: stav platnosti, zdroj a filtr stavu.
+test("status labels, validity, source and filter", async () => {
+  const m = await import("./memory.ts");
+  assert.equal(m.memoryStatusLabel("considered"), "Zvažováno");
+  assert.equal(m.memoryStatusLabel(null), "Potvrzeno");
+  assert.equal(m.isValidStatus("considered"), true);
+  assert.equal(m.isValidStatus("superseded"), false);
+  assert.equal(m.isValidStatus("cancelled"), false);
+  assert.deepEqual(m.SETTABLE_MEMORY_STATUSES, ["confirmed", "considered", "cancelled"]);
+  const fmt = (iso) => iso.slice(0, 10);
+  assert.equal(m.memorySourceLabel("chat", "2026-12-19T09:00:00", "2026-12-01T00:00:00", fmt), "Zdroj: chat s Jarvisem · 2026-12-19");
+  assert.equal(m.memorySourceLabel(null, null, "2026-10-01T00:00:00", fmt), "Zdroj: neznámý · 2026-10-01");
+  assert.equal(m.memorySourceLabel("manual", null, null, fmt), "Zdroj: ruční zápis");
+  assert.equal(m.matchesStatus("superseded", "valid"), false);
+  assert.equal(m.matchesStatus(undefined, "confirmed"), true);
+  assert.equal(m.matchesStatus("cancelled", "all"), true);
+  assert.equal(m.matchesStatus("considered", "cancelled"), false);
+  const body = m.memoryPayload({ area: "work", category: "plan", content: "x", importance: 5, active: true, status: "cancelled" });
+  assert.equal(body.status, "cancelled");
+  assert.equal("status" in m.memoryPayload({ area: "work", category: "plan", content: "x", importance: 5, active: true }), false);
+});

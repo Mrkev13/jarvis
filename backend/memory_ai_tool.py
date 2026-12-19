@@ -3,6 +3,7 @@
 Jarvis smí navrhnout dočasnou vzpomínku („tento týden jsem nemocný") s platností. `expires_at` zadává jako pražský
 čas (`YYYY-MM-DD` = do konce toho dne, nebo `YYYY-MM-DDTHH:MM`); do DB jde naive UTC (time_utils.local_to_utc).
 Zápis dál jen přes pending akci → potvrzení → audit (ai.prepare_write_action / execute_confirm_action).
+MRK-111: `status` considered (zvažovaná možnost) / confirmed (výchozí); zdroj `chat` (Rychlé přidání a Dnes = `manual`).
 """
 from __future__ import annotations
 
@@ -34,6 +35,19 @@ def parse_expires_local(value) -> datetime | None:
     return local_to_utc(local)
 
 
+_MANUAL_CONTEXTS = ("manual", "quick_add", "today")
+_AI_STATUSES = ("considered", "confirmed")
+
+
+def _validated_status(status) -> str:
+    if status in (None, ""):
+        return "confirmed"
+    status = str(status).strip().lower()
+    if status not in _AI_STATUSES:
+        raise MutationRefused("invalid_status", f"status musí být jeden z: {', '.join(_AI_STATUSES)}.")
+    return status
+
+
 def _validated(kind, expires_at, now: datetime | None = None) -> tuple[str, datetime | None]:
     expires = parse_expires_local(expires_at)
     if expires is not None and expires <= (now or utc_now()):
@@ -48,15 +62,19 @@ def _validated(kind, expires_at, now: datetime | None = None) -> tuple[str, date
 
 
 def prepare_save_memory(db, area: str = "general", category: str = "context", content: str = "", importance: int = 5,
-                        active: bool = True, kind=None, expires_at=None):
-    """Resolver: jen kontrola (druh, platnost v budoucnu). None = argumenty se uloží tak, jak jsou."""
+                        active: bool = True, kind=None, expires_at=None, status=None):
+    """Resolver: jen kontrola (druh, platnost v budoucnu, stav). None = argumenty se uloží tak, jak jsou."""
     _validated(kind, expires_at)
+    _validated_status(status)
     return None
 
 
 def run_save_memory(area: str = "general", category: str = "context", content: str = "", importance: int = 5,
-                    active: bool = True, kind=None, expires_at=None, plan=None, user_context: str = "manual"):
+                    active: bool = True, kind=None, expires_at=None, status=None, plan=None,
+                    user_context: str = "manual"):
     """Executor po potvrzení: platnost znovu převedená (a ověřená – mohla mezitím vypršet)."""
     kind, expires = _validated(kind, expires_at)
+    source = "manual" if user_context in _MANUAL_CONTEXTS else "chat"
     return tools.save_memory(area=area, category=category, content=content, importance=importance, active=active,
-                             kind=kind, expires_at=expires, user_context=user_context)
+                             kind=kind, expires_at=expires, status=_validated_status(status), source=source,
+                             user_context=user_context)

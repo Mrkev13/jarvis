@@ -57,7 +57,8 @@ class TokenEstimatorTestCase(unittest.TestCase):
 # Phase D (3 tooly připomínek + pravidlo) ~4 960 → strop 5 000; běžné routované requesty jsou ~1 400–2 800.
 # MRK-44 (2 read tooly studijních materiálů, zkrácené popisy) ~5 110 → strop 5 150; routované requesty je dostanou
 # jen u studijních dotazů (oblast school_materials).
-FULL_TOOL_SET_MAX_FIXED_TOKENS = 5150
+# MRK-111 (akce supersede, stav vzpomínky v save_memory, pravidlo „zvažováno“) ~5 205 → strop 5 250.
+FULL_TOOL_SET_MAX_FIXED_TOKENS = 5250
 
 
 class FixedOverheadBudgetTestCase(unittest.TestCase):

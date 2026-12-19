@@ -1197,6 +1197,9 @@ def _memory_dict(it: Memory) -> dict:
         "active": it.active,
         "kind": it.kind or "fact",
         "expires_at": it.expires_at.isoformat() if it.expires_at else None,
+        "status": memory_service.status_of(it),  # MRK-111: considered = jen zvažováno, ne dohoda
+        "source": it.source,
+        "supersedes_id": it.supersedes_id,
         "created_at": it.created_at.isoformat() if it.created_at else None,
         "updated_at": it.updated_at.isoformat() if it.updated_at else None,
     }
@@ -1229,6 +1232,8 @@ def save_memory(
     user_context: str = "manual",
     kind: str | None = None,
     expires_at=None,
+    status: str | None = None,
+    source: str | None = None,
 ):
     db = SessionLocal()
 
@@ -1236,6 +1241,9 @@ def save_memory(
         importance_clamped = max(1, min(10, int(importance or 5)))
         # MRK-84: druh a platnost; přesná duplicita aktivní vzpomínky nevytvoří nový řádek (bez zápisu = bez Aktivity)
         kind = memory_service.validate_kind(kind, expires_at)
+        # MRK-111: stav (considered / confirmed / cancelled) a zdroj (chat / manual / import)
+        status = memory_service.validate_status(status)
+        source = memory_service.validate_source(source)
         if active:
             existing = memory_service.find_duplicate(db, content)
             if existing is not None:
@@ -1249,6 +1257,9 @@ def save_memory(
             active=bool(active),
             kind=kind,
             expires_at=expires_at,
+            status=status,
+            source=source,
+            source_at=utc_now() if source else None,
         )
         db.add(item)
         db.flush()
@@ -1259,7 +1270,8 @@ def save_memory(
         log_activity(
             db, "memory", "create", f"Poznámka přidána do paměti: {content_preview}",
             entity_type="Memory", entity_id=item.id,
-            delta=delta_dict(None, item, ["area", "category", "content", "importance", "active", "kind", "expires_at"]),
+            delta=delta_dict(None, item, ["area", "category", "content", "importance", "active", "kind", "expires_at",
+                                           "status", "source"]),
             user_context=user_context
         )
 

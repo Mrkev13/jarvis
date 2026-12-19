@@ -53,14 +53,14 @@ _FOLLOW_UP_PREFIXES = ("a ", "a co", "a kolik", "a kdy", "jsi si jist", "proc", 
 _WRITE_VERB_RE = re.compile(
     r"\b(prida|pridej|pripis|zapis|zapsa|zaznamen|uloz|nastav|zmen(?:it|te|im)?\b|uprav|aktualiz|vytvor|zaloz|"
     r"oznac|pamatuj|zapamatuj|poznamen|dopln|prepis|zvys|sniz|odecti|pricti|add\b|save\b|update\b|"
-    r"smaz|odstran|vymaz|zrus|oprav|posun|presun|deaktiv|delete\b|pripomen(?:\b|te\b)|odloz|snooze\b|"
+    r"smaz|odstran|vymaz|zrus|oprav|posun|presun|deaktiv|delete\b|pripomen(?:\b|te\b)|odloz|snooze\b|nahrad|nahraz|"
     # MRK-157: příkazy pro PC („pusť WoT", „vypni počítač za hodinu", „zamkni PC")
     r"spust|pust\b|pustit\b|vypni\b|vypnout\b|uspi\b|uspat\b|zamkni\b|zamknout\b|zapni\b|zapnout\b|probud|vzbud)"
 )
 # Phase B: úprava / mazání / dokončení EXISTUJÍCÍHO záznamu → modify_records (write_intent="mutate").
 _MUTATION_VERB_RE = re.compile(
     r"\b(zmen(?:it|te|im)?\b|uprav|oprav|aktualiz|prepis|smaz|odstran|vymaz|zrus|oznac|posun|presun|deaktiv|"
-    r"odloz|snooze\b|delete\b|update\b)"
+    r"odloz|snooze\b|delete\b|update\b|nahrad|nahraz)"  # MRK-111: „nahraď / nahrazuje“ = supersede vzpomínky
 )
 # Phase C: vrácení provedené změny → undo_change (write_intent="undo").
 _UNDO_VERB_RE = re.compile(r"\b(vrat(?:it|te)?\b|vraceni\b|undo\b|zpet\b|odvolej|anuluj)")
