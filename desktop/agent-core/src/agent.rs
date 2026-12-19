@@ -186,6 +186,10 @@ pub struct AgentState {
     pub milestone_rev: u32,
     /// MRK-180: denní doba, únava a návrat k PC (počítá `life::Presence` v power smyčce)
     pub life: crate::life::Life,
+    /// MRK-204: kolik zpráv z chatu u draka právě čeká na odpověď Jarvise (drak přemýšlí)
+    pub chat_waiting: u32,
+    /// MRK-204: kdy přišla poslední odpověď (unix s) – drak se krátce raduje
+    pub chat_replied_at: Option<u64>,
 }
 
 pub fn command_label(cmd: &Command, cfg: &AgentConfig) -> String {

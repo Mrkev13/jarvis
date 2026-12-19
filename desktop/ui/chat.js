@@ -1,0 +1,174 @@
+// MRK-204: chat s Jarvisem u draka. Žádná AI tady ani v agentovi – zprávy jdou do chatu Hubu (stejná konverzace,
+// paměť a osobnost). Text jen přes textContent. Návrh změny = karta; zápis až po „Potvrdit“ (Hub: stale check, audit).
+
+/** Co ukázat v logu: zprávy konverzace + čekající karty návrhů. Čistá funkce pro testy. */
+export function entries(messages, actions, waiting) {
+  const out = (messages || [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && String(m.content || "").trim())
+    .map((m) => ({ kind: "msg", role: m.role, text: String(m.content) }));
+  for (const a of actions || []) out.push({ kind: "action", action: a });
+  if (waiting) out.push({ kind: "msg", role: "assistant", text: "Jarvis přemýšlí…", thinking: true });
+  return out;
+}
+
+/** Enter odešle, Shift+Enter dělá nový řádek (a během psaní IME nic). */
+export const sendsOnKey = (e) => e.key === "Enter" && !e.shiftKey && !e.isComposing;
+
+function mount() {
+  const tauri = window.__TAURI__;
+  if (!tauri) return;
+  const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
+  const log = document.getElementById("log");
+  const title = document.getElementById("conv-title");
+  const error = document.getElementById("error");
+  const form = document.getElementById("composer");
+  const input = document.getElementById("message");
+  const send = document.getElementById("send");
+  const fresh = document.getElementById("new-chat");
+
+  const state = { conversationId: null, messages: [], actions: [], waiting: false };
+
+  const showError = (text) => {
+    error.hidden = !text;
+    error.textContent = text || "";
+  };
+
+  const actionCard = (a) => {
+    const box = document.createElement("section");
+    box.className = "action";
+    const h = document.createElement("h3");
+    h.textContent = a.title;
+    box.append(h);
+    if (a.lines?.length) {
+      const ul = document.createElement("ul");
+      for (const line of a.lines) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        ul.append(li);
+      }
+      box.append(ul);
+    }
+    const buttons = document.createElement("div");
+    buttons.className = "buttons";
+    const result = document.createElement("p");
+    result.className = "result";
+    result.hidden = true;
+    const decide = (cmd) => async () => {
+      for (const b of buttons.querySelectorAll("button")) b.disabled = true;
+      try {
+        const r = await invoke(cmd, { actionId: a.id });
+        result.textContent = r.text;
+        result.className = `result ${r.ok ? "ok" : "bad"}`;
+        if (r.ok || cmd === "chat_reject") state.actions = state.actions.filter((x) => x.id !== a.id);
+        else for (const b of buttons.querySelectorAll("button")) b.disabled = false;
+      } catch (e) {
+        result.textContent = String(e);
+        result.className = "result bad";
+        for (const b of buttons.querySelectorAll("button")) b.disabled = false;
+      }
+      result.hidden = false;
+    };
+    const ok = document.createElement("button");
+    ok.type = "button";
+    ok.textContent = "Potvrdit";
+    ok.addEventListener("click", decide("chat_confirm"));
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "ghost";
+    no.textContent = "Zrušit";
+    no.addEventListener("click", decide("chat_reject"));
+    buttons.append(ok, no);
+    box.append(buttons, result);
+    return box;
+  };
+
+  const render = () => {
+    log.replaceChildren();
+    const items = entries(state.messages, state.actions, state.waiting);
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "empty";
+      p.textContent = "Zeptej se na cokoliv – konverzace se uloží i do Hubu.";
+      log.append(p);
+    }
+    for (const it of items) {
+      if (it.kind === "action") {
+        log.append(actionCard(it.action));
+        continue;
+      }
+      const div = document.createElement("div");
+      div.className = `msg ${it.role}${it.thinking ? " thinking" : ""}${it.error ? " error" : ""}`;
+      div.textContent = it.text;
+      log.append(div);
+    }
+    log.scrollTop = log.scrollHeight;
+    send.disabled = state.waiting;
+    fresh.disabled = state.waiting;
+  };
+
+  const apply = (view) => {
+    state.conversationId = view.conversation_id ?? null;
+    state.messages = view.messages || [];
+    title.textContent = view.title || "Nová konverzace";
+  };
+
+  const load = async () => {
+    try {
+      apply(await invoke("chat_load", { conversationId: state.conversationId }));
+      showError("");
+    } catch (e) {
+      title.textContent = "bez spojení";
+      showError(String(e));
+    }
+    render();
+  };
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || state.waiting) return;
+    state.waiting = true;
+    state.messages = [...state.messages, { role: "user", content: text }];
+    render();
+    try {
+      const r = await invoke("chat_send", { conversationId: state.conversationId, message: text });
+      input.value = "";
+      state.conversationId = r.conversation_id ?? state.conversationId;
+      state.messages = [...state.messages, { role: "assistant", content: r.answer }];
+      state.actions = [...state.actions, ...(r.actions || [])];
+      showError(r.ok ? "" : "Jarvis teď neodpověděl – zkus to za chvíli.");
+    } catch (err) {
+      // nic se neodeslalo: zpráva zůstane v políčku
+      state.messages = state.messages.slice(0, -1);
+      showError(String(err));
+    }
+    state.waiting = false;
+    render();
+    input.focus();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (sendsOnKey(e)) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  fresh.addEventListener("click", async () => {
+    try {
+      apply(await invoke("chat_new"));
+      state.actions = [];
+      showError("");
+    } catch (e) {
+      showError(String(e));
+    }
+    render();
+    input.focus();
+  });
+  // okno se při zavření jen schová; po znovuotevření načíst, co mezitím přibylo (třeba z Hubu)
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !state.waiting) load();
+  });
+  load();
+  input.focus();
+}
+
+if (typeof document !== "undefined") mount();

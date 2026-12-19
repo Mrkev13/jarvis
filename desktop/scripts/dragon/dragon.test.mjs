@@ -827,3 +827,35 @@ test("okno postavičky má místo pro tlačítka a agent zná příkaz notice_ac
   assert.match(js, /invoke\("notice_action", \{ action: b\.action, option: b\.option \}\)/,
     "okno posílá jen akci a volbu – odkaz na položku drží agent");
 });
+
+// MRK-204: chat s Jarvisem u draka (ui/chat.js) – jen zobrazení, AI je v Hubu
+const chatUi = await import("../../ui/chat.js");
+
+test("chat u draka ukazuje zprávy, karty návrhů a přemýšlení (MRK-204)", () => {
+  const { entries, sendsOnKey } = chatUi;
+  const msgs = [{ role: "user", content: "ahoj" }, { role: "assistant", content: "Ahoj!" },
+    { role: "system", content: "skryté" }, { role: "assistant", content: "   " }];
+  const card = { id: "7", title: "Nová připomínka", lines: ["Zavolat: Kdy → zítra"] };
+  assert.deepEqual(entries(msgs, [card], true).map((e) => [e.kind, e.role ?? null, e.text ?? e.action.id]),
+    [["msg", "user", "ahoj"], ["msg", "assistant", "Ahoj!"], ["action", null, "7"],
+      ["msg", "assistant", "Jarvis přemýšlí…"]]);
+  assert.deepEqual(entries(null, null, false), []);
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: false }), true);
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: true, isComposing: false }), false, "Shift+Enter = nový řádek");
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: true }), false);
+});
+
+test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v menu (MRK-204)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const caps = JSON.parse(await read("../../src-tauri/capabilities/default.json"));
+  assert.ok(caps.windows.includes("chat"));
+  const main = await read("../../src-tauri/src/main.rs");
+  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject"]) {
+    assert.match(main, new RegExp(`chat_window::${cmd},`), cmd);
+  }
+  assert.match(await read("../../src-tauri/src/dragon_menu.rs"), /"dragon_chat" => Action::Chat/);
+  const js = await read("../../ui/chat.js");
+  assert.doesNotMatch(js, /innerHTML/, "text jen přes textContent");
+  assert.match(js, /invoke\(cmd, \{ actionId: a\.id \}\)/);
+});

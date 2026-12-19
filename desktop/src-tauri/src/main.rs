@@ -5,6 +5,7 @@
 //! Token zařízení je jen ve Správci pověření Windows, nastavení v %APPDATA%.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chat_window;
 mod dragon_menu;
 mod perf_monitor;
 mod roaming;
@@ -1118,13 +1119,15 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    // MRK-204: chat s Jarvisem u draka
+    let chat = MenuItem::with_id(app, "dragon_chat", "Napsat Jarvisovi…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Ukončit", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
         &[
-            &open, &pause, &cancel, &sep2, &mascot, &home, &anchor, &through, &sep, &quit,
+            &open, &chat, &pause, &cancel, &sep2, &mascot, &home, &anchor, &through, &sep, &quit,
         ],
     )?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -1257,6 +1260,11 @@ fn main() {
             check_update_now,
             dragon_record,
             notice_action,
+            chat_window::chat_load,
+            chat_window::chat_new,
+            chat_window::chat_send,
+            chat_window::chat_confirm,
+            chat_window::chat_reject,
             reset_dragon_history,
             set_dragon,
             set_dragon_look,

@@ -82,6 +82,15 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// MRK-204: odpověď Jarvise (AI s nástroji) a provedení potvrzené akce může trvat déle.
+fn chat_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(120))
+        .timeout_write(Duration::from_secs(15))
+        .build()
+}
+
 fn detail(resp: ureq::Response) -> String {
     let text = resp.into_string().unwrap_or_default();
     serde_json::from_str::<serde_json::Value>(&text)
@@ -204,6 +213,67 @@ impl crate::events::ActApi for HttpHub {
             .and_then(|t| t.as_str())
             .unwrap_or_default()
             .to_string())
+    }
+}
+
+/// MRK-204: chat Hubu z draka. Odpověď AI může trvat déle než běžné dotazy agenta → vlastní delší čtení.
+impl crate::chat::ChatApi for HttpHub {
+    fn chat_view(&self, conversation_id: Option<i64>) -> Result<crate::chat::ChatView, ApiError> {
+        let mut req = self
+            .agent
+            .get(&format!("{}/device/agent/chat", self.base))
+            .set("Authorization", &self.auth());
+        if let Some(id) = conversation_id {
+            req = req.query("conversation_id", &id.to_string());
+        }
+        req.call()
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn chat_new(&self) -> Result<crate::chat::ChatView, ApiError> {
+        self.agent
+            .post(&format!("{}/device/agent/chat/new", self.base))
+            .set("Authorization", &self.auth())
+            .call()
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn chat_send(
+        &self,
+        conversation_id: Option<i64>,
+        message: &str,
+    ) -> Result<crate::chat::ChatReply, ApiError> {
+        chat_agent()
+            .post(&format!("{}/device/agent/chat", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(serde_json::json!({"conversation_id": conversation_id, "message": message}))
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn chat_confirm(&self, action_id: &str) -> Result<crate::chat::ActionResult, ApiError> {
+        chat_agent()
+            .post(&format!("{}/device/agent/chat/confirm", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(serde_json::json!({"action_id": action_id}))
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn chat_reject(&self, action_id: &str) -> Result<crate::chat::ActionResult, ApiError> {
+        self.agent
+            .post(&format!("{}/device/agent/chat/reject", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(serde_json::json!({"action_id": action_id}))
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
     }
 }
 
