@@ -754,5 +754,5 @@ test("pohyb: každá fáze a důvod z agenta (roam.rs) má obsluhu v postavičce
   assert.deepEqual(phases, ["rest", "walk", "take_off", "fly", "glide", "land"]);
   const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
   for (const p of phases.filter((p) => p !== "rest")) assert.ok(js.includes(`phase === "${p}"`), `fáze ${p} nemá obsluhu`);
-  assert.deepEqual(variants("Reason"), ["boredom", "curiosity", "tired", "event", "home"]);
+  assert.deepEqual(variants("Reason"), ["boredom", "curiosity", "tired", "event", "home", "dodge"]);
 });

@@ -114,6 +114,8 @@ function renderMascot(v) {
   $("dragon-roam").checked = v.mascot_roam;
   $("dragon-windows").checked = v.mascot_windows;
   $("dragon-windows").disabled = !v.mascot_roam;
+  $("dragon-dodge").checked = v.mascot_dodge; // MRK-197
+  $("dragon-dodge").disabled = !v.mascot_roam;
   $("dragon-anchored").checked = v.mascot_anchored;
   $("dragon-through").checked = v.mascot_click_through;
   $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
@@ -133,6 +135,7 @@ const saveDragon = (msg) =>
     settings: {
       roam: $("dragon-roam").checked,
       windows: $("dragon-windows").checked,
+      dodge: $("dragon-dodge").checked,
       anchored: $("dragon-anchored").checked,
       clickThrough: $("dragon-through").checked,
       shortcutHome: $("shortcut-home").value,
@@ -268,7 +271,7 @@ $("mascot-form").addEventListener("submit", (e) => {
   act(() => invoke("set_mascot", { enabled: $("mascot-enabled").checked, webUrl: $("web-url").value }), "Adresa uložena.")
     .then(() => { webUrlTouched = false; });
 });
-for (const id of ["dragon-roam", "dragon-windows", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
+for (const id of ["dragon-roam", "dragon-windows", "dragon-dodge", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
 $("dragon-reactor").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_look", { reactor: e.target.value }), "Barva reaktoru uložena."));
 for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });

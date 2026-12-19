@@ -111,7 +111,12 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   Když okno pohneš, minimalizuješ nebo zavřeš, drak hned (i z letu) přeletí zpátky na bidýlko.
 - Drak nečte obsah oken ani obrazovky, ani titulky – jen rozměry pracovní plochy a obdélníky oken. Seznam oken se
   zjistí jen těsně před výletem; během sezení se 30× za sekundu ověřuje poloha jednoho okna. Mezi cestami se nic
-  nepočítá. Automatické uhýbání přijde v další části.
+  nepočítá.
+- **Uhýbání** (MRK-197, výchozí vypnuto, v okně: „Uhne, když delší dobu zakrývá okno, ve kterém pracuješ“): když
+  drak víc než 6 s zakrývá podstatnou část (15 % své plochy) okna v popředí a ty pracuješ, přejde nebo přeletí na
+  nejbližší místo na zemi, kde okno nezakrývá, a zůstane tam jako na novém bidýlku. Znovu nejdřív za 2 minuty.
+  Kurzor u draka uhnutí nikdy nespustí (pohladit a kliknout jde vždy); okno přes celou plochu, ukotvení nebo bublina
+  ho nechají sedět.
 - **Více monitorů** (MRK-196): z nudy občas (podle zvědavosti) přeletí na sousední monitor – vlevo, vpravo, nad
   nebo pod hlavním, i se zápornými souřadnicemi – posedí tam a vrátí se. Přistává podle DPI cílového monitoru;
   přepočet okna Windows při přechodu mezi monitory s jiným DPI není ruční přesun. Letí jen tak, aby celé okno vždy
