@@ -12,6 +12,7 @@ pub mod hitmask;
 pub mod life;
 pub mod look;
 pub mod mascot;
+pub mod perf;
 pub mod personality;
 pub mod protocol;
 pub mod replays;

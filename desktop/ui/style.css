@@ -42,3 +42,7 @@ button:disabled { opacity: .6; cursor: default; }
 details summary { cursor: pointer; color: var(--accent); margin-top: 8px; }
 footer { text-align: center; }
 @media (prefers-reduced-motion: no-preference) { button { transition: filter .15s; } button:hover { filter: brightness(1.1); } }
+/* MRK-205: tabulka měření výkonu draka */
+table.perf { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 12.5px; }
+table.perf th, table.perf td { text-align: left; padding: 4px 6px; border-top: 1px solid var(--line); }
+table.perf th { color: var(--muted); font-weight: 500; border-top: 0; }

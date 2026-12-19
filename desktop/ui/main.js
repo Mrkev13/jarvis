@@ -119,6 +119,8 @@ function renderMascot(v) {
   $("dragon-anchored").checked = v.mascot_anchored;
   $("dragon-through").checked = v.mascot_click_through;
   $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
+  $("dragon-size").value = String(v.mascot_size || 120); // MRK-205
+  $("dragon-power").value = v.mascot_power || "smooth";
   if (!keysTouched) {
     $("shortcut-home").value = v.shortcut_home || "";
     $("shortcut-hide").value = v.shortcut_hide || "";
@@ -274,6 +276,45 @@ $("mascot-form").addEventListener("submit", (e) => {
 for (const id of ["dragon-roam", "dragon-windows", "dragon-dodge", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
 $("dragon-reactor").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_look", { reactor: e.target.value }), "Barva reaktoru uložena."));
+// MRK-205: velikost a režim výkonu draka
+const saveDisplay = (msg) =>
+  act(() => invoke("set_dragon_display", { size: Number($("dragon-size").value), power: $("dragon-power").value }), msg);
+$("dragon-size").addEventListener("change", () => saveDisplay("Velikost draka uložena."));
+$("dragon-power").addEventListener("change", () => saveDisplay("Režim výkonu uložen."));
+// MRK-205: měření výkonu – tabulka podle stavu draka, kopírování jako Markdown
+let perfMarkdown = "";
+const fmt = (x) => (x === null || x === undefined ? "–" : String(x).replace(".", ","));
+async function renderPerf() {
+  try {
+    const r = await invoke("perf_report");
+    perfMarkdown = r.markdown;
+    const body = $("perf-table").querySelector("tbody");
+    body.replaceChildren();
+    for (const row of r.rows) {
+      if (!row.samples) continue;
+      const tr = document.createElement("tr");
+      for (const text of [row.label, row.samples, `${fmt(row.cpu_avg)} / ${fmt(row.cpu_max)} %`, `${fmt(row.ram_avg)} MB`, fmt(row.fps_avg)]) {
+        const td = document.createElement("td");
+        td.textContent = text;
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+    const since = r.since ? new Date(r.since * 1000).toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) : null;
+    $("perf-info").textContent = !r.supported
+      ? "Měření funguje jen na Windows."
+      : body.childElementCount
+        ? `Měří se od ${since}. CPU je podíl výkonu celého počítače (všechna jádra = 100 %).`
+        : "Zatím nic naměřeno – první hodnoty přijdou do 10 s.";
+  } catch (e) {
+    $("perf-info").textContent = String(e);
+  }
+}
+$("perf-refresh").addEventListener("click", renderPerf);
+$("perf-reset").addEventListener("click", () => act(() => invoke("perf_reset"), "Měření začíná znovu.").then(renderPerf));
+$("perf-copy").addEventListener("click", () =>
+  act(() => navigator.clipboard.writeText(perfMarkdown), "Tabulka zkopírovaná."));
+renderPerf();
 for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });
 $("dragon-keys-form").addEventListener("submit", (e) => {
   e.preventDefault();

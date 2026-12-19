@@ -28,9 +28,57 @@ pub fn validate_reactor(name: &str) -> Result<String, String> {
     }
 }
 
+/// MRK-205: velikost draka v % základního okna 170 × 250 (logických px). Výchozí o 20 % větší.
+pub const SIZE_MIN: u16 = 75;
+pub const SIZE_MAX: u16 = 150;
+pub fn default_size() -> u16 {
+    120
+}
+
+pub fn validate_size(percent: u16) -> Result<u16, String> {
+    if (SIZE_MIN..=SIZE_MAX).contains(&percent) {
+        Ok(percent)
+    } else {
+        Err(format!("Velikost draka musí být {SIZE_MIN}–{SIZE_MAX} %."))
+    }
+}
+
+/// Logická velikost okna postavičky pro danou velikost draka (zaokrouhleno na celé px).
+pub fn window_size(percent: u16) -> (f64, f64) {
+    let k = f64::from(percent.clamp(SIZE_MIN, SIZE_MAX)) / 100.0;
+    ((170.0 * k).round(), (250.0 * k).round())
+}
+
+/// MRK-205: režim výkonu – `smooth` (30/15/8 snímků za s) nebo `saver` (20/10/6, nižší rozlišení).
+pub const POWER_MODES: [&str; 2] = ["smooth", "saver"];
+pub fn default_power() -> String {
+    "smooth".into()
+}
+
+pub fn validate_power(name: &str) -> Result<String, String> {
+    let n = name.trim().to_ascii_lowercase();
+    if POWER_MODES.contains(&n.as_str()) {
+        Ok(n)
+    } else {
+        Err("Neznámý režim výkonu.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_and_power_settings() {
+        assert_eq!(default_size(), 120);
+        assert_eq!(validate_size(120), Ok(120));
+        assert!(validate_size(74).is_err() && validate_size(151).is_err());
+        assert_eq!(window_size(100), (170.0, 250.0));
+        assert_eq!(window_size(120), (204.0, 300.0));
+        assert_eq!(window_size(500), (255.0, 375.0));
+        assert_eq!(validate_power(" Saver "), Ok("saver".into()));
+        assert!(validate_power("turbo").is_err());
+    }
 
     #[test]
     fn unknown_reactor_falls_back_to_cyan_and_is_rejected_from_settings() {

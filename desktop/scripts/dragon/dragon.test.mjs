@@ -617,7 +617,8 @@ test("vzhled 2: barvy reaktoru souhlasí s agentem, neznámá = tyrkysová (MRK-
   assert.equal(behavior.reactorHex(undefined), COLORS.glow);
   assert.equal(behavior.reactorHex("violet"), 0xa855f7);
   const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
-  const opts = [...html.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
+  const reactorSelect = html.match(/<select id="dragon-reactor">([\s\S]*?)<\/select>/)[1];
+  const opts = [...reactorSelect.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
   assert.deepEqual(opts, names, "nabídka v nastavení = povolené barvy");
 });
 
@@ -755,4 +756,43 @@ test("pohyb: každá fáze a důvod z agenta (roam.rs) má obsluhu v postavičce
   const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
   for (const p of phases.filter((p) => p !== "rest")) assert.ok(js.includes(`phase === "${p}"`), `fáze ${p} nemá obsluhu`);
   assert.deepEqual(variants("Reason"), ["boredom", "curiosity", "tired", "event", "home", "dodge"]);
+});
+
+test("výkon: režim plynulý drží dosavadní limit snímků, úsporný kreslí méně a v nižším rozlišení (MRK-205)", () => {
+  assert.equal(behavior.frameRate(true, "idle", "smooth"), 30);
+  assert.equal(behavior.frameRate(false, "idle", "smooth"), 15);
+  assert.equal(behavior.frameRate(false, "sleep", "smooth"), 8);
+  assert.equal(behavior.frameRate(true, "idle", "saver"), 20);
+  assert.equal(behavior.frameRate(false, "idle", "saver"), 10);
+  assert.equal(behavior.frameRate(false, "sleep", "saver"), 6);
+  assert.equal(behavior.frameRate(false, "idle", "neznámý"), 15, "neznámý režim = plynulý");
+  assert.equal(behavior.pixelRatio(2.5, "smooth"), 2);
+  assert.equal(behavior.pixelRatio(1.5, "saver"), 1);
+  assert.equal(behavior.pixelRatio(undefined, "smooth"), 1);
+});
+
+test("výkon: FPS počítá všechna vykreslení, i snímky pro masku klikání (MRK-205, Codex P2)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  // čítač three.js roste v každém renderer.render – i v obsluze jarvis-alpha-request mimo hlavní smyčku
+  assert.match(js, /renderer\.info\.render\.frame/);
+  assert.doesNotMatch(js, /drawn\+\+/, "ruční čítač jen v draw() přehlížel snímky masky");
+  const renders = js.match(/renderer\.render\(/g) || [];
+  assert.ok(renders.length >= 2, "hlavní smyčka i snímek pro masku");
+});
+
+test("výkon: volby velikosti a režimu v okně nastavení souhlasí s agentem (MRK-205)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rs = await readFile(new URL("../../agent-core/src/look.rs", import.meta.url), "utf8");
+  const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
+  const num = (re) => Number(rs.match(re)[1]);
+  const [min, max, def] = [num(/SIZE_MIN: u16 = (\d+)/), num(/SIZE_MAX: u16 = (\d+)/), num(/fn default_size\(\) -> u16 \{\s*(\d+)/)];
+  const select = (id) => html.match(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`))[1];
+  const sizes = [...select("dragon-size").matchAll(/value="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.ok(sizes.length >= 3 && sizes.every((v) => v >= min && v <= max), `velikosti ${sizes} v rozsahu ${min}–${max}`);
+  assert.ok(sizes.includes(def) && sizes.includes(100));
+  const modes = [...select("dragon-power").matchAll(/value="(\w+)"/g)].map((m) => m[1]);
+  const agentModes = [...rs.match(/POWER_MODES: \[&str; \d\] = \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(modes, agentModes);
+  assert.deepEqual(Object.keys(behavior.POWER_MODES), agentModes);
 });

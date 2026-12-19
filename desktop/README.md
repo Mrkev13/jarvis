@@ -123,6 +123,25 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   leželo na plochách (ne přes mezeru mezi monitory). Na monitor s hrou / videem přes celou obrazovku neletí.
   Odpojí-li se monitor, na který letí nebo na kterém sedí, hned přejde na nejbližší bezpečné místo.
 
+### Velikost a výkon draka (MRK-205)
+
+- **Velikost** (okno → Jarvis na ploše → Vzhled): 75–150 %, výchozí **120 %**. Okno postavičky se hned zvětší nebo
+  zmenší a drak zůstane stát na stejném místě. Chůze se velikosti přizpůsobí, aby tlapy po ploše neklouzaly.
+- **Výkon:** *Plynulý* (výchozí) kreslí 30 snímků za s v pohybu a při přechodech, 15 v klidu a 8 ve spánku.
+  *Úsporný* kreslí 20 / 10 / 6 a bez dvojnásobného rozlišení na displejích s vysokým DPI. Bez WebGL zůstává SVG.
+- **Měření výkonu** (okno → Měření výkonu): agent od spuštění každých 5 s sečte procesorový čas a pracovní paměť
+  svou i svých procesů WebView2 (okno draka a okno nastavení) a přidá, kolik snímků drak opravdu vykreslil.
+  Hodnoty dělí podle toho, co drak dělal: klid, chůze / let, bublina, schovaný. „Zkopírovat jako tabulku“ dá
+  Markdown do PR nebo do tabulky níže. CPU je podíl výkonu celého počítače (všechna jádra = 100 %). GPU se zatím
+  neměří (Windows ho po procesech nehlásí jednoduše); nepřímo ho ukazují snímky za s. Nic se neukládá ani
+  neodesílá.
+
+**Naměřené hodnoty** (doplňuje se po každém větším rozšíření z tlačítka „Zkopírovat jako tabulku“, Windows PC):
+
+| Verze | Stav | CPU ø / max | RAM ø | Snímky/s | Poznámka |
+|---|---|---|---|---|---|
+| (zatím neměřeno) | | | | | první měření po nasazení MRK-205 |
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).
