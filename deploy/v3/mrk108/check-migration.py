@@ -8,11 +8,19 @@ aliases or arbitrary Python):
 
 module level  docstring; `from alembic import op`; `import sqlalchemy as sa`; `from sqlalchemy.dialects import ...`;
               `from typing import ...` / `from __future__ import ...`; constant assignments of revision,
-              down_revision, branch_labels, depends_on (annotations only plain type names / None); `def upgrade()`
+              down_revision, branch_labels, depends_on (annotations only plain type names / None); MRK-206:
+              `UPPER_CASE = ("a", "b")` - a literal tuple/list of strings (values for check constraints); `def upgrade()`
               and `def downgrade()` without parameters, defaults or decorators, return annotation only None
               (downgrade's body is never run automatically and is not checked). Nothing else runs at import time.
 upgrade()     docstring / pass; `op.create_table(...)`, `op.create_index(...)`, `op.add_column(...)`;
-              `with op.batch_alter_table(...) as <name>:` whose body is only `<name>.add_column(...)`.
+              `with op.batch_alter_table(...) as <name>:` whose body is only `<name>.add_column(...)` and (MRK-206)
+              operations on a column ADDED EARLIER IN THE SAME MIGRATION (no existing data, the old application never
+              writes it): `<name>.create_check_constraint("ck", <condition>)` where the condition is a string built
+              only from constants, `+` and `", ".join(repr(x) for x in UPPER_CASE)` and evaluates to
+              `col IN ('a', ...)` or `col IS NULL OR col IN (...)` (printed as MIGRATION_CHECK);
+              `<name>.create_foreign_key("fk", "table", ["col"], ["id"], ondelete=...)` with constant arguments;
+              `<name>.alter_column("col", server_default=None)` (printed as MIGRATION_NOTE - inserts must then
+              supply the value; the rehearsal runs the old application against the migrated copy).
 arguments     constants, lists/tuples/dicts, keywords, `sa.<...>(...)` constructors, `op.f("...")` - no other names,
               no lambdas, comprehensions, attribute access on anything but `sa`, no `sa.text`/`literal_column`/`func`.
 add_column    the sa.Column must say nullable=True or carry a server_default.
@@ -24,7 +32,15 @@ import ast
 import sys
 from pathlib import Path
 
+import re
+
 ALLOWED_OPS = {"create_table", "create_index", "add_column"}
+# MRK-206: only on a column added earlier in the same migration
+NEW_COLUMN_OPS = {"create_check_constraint", "create_foreign_key", "alter_column"}
+CONST_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+IDENT = r"[a-z_][a-z0-9_]*"
+LITERAL = r"'[A-Za-z0-9_ .:-]*'"
+CHECK_SQL = re.compile(rf"^(?:({IDENT}) IS NULL OR )?({IDENT}) IN \({LITERAL}(?:, {LITERAL})*\)$")
 META = {"revision", "down_revision", "branch_labels", "depends_on"}
 SA_FORBIDDEN = {"text", "literal_column", "func", "event", "DDL", "exc", "engine", "create_engine", "orm", "inspect"}
 
@@ -122,6 +138,85 @@ def check_signature(fn, name):
         raise NotAdditive(f"{where(fn, name)}: {fn.name}() return annotation must be None")
 
 
+def const_str(node, name):
+    """A constant string, or a list of constant strings (column lists)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    raise NotAdditive(f"{where(node, name)}: expected a constant string")
+
+
+def const_names(node, name):
+    if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+        return [const_str(e, name) for e in node.elts]
+    raise NotAdditive(f"{where(node, name)}: expected a list of constant column names")
+
+
+def eval_condition(node, consts, name):
+    """MRK-206: the check-constraint condition - constants, `+` and `", ".join(repr(x) for x in CONST)` only."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return eval_condition(node.left, consts, name) + eval_condition(node.right, consts, name)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
+            and isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str)
+            and len(node.args) == 1 and not node.keywords and isinstance(node.args[0], ast.GeneratorExp)):
+        sep, gen = node.func.value.value, node.args[0]
+        if len(gen.generators) == 1:
+            comp = gen.generators[0]
+            elt = gen.elt
+            if (isinstance(comp.target, ast.Name) and isinstance(comp.iter, ast.Name) and comp.iter.id in consts
+                    and not comp.ifs and not comp.is_async and isinstance(elt, ast.Call)
+                    and isinstance(elt.func, ast.Name) and elt.func.id == "repr" and len(elt.args) == 1
+                    and not elt.keywords and isinstance(elt.args[0], ast.Name) and elt.args[0].id == comp.target.id):
+                return sep.join(repr(v) for v in consts[comp.iter.id])
+    raise NotAdditive(f"{where(node, name)}: check condition must be built from constants only")
+
+
+def check_new_column_op(call, op, table, added, consts, name, notes):
+    """MRK-206: constraint / default change on a column this migration added to `table` before."""
+    def new_column(col):
+        if (table, col) not in added:
+            raise NotAdditive(f"{where(call, name)}: {op} on {table}.{col}, which this migration did not add")
+    kw = {k.arg: k.value for k in call.keywords}
+    if any(k is None for k in kw):
+        raise NotAdditive(f"{where(call, name)}: **kwargs")
+    if op == "create_check_constraint":
+        if len(call.args) != 2 or kw:
+            raise NotAdditive(f"{where(call, name)}: create_check_constraint(name, condition) only")
+        ck = const_str(call.args[0], name)
+        sql = eval_condition(call.args[1], consts, name)
+        m = CHECK_SQL.match(sql)
+        if not m or (m.group(1) and m.group(1) != m.group(2)):
+            raise NotAdditive(f"{where(call, name)}: check condition {sql!r} is not `col IN (...)`")
+        new_column(m.group(2))
+        notes.append(f"MIGRATION_CHECK: {table}.{ck}: {sql}")
+    elif op == "create_foreign_key":
+        if len(call.args) != 4 or set(kw) - {"ondelete", "onupdate"}:
+            raise NotAdditive(f"{where(call, name)}: create_foreign_key(name, table, [cols], [cols]) only")
+        const_str(call.args[0], name)
+        const_str(call.args[1], name)
+        for col in const_names(call.args[2], name):
+            new_column(col)
+        const_names(call.args[3], name)
+        for v in kw.values():
+            const_str(v, name)
+    else:  # alter_column
+        if (len(call.args) != 1 or set(kw) != {"server_default"}
+                or not (isinstance(kw["server_default"], ast.Constant) and kw["server_default"].value is None)):
+            raise NotAdditive(f"{where(call, name)}: alter_column(col, server_default=None) only")
+        col = const_str(call.args[0], name)
+        new_column(col)
+        notes.append(f"MIGRATION_NOTE: {table}.{col}: server_default dropped - inserts must supply it")
+
+
+def added_column(call, name):
+    """Column name of an add_column(...) call (already checked to carry exactly one sa.Column)."""
+    col = next(a for a in call.args if isinstance(a, ast.Call) and sa_path(a.func) and a.func.attr == "Column")
+    if not col.args:
+        raise NotAdditive(f"{where(call, name)}: sa.Column needs a name")
+    return const_str(col.args[0], name)
+
+
 def check_call(call, receiver, name, ops):
     if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
             and isinstance(call.func.value, ast.Name) and call.func.value.id == receiver):
@@ -147,14 +242,22 @@ def check_call(call, receiver, name, ops):
     ops.append(op)
 
 
-def check_upgrade(fn, name):
+def check_upgrade(fn, name, consts=None, notes=None):
     ops = []
+    consts = consts or {}
+    notes = notes if notes is not None else []
+    added = set()  # (table, column) added by this migration so far
     check_signature(fn, name)
     for stmt in fn.body:
         if isinstance(stmt, ast.Pass) or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)):
             continue
         if isinstance(stmt, ast.Expr):
             check_call(stmt.value, "op", name, ops)
+            if ops[-1] == "add_column":
+                call = stmt.value
+                if not call.args:
+                    raise NotAdditive(f"{where(call, name)}: add_column needs a table")
+                added.add((const_str(call.args[0], name), added_column(call, name)))
             continue
         if isinstance(stmt, ast.With) and len(stmt.items) == 1:
             item = stmt.items[0]
@@ -162,6 +265,9 @@ def check_upgrade(fn, name):
             if (isinstance(ctx, ast.Call) and isinstance(ctx.func, ast.Attribute) and ctx.func.attr == "batch_alter_table"
                     and isinstance(ctx.func.value, ast.Name) and ctx.func.value.id == "op"
                     and isinstance(item.optional_vars, ast.Name)):
+                if not ctx.args:
+                    raise NotAdditive(f"{where(ctx, name)}: batch_alter_table needs a table")
+                table = const_str(ctx.args[0], name)
                 for a in ctx.args:
                     check_expr(a, name)
                 for k in ctx.keywords:
@@ -174,15 +280,23 @@ def check_upgrade(fn, name):
                 for inner in stmt.body:
                     if not isinstance(inner, ast.Expr):
                         raise NotAdditive(f"{where(inner, name)}: only {alias}.add_column(...) inside batch_alter_table")
-                    check_call(inner.value, alias, name, ops)
+                    call = inner.value
+                    if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                            and isinstance(call.func.value, ast.Name) and call.func.value.id == alias
+                            and call.func.attr in NEW_COLUMN_OPS):
+                        check_new_column_op(call, call.func.attr, table, added, consts, name, notes)
+                        ops.append(call.func.attr)
+                        continue
+                    check_call(call, alias, name, ops)
+                    added.add((table, added_column(call, name)))
                 ops.append("batch_alter_table")
                 continue
         raise NotAdditive(f"{where(stmt, name)}: {type(stmt).__name__} is not allowed in upgrade()")
     return ops
 
 
-def check_module(tree, name):
-    upgrade, seen = None, set()
+def check_module(tree, name, notes=None):
+    upgrade, seen, consts = None, set(), {}
     for stmt in tree.body:
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
             continue
@@ -200,6 +314,16 @@ def check_module(tree, name):
                     check_annotation(stmt.annotation, name)
                 check_expr(stmt.value, name)
                 continue
+            # MRK-206: UPPER_CASE = ("a", "b") - literal strings only, each name once, never op/sa/META
+            if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+                    and CONST_NAME.match(stmt.targets[0].id) and isinstance(stmt.value, (ast.Tuple, ast.List))
+                    and stmt.value.elts and all(isinstance(e, ast.Constant) and isinstance(e.value, str)
+                                                for e in stmt.value.elts)):
+                cname = stmt.targets[0].id
+                if cname in consts:
+                    raise NotAdditive(f"{where(stmt, name)}: second assignment of {cname}")
+                consts[cname] = tuple(e.value for e in stmt.value.elts)
+                continue
         # exactly one definition each: a first definition's defaults/decorators run at import even when a second,
         # harmless one replaces it (Codex review P1) - every definition is checked and duplicates are refused
         if isinstance(stmt, ast.FunctionDef) and stmt.name in ("upgrade", "downgrade"):
@@ -213,7 +337,7 @@ def check_module(tree, name):
         raise NotAdditive(f"{where(stmt, name)}: {type(stmt).__name__} at module level")
     if upgrade is None:
         raise NotAdditive(f"{name}: no upgrade()")
-    return check_upgrade(upgrade, name)
+    return check_upgrade(upgrade, name, consts, notes)
 
 
 def meta(tree):
@@ -259,8 +383,11 @@ def main():
         if not chain:
             raise NotAdditive("old and new head are the same")
         for rev, name, tree in reversed(chain):
-            ops = check_module(tree, name)
+            notes = []
+            ops = check_module(tree, name, notes)
             print(f"MIGRATION_OPS: {rev} ({name}): {', '.join(ops) or 'none'}")
+            for n in notes:
+                print(n)
     except NotAdditive as e:
         print(f"MIGRATION_OPS_NOT_ADDITIVE: {e}")
         return 1
