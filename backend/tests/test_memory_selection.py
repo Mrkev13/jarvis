@@ -27,8 +27,9 @@ DATA = json.loads((Path(__file__).parent / 'data' / 'memory_selection_cases.json
 def memories():
     out = []
     for m in DATA['memories']:
+        # MRK-111: `status` (výchozí confirmed); `supersedes` je v datech jen pro čtenáře – výběr řídí stav staré
         mem = Memory(area=m['area'], category=m['category'], content=m['content'], importance=m['importance'],
-                     active=m.get('active', True))
+                     active=m.get('active', True), status=m.get('status', 'confirmed'))
         mem.created_at = mem.updated_at = datetime.fromisoformat(m['updated'])
         mem.case_id = m['id']
         out.append(mem)

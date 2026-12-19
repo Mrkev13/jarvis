@@ -22,6 +22,7 @@ from llm_budget import estimate_tokens
 from llm_config import DEFAULT_CONTEXT_TARGET_TOKENS, DEFAULT_MAX_CONTEXT_TOKENS
 from models import Memory
 import memory_service
+from statuses import MEMORY_INVALID_STATUSES
 from module_contracts import ContextRequest
 from module_registry import MODULES, ModuleAccess, all_contributions, current_access
 from statuses import REMINDER_ACTIVE_STATUSES
@@ -157,11 +158,13 @@ def _tokens(text: str) -> set[str]:
 
 
 def rank_memories(memories: list[Memory], message: str, areas: frozenset[str], *, planner: bool) -> list[Memory]:
-    """Deterministické řazení: aktivní, překryv slov, oblast, důležitost, recency jako tiebreak."""
+    """Deterministické řazení: aktivní, překryv slov, oblast, důležitost, recency jako tiebreak.
+
+    MRK-111: zrušená a nahrazená vzpomínka se nevybere nikdy (i kdyby ji volající nepřefiltroval)."""
     msg_tokens = _tokens(message)
     scored = []
     for m in memories:
-        if not m.active:
+        if not m.active or memory_service.status_of(m) in MEMORY_INVALID_STATUSES:
             continue
         shared = msg_tokens & _tokens(m.content or "")
         overlap = len(shared)
@@ -242,7 +245,9 @@ def build_current_context(
     broad = wants_broad_memory(message)
     memories = rank_memories(memory_service.usable(db.query(Memory), now_utc).all(), message,
                              areas if broad else explicit, planner=broad)
-    memory_lines = [f"- [{m.area}/{m.category}] {short(m.content, MEMORY_CHARS)}" for m in memories]
+    # MRK-111: zvažovaná možnost nese štítek, aby ji model nepodal jako dohodu
+    memory_lines = [f"- [{m.area}/{m.category}]{memory_service.prompt_label(m)} {short(m.content, MEMORY_CHARS)}"
+                    for m in memories]
     memory_checked = planner_like or bool(memory_lines)
 
     if not sections and not memory_lines:

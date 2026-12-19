@@ -3732,6 +3732,54 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 29b) MRK-111 – Paměť: stav platnosti, zdroj, odkazy na nahrazenou / nahrazující vzpomínku, ruční změna stavu
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const patched = [];
+  const { ctx, page, errors } = await open("/memory", {
+    width, height: 900,
+    setup: async (p) => p.route("**/memory/*", async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      patched.push({ url: route.request().url(), body: JSON.parse(route.request().postData() || "{}") });
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "ok" }) });
+    }),
+  });
+  const list = page.getByRole("list", { name: "Poznámky paměti" });
+  await list.waitFor({ timeout: 5000 }).catch(() => undefined);
+  const oldRow = list.locator('[data-search-target="memory-92"]');
+  const newRow = list.locator('[data-search-target="memory-93"]');
+  const consideredRow = list.locator('[data-search-target="memory-94"]');
+  check(`paměť stav ${label}: nahrazená má štítek a odkaz na novou`,
+    (await oldRow.locator('[data-memory-status="superseded"]').innerText()) === "Nahrazeno"
+      && (await oldRow.locator('[data-memory-link="superseded-by"] a').getAttribute("href")) === "/memory?memory=93");
+  check(`paměť stav ${label}: nová odkazuje na nahrazenou a ukazuje zdroj`,
+    (await newRow.locator('[data-memory-link="supersedes"] a').getAttribute("href")) === "/memory?memory=92"
+      && (await newRow.innerText()).includes("Zdroj: chat s Jarvisem")
+      && (await newRow.locator("[data-memory-status]").count()) === 0);
+  check(`paměť stav ${label}: zvažovaná má štítek`, (await consideredRow.locator('[data-memory-status="considered"]').innerText()) === "Zvažováno");
+  check(`paměť stav ${label}: starší vzpomínka bez zdroje`, (await list.locator('[data-search-target="memory-1"]').innerText()).includes("Zdroj: neznámý"));
+  const linkBox = await newRow.locator('[data-memory-link="supersedes"] a').boundingBox();
+  check(`paměť stav ${label}: odkaz je dost velký na dotyk`, Boolean(linkBox && linkBox.height >= 40), JSON.stringify(linkBox));
+  await page.getByLabel("Stav", { exact: true }).first().selectOption("valid");
+  check(`paměť stav ${label}: filtr Platné pro AI skryje nahrazenou`, await eventually(async () => (await list.locator('[data-search-target="memory-92"]').count()) === 0 && (await list.locator('[data-search-target="memory-93"]').count()) === 1, 3000));
+  await page.getByLabel("Stav", { exact: true }).first().selectOption("superseded");
+  check(`paměť stav ${label}: filtr Nahrazeno`, await eventually(async () => (await list.locator("li[data-search-target]").count()) === 1, 3000));
+  await page.getByLabel("Stav", { exact: true }).first().selectOption("all");
+  check(`paměť stav ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await page.screenshot({ path: `${OUT}memory-status-${label}.png`, fullPage: true });
+  if (label === "desktop") {
+    await consideredRow.getByRole("button", { name: "Upravit" }).click();
+    const form = consideredRow.locator("form");
+    check("paměť stav: úprava ukazuje aktuální stav", (await form.getByLabel("Stav").inputValue()) === "considered");
+    await form.getByLabel("Stav").selectOption("cancelled");
+    await form.getByRole("button", { name: "Uložit změny" }).click();
+    check("paměť stav: ruční změna stavu odešle status", await eventually(() => patched.length === 1 && patched[0].url.endsWith("/memory/94") && patched[0].body.status === "cancelled", 3000), JSON.stringify(patched));
+    await oldRow.getByRole("button", { name: "Upravit" }).click();
+    check("paměť stav: nahrazená nemá výběr stavu", (await oldRow.locator("form select").count()) === 0 && (await oldRow.innerText()).includes("vrátíš jen zrušením nahrazení"));
+  }
+  check(`paměť stav ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 30) MRK-127 – World of Warcraft: alti s postupem k cíli, přidání postavy, cílový level, odebrání, bez klíčů návod
 {
   const MOCK = "http://127.0.0.1:8000/__mock";
