@@ -1215,6 +1215,7 @@ fn main() {
             roaming::resize_mascot(&shared, app.handle(), false);
             if let Some(w) = app.get_webview_window(MASCOT) {
                 place_mascot(&w, lock(&shared.config).mascot_pos);
+                roaming::keep_on_screen(&shared, app.handle());
                 // MRK-202: položky rychlého menu draka
                 w.on_menu_event(|window, event| {
                     dragon_menu::on_popup_event(window.app_handle(), event.id().as_ref())

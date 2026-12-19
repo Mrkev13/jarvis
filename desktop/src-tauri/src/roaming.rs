@@ -294,6 +294,22 @@ pub fn resize_mascot(shared: &Shared, app: &AppHandle, keep_feet: bool) {
     let _ = shared.update_config(|c| c.mascot_pos = Some(home));
 }
 
+/// MRK-205: po startu celé okno na pracovní plochu – uložené bidýlko může být z doby, kdy byl drak menší (jinak
+/// by přečníval pod hlavní panel). Posunutou polohu uloží jako bidýlko.
+pub fn keep_on_screen(shared: &Shared, app: &AppHandle) {
+    let Some(w) = app.get_webview_window(MASCOT) else {
+        return;
+    };
+    let (Ok(pos), Some(g)) = (w.outer_position(), geometry(&w)) else {
+        return;
+    };
+    let home = g.clamp((pos.x, pos.y));
+    if home != (pos.x, pos.y) {
+        let _ = w.set_position(PhysicalPosition::new(home.0, home.1));
+        let _ = shared.update_config(|c| c.mascot_pos = Some(home));
+    }
+}
+
 /// „Zpět na bidýlko“: okamžitě, i uprostřed přeletu (výlet se zruší bez dohrání animace).
 pub fn go_home(shared: &Shared, app: &AppHandle) {
     let Some(w) = app.get_webview_window(MASCOT) else {
