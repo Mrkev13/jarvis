@@ -17,22 +17,33 @@ export function errorOf(e) {
   return { text: String(e), unsure: false };
 }
 
-/** Je poslední uživatelská zpráva v historii z Hubu právě tahle? (ověření po ztracené odpovědi) */
-export function lastUserIs(messages, text) {
-  const users = (messages || []).filter((m) => m && m.role === "user");
-  return users.length > 0 && String(users[users.length - 1].content || "").trim() === text.trim();
+/** Stav před odesláním pro pozdější ověření: konverzace a nejvyšší id zprávy, které okno znalo (id v Hubu rostou). */
+export function sendMark(conversationId, messages) {
+  let maxId = 0;
+  for (const m of messages || []) {
+    if (!Number.isInteger(m?.id)) return { conversationId, maxId: null };
+    maxId = Math.max(maxId, m.id);
+  }
+  return { conversationId, maxId };
 }
 
 /**
- * Co říct po ztracené odpovědi na odeslání, podle historie načtené z Hubu (`view` = null, když ani načtení nešlo).
- * Nikdy netvrdí „neodeslalo se“ bez důkazu: zpráva v historii = dorazila; bez historie = nevíme.
+ * Co říct po ztracené odpovědi na odeslání. `before` = sendMark před odesláním, `view` = historie načtená z Hubu
+ * (null, když ani načtení nešlo). Dorazila = v té samé konverzaci je **nová** zpráva (id > známé maximum)
+ * uživatele s tímhle textem – starší stejný text nic nedokazuje. Nejde-li to rozhodnout, nic netvrdí.
  */
-export function afterLostSend(view, text) {
-  if (!view) {
-    return { arrived: null, keepText: true,
-      text: "Hub neodpověděl – nevím, jestli zpráva dorazila. Než ji pošleš znovu, podívej se do Hubu." };
+export function afterLostSend(before, view, text) {
+  const unknown = { arrived: null, keepText: true,
+    text: "Hub neodpověděl – nevím, jestli zpráva dorazila. Než ji pošleš znovu, podívej se do Hubu." };
+  if (!view || !before || before.maxId === null || before.conversationId == null) return unknown;
+  if (view.conversation_id !== before.conversationId) return unknown;
+  const fresh = [];
+  for (const m of view.messages || []) {
+    if (!Number.isInteger(m?.id)) return unknown;
+    if (m.id > before.maxId) fresh.push(m);
   }
-  if (lastUserIs(view.messages, text)) {
+  const want = text.trim();
+  if (fresh.some((m) => m.role === "user" && String(m.content || "").trim() === want)) {
     return { arrived: true, keepText: false,
       text: "Zpráva dorazila, jen se ztratila odpověď. Historie je načtená z Hubu (případný návrh změny najdeš tam)." };
   }
@@ -159,6 +170,7 @@ function mount() {
     const text = input.value.trim();
     if (!text || state.waiting) return;
     state.waiting = true;
+    const mark = sendMark(state.conversationId, state.messages);
     state.messages = [...state.messages, { role: "user", content: text }];
     render();
     try {
@@ -182,7 +194,7 @@ function mount() {
         } catch {
           view = null;
         }
-        const r = afterLostSend(view, text);
+        const r = afterLostSend(mark, view, text);
         if (view && r.arrived) apply(view);
         if (!r.keepText) input.value = "";
         showError(r.text);
