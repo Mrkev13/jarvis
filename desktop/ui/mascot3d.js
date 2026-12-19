@@ -286,8 +286,18 @@ async function start() {
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, alphaBuf);
     jarvis.dispatchEvent(new CustomEvent("jarvis-alpha", { detail: { data: alphaBuf, width, height } }));
   };
+  let alphaRaf = 0;
   jarvis.addEventListener("jarvis-alpha-request", () => {
     alphaWanted = true;
+    // smyčka stojí (omezený pohyb: jen klidné snímky na změnu výrazu) → žádný další draw by požadavek neobsloužil;
+    // vykreslit jednou aktuální scénu bez posunu animace a přečíst průhlednost
+    if (raf || timer || stillRaf || alphaRaf || document.hidden) return;
+    alphaRaf = requestAnimationFrame(() => {
+      alphaRaf = 0;
+      if (!alphaWanted) return;
+      renderer.render(s.scene, s.camera);
+      sendAlpha();
+    });
   });
 
   const color = new THREE.Color(MOOD_COLORS.idle);
