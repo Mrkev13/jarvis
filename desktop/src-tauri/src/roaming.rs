@@ -185,7 +185,10 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             let r = lock(&shared.roam);
             (r.wants_windows(now), r.seat_window())
         };
-        let windows = if may && windows && lock(&shared.config).mascot_windows {
+        // MRK-197: seznam oken chodí bez ohledu na volbu „sedat na okna“ (ta jen povoluje sezení, `seats`) – řadič
+        // ho potřebuje i k uhnutí, aby nezakryl ovládání jiného okna
+        let seats = lock(&shared.config).mascot_windows;
+        let windows = if may && windows {
             system::top_windows()
         } else {
             Vec::new()
@@ -238,6 +241,7 @@ pub fn roam_loop(shared: Arc<Shared>, app: AppHandle) {
             monitors,
             avoid,
             obstacle,
+            seats,
         };
         let (step, reason) = {
             let mut r = lock(&shared.roam);
