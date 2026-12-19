@@ -286,3 +286,50 @@ export function roamFacing(dir, currentYaw, viewYaw, phase) {
   if (dir > 0) return viewYaw;
   return currentYaw;
 }
+
+/**
+ * MRK-200: náklon v letu – v rovině obrazovky se drak nakloní do směru letu (vršek napřed), při chůzi jen
+ * nepatrně; přistání a klid ho srovnají. Kladné = proti směru hodinových ručiček (doleva).
+ */
+export const ROAM_BANK = { fly: 0.16, take_off: 0.1, walk: 0.03 };
+export function roamBank(phase, dir) {
+  const k = ROAM_BANK[phase] || 0;
+  return dir < 0 ? k : dir > 0 ? -k : 0;
+}
+
+// ── MRK-199: vzhled 2 – výrazy očí, víčka podle únavy, barva reaktoru ──
+
+/** Výraz očí pro náladu z agenta (uzly Eye_*_<Výraz> v modelu); neznámá nálada = otevřené oči. */
+export const EYE_FOR_MOOD = {
+  idle: "open", thinking: "focus", success: "happy", warning: "wide", error: "stern", sleep: "closed",
+};
+export function eyeExpr(mood) {
+  return EYE_FOR_MOOD[mood] || "open";
+}
+
+/** Zornice jsou vidět jen u výrazů s otevřeným okem (ne u úsměvu ani zavřených očí). */
+export function pupilVisible(expr) {
+  return expr === "open" || expr === "focus" || expr === "wide" || expr === "stern";
+}
+
+/** Horní mez otevření očí: unavený drak má víčka přivřená (až o 30 %), v klidu v noci o kousek víc. */
+export function eyeOpenness(life, mood) {
+  if (mood !== "idle" && mood !== "thinking") return 1;
+  const l = normalizeLife(life);
+  return 1 - (0.3 * l.fatigue) / 100 - (mood === "idle" && l.daypart === "night" ? 0.08 : 0);
+}
+
+/** Posun zornice (v jednotkách modelu) za kurzorem; ukazatel x, y v rozsahu −1..1 jako v mascot3d.js, mimo okno střed. */
+export function pupilOffset(pointer) {
+  if (!pointer) return { x: 0, y: 0 };
+  const c = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
+  return { x: 0.012 * c(pointer.x), y: -0.008 * c(pointer.y) }; // y obrazovky roste dolů
+}
+
+/** Barvy reaktoru, které si uživatel může vybrat (klidová barva; výrazy úspěch/pozor/chyba zůstávají). */
+export const REACTOR_COLORS = {
+  cyan: 0x00d9ff, blue: 0x3b82f6, violet: 0xa855f7, green: 0x22c55e, amber: 0xf59e0b, red: 0xef4444, white: 0xe5f0ff,
+};
+export function reactorHex(name) {
+  return REACTOR_COLORS[name] ?? REACTOR_COLORS.cyan;
+}

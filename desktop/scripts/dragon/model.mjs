@@ -94,6 +94,19 @@ function torsoSurface(y, dir = 1) {
 }
 
 const DROP = 0.12;
+const HIP = [0.22, 0.56, -0.24]; // kyčelní kloub (pravá strana; levá zrcadlově)
+/** MRK-200: opěrný bod každé nohy na zemi v klidové póze (světové souřadnice) – z něj chůze počítá došlap. */
+export const FEET = {
+  Arm_L: [-0.34, 0.015, 0.47], Arm_R: [0.34, 0.015, 0.47],
+  Leg_L: [-0.42, 0.005, 0.05], Leg_R: [0.42, 0.005, 0.05],
+};
+// MRK-199: tlapa – shora tvar s náznakem tří prstů (dřív kvádr), ležící na zemi; počátek = zadní střed chodidla
+const PAW = () => {
+  const g = shapedPlate(smoothOutline([[-0.06, -0.09], [0.06, -0.09], [0.085, 0.0], [0.075, 0.07], [0.04, 0.1], [0.0, 0.085],
+    [-0.04, 0.1], [-0.075, 0.07], [-0.085, 0.0]], 16), 0.05, 0.02);
+  g.rotateX(Math.PI / 2); // prsty dopředu (+Z), výška ±0,045
+  return g;
+};
 
 export function buildDragon() {
   const mats = materials();
@@ -166,31 +179,36 @@ export function buildDragon() {
     const sh = v3(side * 0.3, 1.27, 0.2);
     const arm = node(`Arm_${L}`, body, sh.clone().sub(v3(0, 0.55, -0.3)).toArray());
     b = bucket();
-    const el = v3(side * 0.36, 0.86, 0.13);
+    const el = v3(side * 0.365, 0.88, 0.075); // MRK-199: loket víc vzadu – noha se lomí jako u zvířete
     const wr = v3(side * 0.34, 0.17 + DROP, 0.4);
-    const upper = [sh, v3(side * 0.345, 1.05, 0.15), el];
-    const fore = [el, v3(side * 0.35, 0.58, 0.27), wr];
-    b.graphite.push(taperTube(upper, (t) => 0.12 - 0.035 * t, { radial: 11, segments: 8, depth: 1.15 }));
-    b.graphite.push(taperTube(fore, (t) => 0.078 - 0.02 * t, { radial: 11, segments: 8 }));
-    b.joint.push(sphere(0.07, [1, 1, 1], el, 10));
-    b.joint.push(sphere(0.055, [1, 1, 1], wr, 10));
-    // ramenní kryt (přes rameno a horní část paže) a chránič předloktí
-    // dvouvrstvý ramenní kryt (překrývající se skořepiny) – výraznější rameno bez „krabice“
-    b.titanium.push(mirrorIf(shell(0.15, [1.0, 0.95, 1.12], -0.15, Math.PI * 0.95, 0.12, Math.PI * 0.42, 14).rotateZ(-0.35).translate(0.31, 1.27, 0.2), side));
-    b.graphite.push(mirrorIf(shell(0.138, [1.0, 0.95, 1.1], -0.1, Math.PI * 0.9, Math.PI * 0.38, Math.PI * 0.2, 14).rotateZ(-0.3).translate(0.325, 1.23, 0.2), side));
-    b.titanium.push(armorBand([v3(side * 0.358, 0.72, 0.2), v3(side * 0.352, 0.6, 0.27), v3(side * 0.347, 0.47, 0.33)],
+    const upper = [sh, v3(side * 0.35, 1.07, 0.13), el];
+    const fore = [el, v3(side * 0.355, 0.6, 0.2), wr];
+    // MRK-199: paže jako sval (nahoře silná, k lokti štíhlá), předloktí plynule do zápěstí; klouby zapuštěné
+    b.graphite.push(taperTube(upper, (t) => 0.115 - 0.045 * t + 0.018 * Math.sin(Math.PI * t), { radial: 11, segments: 7, depth: 1.2, side: sideDir }));
+    b.graphite.push(taperTube(fore, (t) => 0.074 - 0.016 * t + 0.008 * Math.sin(Math.PI * t), { radial: 10, segments: 6, depth: 1.1, side: sideDir }));
+    b.joint.push(sphere(0.06, [0.9, 1, 1.05], el.clone().add(v3(0, 0, -0.01)), 10));
+    b.joint.push(sphere(0.05, [1, 0.9, 1.05], wr, 10));
+    // loket: titanový chránič přes zadní stranu kloubu (místo holé koule)
+    b.titanium.push(armorBand([el.clone().add(v3(0, 0.07, -0.01)), el.clone().add(v3(0, 0, -0.025)), el.clone().add(v3(0, -0.07, 0.01))],
+      (t) => 0.072 - 0.006 * t, { ...arc(1.6, 4.4), thick: 0.016, side: sideDir, arcSeg: 7, segments: 4 }));
+    // rameno: překrývající se lamely po horní části paže (jako pancíř, ne kovová koule)
+    const pauldron = (dy, r, k) => armorBand([sh.clone().add(v3(-side * 0.01, 0.06 - dy, 0)), v3(side * 0.335, 1.2 - dy, 0.18), v3(side * 0.35, 1.1 - dy, 0.16)],
+      (t) => r - 0.035 * t * t, { ...arc(-0.7 - 0.15 * k, 1.9 + 0.15 * k), thick: 0.018, side: sideDir, arcSeg: 7, segments: 4 });
+    b.titanium.push(pauldron(0, 0.13, 0));
+    b.graphite.push(pauldron(0.085, 0.128, 1));
+    b.titanium.push(armorBand([v3(side * 0.358, 0.72, 0.146), v3(side * 0.355, 0.6, 0.2), v3(side * 0.349, 0.47, 0.284)],
       (t) => 0.093 - 0.012 * t, { ...arc(-0.5, 2.1), thick: 0.016, side: sideDir, arcSeg: 8, segments: 6 }));
-    b.glow.push(plateBetween(v3(side * 0.43, 0.68, 0.245), v3(side * 0.42, 0.55, 0.305), 0.014, 0.012, 0.005));
-    const paw = plate(0.16, 0.08, 0.22, 0.03);
-    paw.translate(side * 0.34, 0.055 + DROP, 0.49);
-    b.graphite.push(paw);
-    const toe = plate(0.13, 0.03, 0.1, 0.012);
-    toe.translate(side * 0.34, 0.105 + DROP, 0.47);
-    b.titanium.push(toe);
+    b.glow.push(plateBetween(v3(side * 0.43, 0.68, 0.172), v3(side * 0.425, 0.55, 0.243), 0.014, 0.012, 0.005));
+    b.flush(arm, mats);
+    // tlapa: zaoblená (dřív kvádr), titanový kryt prstů; MRK-200: vlastní uzel s kloubem v zápěstí, aby mohla zůstat
+    // naplocho na zemi, i když je noha natočená (chůze, ležení)
+    const paw = node(`Paw_${L}`, arm, wr.clone().sub(sh).toArray());
+    b.graphite.push(PAW().translate(side * 0.34, 0.06 + DROP, 0.47));
+    b.titanium.push(shell(1, [0.07, 0.035, 0.075], 0, Math.PI * 2, 0, Math.PI * 0.45, 8).translate(side * 0.34, 0.08 + DROP, 0.47));
     for (const dx of [-0.06, 0, 0.06]) {
       b.joint.push(cone(v3(side * 0.34 + dx, 0.05 + DROP, 0.59), v3(dx * 0.4, -0.25, 1), 0.11, 0.024, 8));
     }
-    b.flush(arm, mats);
+    b.flush(paw, mats);
   }
 
   // --- krk (o ~20 % kratší než dřív) a hlava ---
@@ -199,7 +217,7 @@ export function buildDragon() {
   b = bucket();
   // krk vychází z trupu širší a do hlavy se zužuje; místo prstenců překrývající se hřbetní pláty a hrdelní lamely
   const NECK = [v3(0, 1.34, 0.06), v3(0, 1.58, 0.17), v3(0, 1.8, 0.33)];
-  const neckR = (t) => 0.25 - 0.09 * t;
+  const neckR = (t) => 0.285 - 0.105 * t; // MRK-199: silnější krk (uzly Neck/Head beze změny)
   b.graphite.push(taperTube(NECK, neckR, { radial: 14, segments: 10, depth: 0.95 }));
   const neckCurve = new THREE.CatmullRomCurve3(NECK, false, "centripetal");
   const neckPts = (t0, t1) => [0, 0.5, 1].map((k) => neckCurve.getPointAt(t0 + (t1 - t0) * k));
@@ -212,6 +230,10 @@ export function buildDragon() {
       { a0: -Math.PI / 2 - 0.7, a1: -Math.PI / 2 + 0.7, thick: 0.016, depth: 0.95, arcSeg: 6, segments: 3 }));
     if (i === 1 || i === 2) b.glow.push(plateBetween(neckCurve.getPointAt(t).add(v3(0, -0.02, neckR(t) * 0.95 + 0.02)), neckCurve.getPointAt(t + 0.1).add(v3(0, -0.02, neckR(t) * 0.95 + 0.02)), 0.02, 0.01, 0.004));
   });
+  // MRK-199: límec u trupu opticky zkrátí krk – spodní třetina zmizí pod pancířem
+  b.titanium.push(armorBand(neckPts(0, 0.3), (t) => neckR(0.3 * t) + 0.045 - 0.02 * t,
+    { a0: -Math.PI, a1: Math.PI, thick: 0.03, depth: 0.98, arcSeg: 14, segments: 3 }));
+  b.graphite.push(armorBand(neckPts(0.28, 0.33), () => neckR(0.3) + 0.012, { a0: -Math.PI, a1: Math.PI, thick: 0.012, depth: 0.97, arcSeg: 12, segments: 1 }));
   b.flush(neck, mats);
 
   const headAt = v3(0, 1.86, 0.36);
@@ -230,17 +252,28 @@ export function buildDragon() {
     sc.translate(side * 0.2, 1.33, -0.13);
     b.titanium.push(sc);
     b.joint.push(orient(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 14), v3(side, 0.25, -0.2), at.clone().add(v3(-side * 0.05, -0.01, 0.0))));
+    // MRK-199: závěs křídla – vidlice ze dvou titanových čelistí kolem čepu a píst ukotvený v lopatce
+    for (const dz of [0.075, -0.075]) {
+      const jawPlate = plate(0.1, 0.13, 0.022, 0.008);
+      jawPlate.rotateY(side * 0.2);
+      jawPlate.translate(at.x - side * 0.06, at.y - 0.02, at.z + dz);
+      b.titanium.push(jawPlate);
+    }
+    b.joint.push(orient(new THREE.CylinderGeometry(0.022, 0.022, 0.2, 8), v3(side * 0.6, 0.8, -0.1), v3(side * 0.17, 1.28, -0.12)));
+    b.titanium.push(orient(new THREE.CylinderGeometry(0.032, 0.032, 0.11, 10), v3(side * 0.6, 0.8, -0.1), v3(side * 0.13, 1.22, -0.11)));
   }
   b.flush(body, mats);
   for (const side of [1, -1]) buildWing(body, side, mats);
 
   // ================= Hips (stehna a zadní tlapy – stojí na zemi) =================
+  // MRK-200: každá zadní noha je vlastní uzel Leg_L/R s kloubem v kyčli (chůze); Hips zůstává jako dřív
   const hips = node("Hips", root);
-  b = bucket();
   for (const side of [1, -1]) {
     const sideDir = v3(side, 0, 0);
+    const leg = node(`Leg_${side > 0 ? "R" : "L"}`, hips, [side * HIP[0], HIP[1], HIP[2]]);
+    b = bucket();
     // tři logické segmenty: stehno (kloub v pánvi) → bérec → chodidlo; stehno je zploštělé a kryté tvarovaným plátem
-    const hip = v3(side * 0.22, 0.56, -0.24);
+    const hip = v3(side * HIP[0], HIP[1], HIP[2]);
     const knee = v3(side * 0.37, 0.36, 0.06);
     const heel = v3(side * 0.41, 0.1, -0.15);
     const thigh = [hip, v3(side * 0.33, 0.5, -0.1), knee];
@@ -252,14 +285,14 @@ export function buildDragon() {
     b.graphite.push(taperTube([knee, v3(side * 0.4, 0.22, -0.06), heel], (t) => 0.085 - 0.02 * t, { radial: 10, segments: 6, side: sideDir }));
     b.titanium.push(armorBand([knee.clone().add(v3(0, -0.03, 0.02)), v3(side * 0.405, 0.2, -0.05)], () => 0.095,
       { a0: -0.4, a1: 1.6, thick: 0.016, side: sideDir, arcSeg: 6, segments: 3 }));
-    const foot = plate(0.17, 0.08, 0.34, 0.03);
-    foot.translate(side * 0.42, 0.045, 0.06);
+    const foot = PAW().scale(1.05, 1.1, 1.8);
+    foot.translate(side * 0.42, 0.054, 0.05);
     b.graphite.push(foot);
     for (const dx of [-0.055, 0, 0.055]) {
       b.joint.push(cone(v3(side * 0.42 + dx, 0.04, 0.22), v3(dx * 0.4, -0.25, 1), 0.1, 0.022, 8));
     }
+    b.flush(leg, mats);
   }
-  b.flush(hips, mats);
 
   // trup níž (kompaktnější sed, kratší přední nohy) – tlapy výše počítají s DROP, takže stojí na zemi
   body.position.y -= DROP;
@@ -275,17 +308,33 @@ export function buildDragon() {
 function buildHead(head, mats) {
   const b = bucket();
   b.graphite.push(sphere(0.25, [1.0, 0.8, 1.0], v3(0, 0.05, -0.01), 20)); // lebka
-  b.graphite.push(taperTube([v3(0, 0.02, 0.08), v3(0, -0.0, 0.26), v3(0, -0.03, 0.38)], (t) => 0.18 - 0.07 * t, { radial: 18, segments: 10, width: 1.08, depth: 0.7 })); // čenich
+  const SNOUT = [v3(0, 0.02, 0.08), v3(0, -0.0, 0.26), v3(0, -0.03, 0.38), v3(0, -0.045, 0.43)];
+  const snoutR = (t) => 0.18 - 0.125 * t ** 1.7; // MRK-199: čenich se k nosu zužuje do špičky (dřív plochý ovál)
+  b.graphite.push(taperTube(SNOUT, snoutR, { radial: 18, segments: 10, width: 1.08, depth: 0.7 })); // čenich
+  // MRK-199: čenich už není hladký černý ovál – titanové líce po stranách horní čelisti, nozdry na špičce
+  const snoutCurve = new THREE.CatmullRomCurve3(SNOUT, false, "centripetal");
+  const snoutPts = [0.2, 0.55, 0.88].map((t) => snoutCurve.getPointAt(t));
+  const cheek = armorBand(snoutPts, (t) => snoutR(0.2 + 0.68 * t) + 0.01,
+    { a0: -0.6, a1: 0.5, thick: 0.016, width: 1.08, depth: 0.7, arcSeg: 6, segments: 6 });
+  b.titanium.push(cheek, mirrorX(cheek.clone()));
+  for (const side of [1, -1]) {
+    const nostril = shapedPlate(smoothOutline([[-0.012, 0], [0, 0.007], [0.016, 0.003], [0.012, -0.005], [-0.004, -0.006]], 12), 0.008, 0.002);
+    nostril.rotateX(-0.9);
+    nostril.rotateY(side * 0.5);
+    nostril.translate(side * 0.035, 0.0, 0.405);
+    b.joint.push(side < 0 ? mirrorX(nostril) : nostril);
+  }
   // helma: titanová skořepina přes temeno + hřbet čenichu (souvislý pancíř místo plochých dílů)
   b.titanium.push(shell(0.258, [1.0, 0.82, 1.02], 0, Math.PI * 2, 0, 0.95, 20).rotateX(0.12).translate(0, 0.055, -0.015));
   b.titanium.push(taperTube([v3(0, 0.19, 0.1), v3(0, 0.135, 0.25), v3(0, 0.07, 0.385)], (t) => 0.07 - 0.03 * t, { radial: 14, segments: 8, width: 1.25, depth: 0.45 }));
-  // obočí: šikmé ochranné lišty nad očima (vnější konec výš)
+  // obočí: lišta vyrůstá z okraje helmy a sleduje její zakřivení (MRK-199: dřív samostatná krabička)
+  const onHelmet = (r, theta, phi) => v3(-r * Math.cos(phi) * Math.sin(theta), r * Math.cos(theta), r * Math.sin(phi) * Math.sin(theta))
+    .multiply(v3(1.0, 0.82, 1.02)).applyEuler(new THREE.Euler(0.12, 0, 0)).add(v3(0, 0.055, -0.015));
   for (const side of [1, -1]) {
-    const g = plate(0.17, 0.045, 0.12, 0.018);
-    g.rotateY(side * 0.45);
-    g.rotateZ(side * 0.32);
-    g.translate(side * 0.135, 0.145, 0.15);
-    b.titanium.push(g);
+    const eyePhi = side > 0 ? 2.155 : Math.PI - 2.155; // směr oka od středu helmy
+    const inward = -side; // k nosu = menší / větší φ
+    const brow = [-0.42, -0.1, 0.22, 0.5].map((d, k) => onHelmet(0.262, 1.17 - 0.05 * k, eyePhi + inward * d));
+    b.titanium.push(taperTube(brow, (t) => 0.03 - 0.016 * t, { radial: 8, segments: 7, width: 1.0, depth: 0.55, side: v3(0, 1, 0) }));
     // tmavá oční jamka – kontrast pro oči i v malé velikosti
     const sock = shapedPlate(smoothOutline([[-0.07, 0], [-0.03, 0.032], [0.04, 0.028], [0.072, 0.0], [0.03, -0.026], [-0.04, -0.028]], 24), 0.01, 0.004);
     sock.rotateZ(side * 0.18);
@@ -305,13 +354,15 @@ function buildHead(head, mats) {
   // čelist (samostatně ovladatelná)
   const jaw = node("Jaw", head, [0, -0.085, 0.06]);
   const j = bucket();
-  j.graphite.push(taperTube([v3(0, 0, -0.02), v3(0, -0.025, 0.15), v3(0, -0.035, 0.28)], (t) => 0.135 - 0.06 * t, { radial: 16, segments: 10, width: 1.0, depth: 0.5 }));
-  for (const side of [1, -1]) {
-    const g = plate(0.05, 0.1, 0.19, 0.02);
-    g.rotateY(side * 0.28);
-    g.translate(side * 0.15, 0.02, 0.04);
-    j.titanium.push(g);
-  }
+  // MRK-199: čelist sahá až pod špičku čenichu a v klidu na něj dosedá (zavřená tlama, žádná mezera)
+  const JAW = [v3(0, 0.004, -0.02), v3(0, -0.012, 0.16), v3(0, -0.014, 0.33)];
+  const jawR = (t) => 0.135 - 0.085 * t;
+  j.graphite.push(taperTube(JAW, jawR, { radial: 16, segments: 10, width: 1.0, depth: 0.5 }));
+  // čelist kryjí tvarované pláty po stranách a pod bradou místo plochých destiček
+  const jawSide = armorBand(JAW, (t) => jawR(t) + 0.01, { a0: -1.05, a1: 0.25, thick: 0.016, width: 1.0, depth: 0.5, arcSeg: 6, segments: 7 });
+  j.titanium.push(jawSide, mirrorX(jawSide.clone()));
+  j.graphite.push(armorBand(JAW.slice(1).concat([v3(0, -0.016, 0.35)]), (t) => jawR(0.5 + 0.5 * t) + 0.018,
+    { a0: -Math.PI / 2 - 0.45, a1: -Math.PI / 2 + 0.45, thick: 0.014, width: 1.0, depth: 0.5, arcSeg: 5, segments: 4 }));
   j.flush(jaw, mats, false);
 
   // oči: uzel Eye_L/R (mrkání = scale Y), uvnitř výrazy jako samostatné uzly (animace je přepíná scale 0/1)
@@ -319,6 +370,13 @@ function buildHead(head, mats) {
   const arc = [];
   for (let k = 0; k <= 10; k += 1) arc.push([Math.cos(Math.PI * (k / 10)) * 0.05, Math.sin(Math.PI * (k / 10)) * 0.03 - 0.008]);
   for (let k = 10; k >= 0; k -= 1) arc.push([Math.cos(Math.PI * (k / 10)) * 0.034, Math.sin(Math.PI * (k / 10)) * 0.014 - 0.008]);
+  // MRK-199: další výrazy (jen přidané uzly – kostra a animace beze změny): soustředěný (přemýšlí), vykulený
+  // (pozor), zamračený (chyba); x roste ven od nosu, pravé oko se zrcadlí
+  const focus = smoothOutline([[-0.052, -0.002], [-0.02, 0.009], [0.03, 0.01], [0.054, 0.002], [0.022, -0.008], [-0.03, -0.009]], 24);
+  const wide = smoothOutline([[-0.05, 0.002], [-0.028, 0.031], [0.022, 0.034], [0.054, 0.008], [0.03, -0.024], [-0.026, -0.026]], 24);
+  const stern = smoothOutline([[-0.05, -0.008], [-0.02, 0.002], [0.03, 0.02], [0.057, 0.006], [0.024, -0.015], [-0.03, -0.018]], 24);
+  // zornice: tmavá svislá štěrbina před svítícím okem, posouvá se za kurzorem (mascot3d.js)
+  const slit = smoothOutline([[0, 0.022], [0.0075, 0.004], [0.006, -0.012], [0, -0.022], [-0.006, -0.012], [-0.0075, 0.004]], 18);
   for (const side of [1, -1]) {
     const L = side > 0 ? "R" : "L";
     const eye = node(`Eye_${L}`, head, [side * 0.142, 0.083, 0.2], [0, side * 0.62, side * 0.18]);
@@ -326,12 +384,17 @@ function buildHead(head, mats) {
       Open: [shapedPlate(almond, 0.01, 0.004)],
       Happy: [shapedPlate(arc, 0.01, 0.003)],
       Closed: [plate(0.1, 0.01, 0.01, 0.004).translate(0, -0.008, 0)],
+      Focus: [shapedPlate(focus, 0.01, 0.003)],
+      Wide: [shapedPlate(wide, 0.01, 0.004)],
+      Stern: [shapedPlate(stern, 0.01, 0.004)],
     };
     for (const [name, geos] of Object.entries(variants)) {
       const v = node(`Eye_${L}_${name}`, eye, [0, 0, 0.004]);
       attachLocal(v, mats.glow, geos.map((g) => (side < 0 ? mirrorX(g) : g)), "glow");
       if (name !== "Open") v.scale.setScalar(0.0001); // výchozí: otevřené oči
     }
+    const pupil = node(`Eye_${L}_Pupil`, eye, [side * 0.006, 0.001, 0.016]);
+    attachLocal(pupil, mats.joint, [shapedPlate(slit, 0.004, 0.0015)], "joint");
   }
 }
 
@@ -448,10 +511,21 @@ function buildTail(root, mats) {
   }
 }
 
-/** Všechny uzly, které animace smí ovládat (kontrolováno v testu). */
-export const RIG_NODES = [
+/** Kostra z MRK-178 – na ní stojí všechny klipy; MRK-199 ji nesmí změnit (otisk v testu). */
+export const BASE_RIG_NODES = [
   "Body", "Chest", "Reactor", "Reactor_Core", "Reactor_Ring", "Neck", "Head", "Jaw", "Eye_L", "Eye_R",
   "Eye_L_Open", "Eye_L_Happy", "Eye_L_Closed", "Eye_R_Open", "Eye_R_Happy", "Eye_R_Closed",
   "Wing_L", "Wing_R", "Wing_L_Hand", "Wing_R_Hand", "Arm_L", "Arm_R", "Hips",
   ...TAIL.len.map((_, i) => `Tail_${String(i + 1).padStart(2, "0")}`),
 ];
+
+/** MRK-199: přidané výrazy očí a zornice (jen přepínání / posun v mascot3d.js, klipy na ně nesahají). */
+export const EXPRESSION_NODES = ["L", "R"].flatMap((s) => ["Focus", "Wide", "Stern", "Pupil"].map((n) => `Eye_${s}_${n}`));
+
+/** MRK-200: zadní nohy s kloubem v kyčli (jen přidané uzly pod Hips). */
+export const LEG_NODES = ["Leg_L", "Leg_R"];
+/** MRK-200: přední tlapy s kloubem v zápěstí (pod Arm_L/R). */
+export const PAW_NODES = ["Paw_L", "Paw_R"];
+
+/** Všechny uzly, které animace a postavička smí ovládat (kontrolováno v testu). */
+export const RIG_NODES = [...BASE_RIG_NODES, ...EXPRESSION_NODES, ...LEG_NODES, ...PAW_NODES];

@@ -41,6 +41,8 @@ pub struct MascotView {
     pub milestone_rev: u32,
     /// MRK-180: denní doba, únava, nepřítomnost a počítadlo návratů – jen řeč těla, výraz výše má přednost
     pub life: Life,
+    /// MRK-199: klidová barva reaktoru z nastavení (doplňuje agent z configu; tady výchozí)
+    pub reactor: String,
 }
 
 fn short(text: &str) -> String {
@@ -86,6 +88,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         personality_rev: state.personality_rev,
         milestone_rev: state.milestone_rev,
         life: state.life,
+        reactor: crate::look::default_reactor(),
     }
 }
 

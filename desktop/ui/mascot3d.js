@@ -23,11 +23,17 @@ import {
   pointerGesture,
   previewVariant,
   remember,
+  roamBank,
   roamFacing,
   startCelebration,
   trackPointer,
   variantGap,
   welcomeVariant,
+  eyeExpr,
+  eyeOpenness,
+  pupilOffset,
+  pupilVisible,
+  reactorHex,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 
@@ -104,14 +110,16 @@ async function build(renderer) {
   key.position.set(3, 4, 5);
   const fill = new THREE.DirectionalLight(0xc8d6ff, 0.9);
   fill.position.set(-4, 1.5, 3);
-  const rim = new THREE.DirectionalLight(0xd8f4ff, 3.2);
+  // MRK-199: silnější protisvětla – tmavý pancíř drží obrys i na tmavé tapetě
+  const rim = new THREE.DirectionalLight(0xd8f4ff, 4.4);
   rim.position.set(-2.5, 3, -4.5);
-  const rim2 = new THREE.DirectionalLight(0xd8f4ff, 1.6);
+  const rim2 = new THREE.DirectionalLight(0xd8f4ff, 2.6);
   rim2.position.set(4, 1.5, -3);
   scene.add(key, fill, rim, rim2);
 
   const root = gltf.scene;
   const pivot = new THREE.Group();
+  pivot.rotation.order = "ZYX"; // MRK-200: náklon (z) v rovině obrazovky, až po natočení (y)
   pivot.rotation.y = VIEW_YAW;
   pivot.add(root);
   scene.add(pivot);
@@ -130,12 +138,23 @@ async function build(renderer) {
     return n;
   };
   const head = node("Head");
+  const tailBase = ["Tail_01", "Tail_02", "Tail_03"].map((n) => root.getObjectByName(n)).filter(Boolean); // MRK-200
   const eyes = ["L", "R"].map((s) => ({
     eye: node(`Eye_${s}`),
     open: node(`Eye_${s}_Open`),
     happy: node(`Eye_${s}_Happy`),
     closed: node(`Eye_${s}_Closed`),
+    // MRK-199: další výrazy a zornice; starší GLB bez nich drak zvládne (výraz pak spadne na otevřené oči)
+    focus: root.getObjectByName(`Eye_${s}_Focus`),
+    wide: root.getObjectByName(`Eye_${s}_Wide`),
+    stern: root.getObjectByName(`Eye_${s}_Stern`),
+    pupil: root.getObjectByName(`Eye_${s}_Pupil`),
   }));
+  for (const e of eyes) if (e.pupil) e.pupilRest = e.pupil.position.clone();
+  // MRK-199: reaktor nasvítí pancíř kolem sebe barvou výrazu (intenzita podle jasu v draw)
+  const reactorLight = new THREE.PointLight(MOOD_COLORS.idle, 0, 0.9, 2);
+  reactorLight.position.set(0, 0, 0.06);
+  node("Reactor").add(reactorLight);
 
   // jemná záře kolem reaktoru a očí – drží čitelnost i ve 120 px
   const glowTex = radialTexture([[0, "rgba(255,255,255,1)"], [0.35, "rgba(255,255,255,.3)"], [1, "rgba(255,255,255,0)"]]);
@@ -244,7 +263,7 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, eyes, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -338,6 +357,10 @@ async function start() {
   let sleepK = 0; // 0 = vzhůru, 1 = spí (tlumené světlo, hlava nesleduje kurzor) – plynule
   let roaming = false; // MRK-188: drak právě jde / letí (okno posouvá agent), výraz mění jen oči a světla
   let yawTarget = s.pivot.rotation.y; // natočení podle směru cesty
+  let bankTarget = 0; // MRK-200: náklon do směru letu
+  let tailSwing = 0; // MRK-200: opoždění ocasu při otočení
+  const tailQ = new THREE.Quaternion();
+  const Y_AXIS = new THREE.Vector3(0, 1, 0);
   const all = () => [...Object.values(s.actions), ...s.variants, ...Object.values(s.special).filter(Boolean), ...Object.values(s.moves).filter(Boolean)];
   const isMove = (a) => Object.values(s.moves).includes(a);
   const scheduleVariant = (t, extra = 0) => {
@@ -360,10 +383,18 @@ async function start() {
     mix = null;
     delete jarvis.dataset.action;
   };
-  const setEyes = (expr) => {
-    for (const e of s.eyes) for (const k of ["open", "happy", "closed"]) e[k].scale.setScalar(k === expr ? 1 : 0.0001);
+  let eyesNow = "open";
+  const setEyes = (want) => {
+    const expr = s.eyes.every((e) => e[want]) ? want : want === "closed" || want === "happy" ? want : "open";
+    eyesNow = expr;
+    for (const e of s.eyes) {
+      for (const k of ["open", "happy", "closed", "focus", "wide", "stern"]) e[k]?.scale.setScalar(k === expr ? 1 : 0.0001);
+      if (e.pupil) e.pupil.visible = pupilVisible(expr);
+    }
   };
-  const exprOf = (m) => (m === "success" ? "happy" : m === "sleep" ? "closed" : "open");
+  const exprOf = eyeExpr;
+  let reactorBase = MOOD_COLORS.idle; // klidová barva reaktoru z nastavení (mascot.js → data-reactor)
+  const moodHex = (m) => (m === "idle" || m === "thinking" || m === "sleep" ? reactorBase : MOOD_COLORS[m]);
   // jednorázový klip prolnutý z toho, co právě běží; končí přesně v póze `after` v čase 0
   const playOnce = (action, after, t, fadeIn, fadeOut = VARIANT_FADE) => {
     action.reset().setEffectiveWeight(1).play();
@@ -391,7 +422,7 @@ async function start() {
     const was = mood;
     mood = m;
     moodSince = t;
-    target.setHex(MOOD_COLORS[m]);
+    target.setHex(moodHex(m));
     pendingEyes = null;
     if (roaming && !instant) {
       // během cesty se postoj nemění (jde / letí dál); výraz ukážou oči, světla a ukazatele, postoj po dosednutí
@@ -441,6 +472,11 @@ async function start() {
   // vykreslí jeden snímek; nic neplánuje (plánuje jen smyčka `loop`)
   const draw = (now, force = false) => {
     const t = now / 1000;
+    const base = reactorHex(jarvis.dataset.reactor);
+    if (base !== reactorBase) {
+      reactorBase = base;
+      if (mood) target.setHex(moodHex(mood));
+    }
     applyMood(t, force || !current);
     const sinceMood = t - moodSince;
     if (pendingEyes && (force || t >= pendingEyes.at)) {
@@ -511,7 +547,13 @@ async function start() {
     s.mixer.timeScale = mood === "idle" && !once && !roaming ? lifeSpeed(life) : 1;
     s.mixer.update(dt);
     // MRK-188: otočení podle směru cesty (plynule, ~0,3 s)
+    const yawBefore = s.pivot.rotation.y;
     s.pivot.rotation.y += (yawTarget - s.pivot.rotation.y) * (force ? 1 : 1 - Math.exp(-dt * 8));
+    // MRK-200: ocas se při otočení setrvačností opozdí za tělem a pak dorovná (klip stopy ocasu přepíše každý snímek)
+    const yawVel = dt > 0 ? (s.pivot.rotation.y - yawBefore) / dt : 0;
+    tailSwing += (Math.max(-0.5, Math.min(0.5, -0.22 * yawVel)) - tailSwing) * (force ? 1 : 1 - Math.exp(-dt * 3));
+    if (Math.abs(tailSwing) > 1e-3) for (const n of s.tailBase) n.quaternion.multiply(tailQ.setFromAxisAngle(Y_AXIS, tailSwing / s.tailBase.length));
+    s.pivot.rotation.z += (bankTarget - s.pivot.rotation.z) * (force ? 1 : 1 - Math.exp(-dt * 4));
 
     // světla podle výrazu: plynulý přechod barvy, ve spánku tlumené, při přemýšlení pulz
     color.lerp(target, force ? 1 : 0.12);
@@ -527,7 +569,7 @@ async function start() {
     if (pet.started) record("pet");
     const purr = 1 + 0.14 * petK * Math.sin(t * 7);
     const dim = mood === "idle" ? lifeGlow(life) : 1; // v noci tlumený reaktor (jen v klidu)
-    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.65 * sleepK) * dim * purr;
+    const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.82 * sleepK) * dim * purr; // MRK-200: ve spánku reaktor skoro zhasne
     s.glow.emissive.copy(color);
     s.glow.emissiveIntensity = GLOW_INTENSITY * level;
     s.signMat.color.copy(color);
@@ -535,6 +577,8 @@ async function start() {
       h.material.color.copy(color);
       h.material.opacity = h.userData.base * level;
     }
+    s.reactorLight.color.copy(color);
+    s.reactorLight.intensity = 0.35 * level;
 
     // hlava se otáčí k divákovi a sleduje kurzor (vrstva nad klipem)
     const awake = 1 - sleepK;
@@ -558,7 +602,17 @@ async function start() {
       if (x > 0 && x < 1) open = Math.min(open, 1 - sq[2] * Math.sin(x * Math.PI) ** 0.6);
     }
     open = Math.min(open, 1 - 0.55 * petK); // při hlazení blaženě přivře oči
+    open = Math.min(open, eyeOpenness(life, mood)); // MRK-199: unavený drak má těžká víčka
+    open = Math.min(open, 1 - 0.7 * sleepK); // MRK-200: ve spánku jen tenká štěrbina zavřených očí
     for (const e of s.eyes) e.eye.scale.y = open;
+    // zornice se dívají za kurzorem (o kus dál než hlava); ve spánku a bez kurzoru doprostřed
+    const pupil = pupilOffset(awake > 0.5 ? pointer : null);
+    for (const e of s.eyes) {
+      if (!e.pupil) continue;
+      const k = force ? 1 : 0.2;
+      e.pupil.position.x += (e.pupilRest.x + pupil.x - e.pupil.position.x) * k;
+      e.pupil.position.y += (e.pupilRest.y + pupil.y - e.pupil.position.y) * k;
+    }
 
     s.dots.children.forEach((d, i) => {
       d.position.y = i * 0.04 + Math.max(0, Math.sin(t * 5 - i * 0.7)) * 0.05;
@@ -618,7 +672,9 @@ async function start() {
   const update = () => (reduceMotion.matches ? still() : run());
 
   // mascot.js zapisuje data-mood při každém dotazu na stav, i beze změny – kreslit jen při skutečné změně
-  new MutationObserver(() => reduceMotion.matches && moodOf() !== mood && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood"] });
+  // omezený pohyb: nová nálada nebo barva reaktoru (MRK-199) → jeden statický snímek
+  const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
+  new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   reduceMotion.addEventListener("change", update);
   jarvis.addEventListener("pointermove", (e) => {
@@ -646,6 +702,7 @@ async function start() {
     const phase = e.detail?.phase;
     const t = performance.now() / 1000;
     yawTarget = roamFacing(e.detail?.dir, s.pivot.rotation.y, VIEW_YAW, phase);
+    bankTarget = reduceMotion.matches ? 0 : roamBank(phase, e.detail?.dir);
     jarvis.dataset.roam = phase || "rest";
     const m = s.moves;
     const loopTo = (action) => {
@@ -657,7 +714,8 @@ async function start() {
       current = action;
       if (prev !== action) {
         action.reset().setEffectiveWeight(1).play();
-        if (prev) action.crossFadeFrom(prev, 0.25, false);
+        // MRK-200: rozejít se (ze sedu na všechny čtyři) chce delší prolnutí než přepnutí mezi smyčkami
+        if (prev) action.crossFadeFrom(prev, action === m.walk ? 0.45 : 0.25, false);
       }
     };
     if (phase === "walk") {
@@ -690,7 +748,7 @@ async function start() {
         const prev = current;
         current = next;
         next.reset().setEffectiveWeight(1).play();
-        next.crossFadeFrom(prev, 0.3, false);
+        next.crossFadeFrom(prev, prev === m.walk ? 0.5 : 0.3, false); // MRK-200: zastavení z chůze = posadit se
         s.zzz.visible = mood === "sleep";
         if (mood === "idle") scheduleVariant(t, VARIANT_SETTLE);
       }
