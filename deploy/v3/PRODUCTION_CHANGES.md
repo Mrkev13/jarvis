@@ -147,3 +147,32 @@ With the updater timer stopped (it had just deployed `0f4f17d` by itself): new t
 the same image and healthy, `FRONTEND_TEMPLATE_APPLIED` (the installed `mrk108/frontend-managed.yaml` is now the new
 template). Verified: mount `/srv/standa-hub-data/game-assets -> /app/public/game-assets ro=true`; timer started again
 (`active`).
+
+## 2026-12-19 – checker migrací MRK-206, migrace release `dddc141` (0041 → 0046)
+
+Why: release PR #207 (`main@a6bbb73`, Alembic `0041_jarvis_settings` → `0046_ai_call_metrics`). The first `--check` on
+`08ae475` stopped on `NEXT_PUBLIC_API_URL_NOT_CONFIGURED` (the manual run must get `DEPLOY_NEXT_PUBLIC_API_URL`; it was
+passed from the updater's drop-in through `systemctl show`, never printed), the second on
+`MIGRATION_OPS_NOT_ADDITIVE: 0044_finance_rules.py:22` – migrations 0044/0045 add check constraints, a foreign key and
+drop a `server_default` on columns they add themselves. PR #209 (MRK-206) widened `check-migration.py` for exactly
+these shapes on columns added by the same migration (schema-aware, Codex P2) – no production change.
+
+With the updater timer stopped:
+
+| File | SHA-256 |
+| --- | --- |
+| `/usr/local/lib/standa-hub/mrk108/check-migration.py` (repo at `dddc141`, root 0644) | `f9084168629c…` |
+
+One manual updater run (`systemctl start standa-hub-auto-update.service`) built the target images for `dddc141`
+(`RELEASE_CONTENT_VERIFIED`, `TARGET_IMAGE_PROVENANCE_VERIFIED`) and stopped as designed on `MIGRATION_HEAD_CHANGED` /
+`MANUAL_REVIEW_REQUIRED` (the first `--check` on `dddc141` had ended `RELEASE_INVALID` before that run).
+
+`deploy-migration-v3.sh --check dddc141…`: `MIGRATION_OPS_ADDITIVE` (5 revisions; `MIGRATION_CHECK` for
+`ck_finance_rules_rule_type`, `ck_memories_status`, `ck_memories_source`; `MIGRATION_NOTE` `finance_rules.rule_type`
+server_default dropped – the old application never inserts finance rules), all rehearsal steps OK,
+`MIGRATION_PREFLIGHT_OK`, `NO_PRODUCTION_CHANGES`.
+
+`deploy-migration-v3.sh --apply dddc141…` (19 December 2026): fresh backup (ID 99, `BACKUP_VERIFIED`, 0.0 h) →
+rehearsal on that backup (all OK) → journal `prepared → rehearsed → db_migrating → db_migrated → deploying → verifying →
+deployed` → `MIGRATION_DEPLOYMENT_OK`. Production database `0041_jarvis_settings` → `0046_ai_call_metrics`; backend and
+frontend recreated through the managed templates, both `healthy`. Timer started again (`active`).
