@@ -308,6 +308,8 @@ from watch_router import router as watch_router  # noqa: E402  MRK-170: Proactiv
 app.include_router(watch_router)
 from ai_feedback import router as ai_feedback_router, trace_json  # noqa: E402  MRK-168: nahlášení špatné odpovědi
 app.include_router(ai_feedback_router)
+from diagnostics import router as diagnostics_router  # noqa: E402  MRK-85: Systém → Diagnostika (jen čísla)
+app.include_router(diagnostics_router)
 
 # MRK-21: REST modulů z `ModuleIntegrations.routers` (modules/<id>/router.py). Globální dependencies výše (auth,
 # brána vypnutého modulu) platí i pro ně – nový modul do main.py nic nepřidává.

@@ -63,6 +63,25 @@ prints, backup error/retention logging and startup exception paths can include
 raw exceptions. Audit/harden those call sites before collecting application
 stdout/stderr centrally; rotation does not sanitize them.
 
+## Diagnostics panel (MRK-85, shipped part 1)
+
+`GET /system/diagnostics` (`backend/diagnostics.py`, behind login – unlike `/health`) feeds the **Diagnostika** card
+on `/server` (Settings → *Systém → Diagnostika*). Read-only, numbers, states and times only:
+
+- `health` – the same bounded output as `/health`;
+- `backups` – the last 7 local runs: `started_at`, `status` (`success`/`failed`/`running`/`unknown`), `size_bytes`,
+  `duration_seconds` – never the file name or error text;
+- `activity.weeks` – Activity record counts per area for the last 8 weeks (Monday–Sunday, Europe/Prague), empty weeks
+  included – never summaries or deltas. Finance appears only as a count, like every other area;
+- `notifications.open_ops_alerts` – count of open system alerts.
+
+Access log: `backend/access_log.py` strips the query string from every `uvicorn.access` line (`GET /search?… 200`),
+so search terms, filters and tokens never reach the container log.
+
+Not yet (follow-up): persisted AI metrics (latency, errors, tokens) with retention and an „AI chyby za 24 h“ row –
+needs a migration after 0045; file logs with rotation are a deploy concern (Docker log driver options on the production
+branch).
+
 ## Deferred integration and System panel contract
 
 After MRK-23/MRK-25 stabilize, add an authenticated read-only status endpoint:

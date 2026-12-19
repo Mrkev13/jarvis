@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, ContentContainer, ErrorState, HudLabel, LoadingState, PageHeader, StatusBadge, TextLink } from "@/components/ui";
+import { DiagnosticsCard } from "@/components/server/DiagnosticsCard";
 import { apiFetch } from "@/lib/api";
 import { statusRows, versionLabel, type Health } from "@/lib/serverStatus";
 
@@ -64,6 +65,10 @@ export default function ServerStatusPage() {
           </p>
         </Card>
       )}
+      {/* MRK-85: diagnostika (jen čísla, po přihlášení) */}
+      <div className="mt-6">
+        <DiagnosticsCard />
+      </div>
     </ContentContainer>
   );
 }

@@ -283,7 +283,8 @@ class TestRest(AccountBase):
         for f in logging.getLogger("uvicorn.access").filters:
             f.filter(record)
         self.assertNotIn(TOKEN, record.getMessage())
-        self.assertIn("access_token=***&a=1", record.getMessage())
+        # MRK-85: access_log.py navíc odřízne celý query string; samotná redakce tokenu zůstává pojistkou
+        self.assertRegex(record.getMessage(), r"/wot/connect/x\?(…|status=ok&access_token=\*\*\*&a=1) ")
 
 
 class TestConcurrentRotation(AccountBase):
