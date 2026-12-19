@@ -17,7 +17,7 @@
         <feMorphology in="solid" operator="dilate" radius="1" result="grow"/>
         <feComposite in="grow" in2="solid" operator="out" result="edge"/>
         <feGaussianBlur in="edge" stdDeviation="0.5" result="soft"/>
-        <feFlood flood-color="#c8e4ff" flood-opacity="0.5"/>
+        <feFlood flood-color="#c8e4ff" flood-opacity="0.25"/>
         <feComposite in2="soft" operator="in" result="line"/>
         <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="line"/></feMerge>
       </filter>
