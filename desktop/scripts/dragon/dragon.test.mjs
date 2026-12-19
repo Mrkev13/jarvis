@@ -846,6 +846,24 @@ test("chat u draka ukazuje zprávy, karty návrhů a přemýšlení (MRK-204)", 
   assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: true }), false);
 });
 
+test("chat po ztracené odpovědi nic netvrdí bez důkazu – ověří historii (Codex review #220)", () => {
+  const { errorOf, lastUserIs, afterLostSend } = chatUi;
+  assert.deepEqual(errorOf({ text: "Hub neodpověděl", unsure: true }), { text: "Hub neodpověděl", unsure: true });
+  assert.deepEqual(errorOf("PC není spárované"), { text: "PC není spárované", unsure: false });
+  const saved = { messages: [{ role: "user", content: "ahoj" }, { role: "assistant", content: "Ahoj!" },
+    { role: "user", content: "připomeň mi babičku" }] };
+  assert.equal(lastUserIs(saved.messages, " připomeň mi babičku "), true);
+  assert.equal(lastUserIs(saved.messages, "ahoj"), false, "jen poslední uživatelská zpráva");
+  assert.equal(lastUserIs([], "x"), false);
+  const arrived = afterLostSend(saved, "připomeň mi babičku");
+  assert.deepEqual([arrived.arrived, arrived.keepText], [true, false], "uložená zpráva se znovu neposílá");
+  const missing = afterLostSend({ messages: [{ role: "user", content: "ahoj" }] }, "připomeň mi babičku");
+  assert.deepEqual([missing.arrived, missing.keepText], [false, true]);
+  const unknown = afterLostSend(null, "připomeň mi babičku");
+  assert.deepEqual([unknown.arrived, unknown.keepText], [null, true]);
+  for (const r of [arrived, unknown]) assert.doesNotMatch(r.text, /neodeslal/, "bez důkazu nikdy „neodeslalo se“");
+});
+
 test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v menu (MRK-204)", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");

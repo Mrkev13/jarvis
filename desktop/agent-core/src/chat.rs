@@ -81,17 +81,66 @@ pub fn clean_message(text: &str) -> Result<String, String> {
     Ok(t.to_string())
 }
 
-/// Chyba Hubu česky pro okno chatu. Offline = nic se neodeslalo (zpráva zůstane v políčku).
-pub fn error_text(err: &ApiError) -> String {
+/// Co okno chatu po Hubu chtělo – podle toho se liší, co znamená ztracená odpověď.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Load,
+    New,
+    Send,
+    Confirm,
+    Reject,
+}
+
+/// Chyba pro okno chatu. `unsure` = Hub mohl zápis provést, jen se nedozvěděl výsledek (timeout, ztracená nebo
+/// nečitelná odpověď, 5xx – `main.chat` uloží zprávu ještě před voláním AI). Okno pak nic netvrdí a ověří
+/// stav z historie; „neodeslalo se“ smí říct jen u jistého odmítnutí (401, 4xx, nespárováno, prázdná zpráva).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ChatError {
+    pub text: String,
+    pub unsure: bool,
+}
+
+impl ChatError {
+    /// Jisté odmítnutí ještě před zápisem.
+    pub fn refused(text: impl Into<String>) -> Self {
+        ChatError {
+            text: text.into(),
+            unsure: false,
+        }
+    }
+}
+
+/// Chyba Hubu česky pro okno chatu podle operace (syrová odpověď se nikdy neukáže).
+pub fn chat_error(op: Op, err: &ApiError) -> ChatError {
     match err {
-        ApiError::Network(_) => "Hub teď nejde – zpráva se neodeslala.".into(),
-        ApiError::Unauthorized(_) => "Hub tohle PC odmítl – spáruj ho znovu.".into(),
+        ApiError::Unauthorized(_) => ChatError::refused("Hub tohle PC odmítl – spáruj ho znovu."),
         ApiError::Http(code, detail)
             if (400..500).contains(code) && !detail.is_empty() && !detail.starts_with('{') =>
         {
-            detail.clone()
+            ChatError::refused(detail.clone())
         }
-        ApiError::Http(..) => "Hub odpověděl chybou – zkus to za chvíli.".into(),
+        ApiError::Http(code, _) if (400..500).contains(code) => {
+            ChatError::refused("Hub to odmítl – nic se nezměnilo.")
+        }
+        ApiError::Network(_) | ApiError::Http(..) => match op {
+            Op::Load => ChatError::refused("Hub teď nejde – zkus to za chvíli."),
+            Op::New => ChatError {
+                text: "Hub neodpověděl – nevím, jestli nový chat vznikl.".into(),
+                unsure: true,
+            },
+            Op::Send => ChatError {
+                text: "Hub neodpověděl – nevím, jestli zpráva dorazila.".into(),
+                unsure: true,
+            },
+            Op::Confirm => ChatError {
+                text: "Hub neodpověděl – nevím, jestli se změna provedla. Než to zkusíš znovu, podívej se do Hubu (Aktivita).".into(),
+                unsure: true,
+            },
+            Op::Reject => ChatError {
+                text: "Hub neodpověděl – nevím, jestli se návrh zrušil. Stav uvidíš v Hubu.".into(),
+                unsure: true,
+            },
+        },
     }
 }
 
@@ -112,13 +161,59 @@ mod tests {
 
     #[test]
     fn errors_never_leak_raw_responses() {
-        assert!(error_text(&ApiError::Network("dns".into())).contains("neodeslala"));
         assert_eq!(
-            error_text(&ApiError::Http(404, "Konverzace už neexistuje.".into())),
+            chat_error(
+                Op::Load,
+                &ApiError::Http(404, "Konverzace už neexistuje.".into())
+            )
+            .text,
             "Konverzace už neexistuje."
         );
-        assert!(!error_text(&ApiError::Http(500, "Traceback".into())).contains("Traceback"));
-        assert!(!error_text(&ApiError::Http(422, "{\"detail\":[]}".into())).contains('{'));
+        assert!(
+            !chat_error(Op::Send, &ApiError::Http(500, "Traceback".into()))
+                .text
+                .contains("Traceback")
+        );
+        assert!(
+            !chat_error(Op::Send, &ApiError::Http(422, "{\"detail\":[]}".into()))
+                .text
+                .contains('{')
+        );
+    }
+
+    #[test]
+    fn lost_reply_after_write_is_never_reported_as_not_sent() {
+        // Codex review #220: timeout / ztracená odpověď po uložení zprávy nebo provedení změny
+        for op in [Op::Send, Op::Confirm, Op::Reject, Op::New] {
+            for err in [
+                ApiError::Network("timed out reading response".into()),
+                ApiError::Http(502, "Bad Gateway".into()),
+            ] {
+                let e = chat_error(op, &err);
+                assert!(e.unsure, "{op:?} {err:?}");
+                assert!(
+                    !e.text.contains("neodeslal") && !e.text.contains("nezměnilo"),
+                    "{}",
+                    e.text
+                );
+            }
+        }
+        assert!(
+            !chat_error(Op::Load, &ApiError::Network("dns".into())).unsure,
+            "čtení nic nezapisuje"
+        );
+        // jisté odmítnutí před zápisem smí říct, že se nic nestalo
+        assert!(!chat_error(Op::Send, &ApiError::Unauthorized("x".into())).unsure);
+        assert!(
+            !chat_error(
+                Op::Confirm,
+                &ApiError::Http(409, "Návrh už neplatí.".into())
+            )
+            .unsure
+        );
+        assert!(chat_error(Op::Confirm, &ApiError::Http(400, "{}".into()))
+            .text
+            .contains("nic se nezměnilo"));
     }
 
     #[test]
