@@ -6,6 +6,7 @@ Spouští ho systemd timer `standa-hub-watchdog.timer` každou minutu jako root 
 1. **Síť:** online = odpoví aspoň jeden z `WATCHDOG_PING_HOSTS`. Offline déle než `WATCHDOG_OFFLINE_GRACE_SEC`
    (5 min) → opravný krok, nejvýš jeden za `WATCHDOG_RETRY_SEC` (5 min) a nejvýš `WATCHDOG_MAX_ACTIONS` (6) za výpadek,
    střídavě `wifi_reconfigure` (`iw … power_save off` + `networkctl reconfigure <wifi>`) a `netplan_apply`.
+   Krok se nejdřív zapíše do stavu; když zápis selže, zásah se neprovede (limit platí i při plném disku).
    Po návratu sítě vznikne událost `network_restored` (jak dlouho, co pomohlo).
 2. **Hub:** backend `/health` (healthy, DB dostupná, migrace aktuální) a frontend `/login` na 127.0.0.1. Hub nic
    nerestartuje (to dělají jen skripty v3 pod zámkem nasazení) – jen po návratu z výpadku delšího než
@@ -189,8 +190,15 @@ def step_network(state: dict, now: int, online: bool) -> tuple[str, dict | None]
     if elapsed < GRACE or actions >= MAX_ACTIONS or now - int(net.get("last_action_at", 0)) < RETRY:
         return f"NET_DOWN seconds={elapsed} actions={actions}", None
     action = ACTIONS[actions % len(ACTIONS)]
+    # Rezervace kroku se musí uložit PŘED zásahem: jinak by při plném disku / read-only FS každý další běh načetl
+    # starý čítač a opravoval každou minutu bez limitu. Když ji uložit nejde, systémový zásah se nespouští.
+    reserved = {**net, "actions": actions + 1, "last_action": action, "last_action_at": now}
+    try:
+        write_json(STATE_DIR / "state.json", {**state, "net": reserved}, 0o600)
+    except OSError:
+        return f"NET_ACTION_SKIPPED state_write_failed seconds={elapsed}", None
+    net.update(reserved)
     ok = repair(action)
-    net.update(actions=actions + 1, last_action=action, last_action_at=now)
     return f"NET_ACTION {action} {'ok' if ok else 'failed'} seconds={elapsed}", None
 
 

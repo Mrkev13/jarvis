@@ -239,6 +239,59 @@ def test_corrupt_state_and_unwritable_output_never_fail(env):
         (env["tmp"] / "ops").chmod(0o755)
 
 
+def _load_module(tmp_path, monkeypatch):
+    """Skript načtený v procesu: fake `repair`/`write_json` bez skutečných systémových příkazů (funguje i jako root)."""
+    import importlib.util
+    monkeypatch.setenv("WATCHDOG_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("WATCHDOG_STATUS_DIR", str(tmp_path / "ops"))
+    spec = importlib.util.spec_from_file_location("watchdog_v3_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_repair_is_not_run_when_its_reservation_cannot_be_saved(tmp_path, monkeypatch):
+    """Regrese (review #193): stav s výpadkem nejde zapsat (plný disk / read-only FS) → žádný zásah, ne 8× za 8 minut."""
+    wd = _load_module(tmp_path, monkeypatch)
+    repairs = []
+    persisted = {"net": {"down_since": 100, "actions": 0}}
+
+    def broken_write(path, data, mode):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(wd, "repair", lambda action: repairs.append(action) or True)
+    monkeypatch.setattr(wd, "write_json", broken_write)
+    monkeypatch.setattr(wd, "load_state", lambda: json.loads(json.dumps(persisted)))
+    monkeypatch.setattr(wd, "network_ok", lambda: False)
+    monkeypatch.setattr(wd, "hub_ok", lambda: True)
+    lines = []
+    for at in range(1000, 1480, 60):
+        monkeypatch.setattr(wd, "now_epoch", lambda at=at: at)
+        state = wd.load_state()
+        line, _ = wd.step_network(state, at, False)
+        lines.append(line)
+        with pytest.raises(OSError):
+            wd.main()
+    assert repairs == [], "bez uložené rezervace se systémový zásah nespouští"
+    assert all(line.startswith("NET_ACTION_SKIPPED state_write_failed") for line in lines)
+
+
+def test_reservation_is_persisted_before_repair(tmp_path, monkeypatch):
+    wd = _load_module(tmp_path, monkeypatch)
+    seen = []
+
+    def fake_repair(action):
+        seen.append(json.loads((tmp_path / "state" / "state.json").read_text())["net"])
+        return True
+
+    monkeypatch.setattr(wd, "repair", fake_repair)
+    state = {"net": {"down_since": 100, "actions": 2, "last_action": "netplan_apply", "last_action_at": 400}}
+    line, _ = wd.step_network(state, 1000, False)
+    assert line.startswith("NET_ACTION wifi_reconfigure ok")
+    assert seen == [{"down_since": 100, "actions": 3, "last_action": "wifi_reconfigure", "last_action_at": 1000}]
+    assert state["net"] == seen[0]
+
+
 def test_systemd_units():
     service = (SYSTEMD / "standa-hub-watchdog.service").read_text()
     timer = (SYSTEMD / "standa-hub-watchdog.timer").read_text()
