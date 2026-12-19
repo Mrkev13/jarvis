@@ -206,7 +206,29 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
 - Events: `finance.rule.created/updated/archived`, `finance.transaction.category_overridden` (ids only), each with
   Activity in the same transaction.
 
+## Month overview, Search and What Changed (MRK-66)
+
+- **Overview** (`modules/finance/overview.py`, `GET /finance/overview?month=YYYY-MM`, default = current Prague month by
+  `booked_on`): income, expenses and net cashflow in CZK; transfers (built-in „Převody“ and its children) are shown
+  separately and excluded from income/expenses; voided rows never count. Spending by top-level category (children
+  roll up): top 5 + „Ostatní kategorie“; the 5 largest expenses; review counts (all uncategorized and
+  `possible_duplicate` rows, the same as the „Ke kontrole“ filter); the difference to the previous month; other
+  currencies listed separately with no conversion. Aggregations are SQL `SUM … GROUP BY` over integer minor units –
+  no Float, no advice, no AI.
+- **UI**: the `/finance` page shows the overview with month navigation; categories link to
+  `/finance/transactions?category=…&direction=out&from=…&to=…`, the review counts to `?review=…`.
+- **Dashboard**: `this_month_income/expenses` come from the overview (CZK, transfers excluded); the all-time balance and
+  `finance_balance` goals are unchanged.
+- **Search** (`finance_integrations.search_finance`): SQL `LIKE` on the folded `search_text` (counterparty, description,
+  category) or the account name, every query word must match, newest first, at most 50 rows. Result: title =
+  counterparty or shortened description, subtitle = `date · amount · category · account`, link
+  `/finance/transactions?transaction=<id>`. Account/card numbers, VS/KS/SS and `extra` are never searched or shown.
+- **What Changed**: one item per `finance.import.completed` („Import mBank: 12 nových, 3 duplicity, 1. 10. 2026 –
+  31. 10. 2026“, link to the import's transactions) built from the payload counts only (`adapter` added to the
+  payload). Category overrides collapse into one item per Prague day („Změny kategorií transakcí: N“) through the
+  generic `ChangeDraft.group` (`change_feed._collapse_groups`).
+
 ## Next
 
-Overview/Search/What Changed (MRK-66), real-data acceptance (MRK-68).
+Real-data acceptance (MRK-68).
 Real bank files are never committed, logged or put into fixtures.

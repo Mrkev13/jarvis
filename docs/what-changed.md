@@ -27,7 +27,9 @@ Most modules use the shared helpers `activity_changes({entity_type: href templat
 `event_changes({aggregate_type: href template}, fallback_titles)`. Core contributes reminders and memory through
 `CORE_INTEGRATIONS`. The central `change_feed.py` knows no module ids (a test enforces it); it only collects,
 dedupes, filters noise, hides disabled modules, sorts, derives filters and caps. A provider that raises is skipped
-(logged by exception type only).
+(logged by exception type only). MRK-66: a draft may set `group = (key, title with "{count}", href)`; drafts of one
+module with the same key collapse into one item at the newest time (a single change stays as it is) – Finance uses it
+for category overrides per Prague day.
 
 ## Noise policy
 

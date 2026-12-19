@@ -164,7 +164,7 @@ class TransactionServiceTestCase(LedgerTestBase):
         self.assertIsNotNone(db.get(FinanceTransaction, gone_id).voided_at, "řádek v DB zůstává")
         self.assertEqual(fs.totals_minor(db), {"income_minor": 100000, "expenses_minor": 0, "count": 1})
         self.assertEqual([t["id"] for t in fs.list_transactions(db)], [keep_id])
-        self.assertEqual([r[1] for r in finance_integrations.search_finance(db, "")], [keep_id])
+        self.assertEqual([r[1] for r in finance_integrations.search_finance(db, "hotovost")], [keep_id])
         dash = finance_integrations.get_finance_with_goal(db, today=date(2026, 10, 15))
         self.assertEqual((dash["balance"], dash["expenses"], dash["transactions_count"]), (1000.0, 0.0, 1))
         self.assertEqual(goal_history_service.compute_automatic_goal_current_value_with_ok(db, "finance_balance"),

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -117,6 +117,7 @@ def collect(db: Session, access, *, since: datetime) -> tuple[list[ChangeItem], 
             legacy.append(row)
 
     items: list[tuple[datetime, ChangeItem]] = []
+    groups: dict[str, tuple] = {}
     for row in shown_events.values():
         projection = projections.get(row.id)
         if projection is not None and projection.id not in kept_ids:
@@ -126,6 +127,8 @@ def collect(db: Session, access, *, since: datetime) -> tuple[list[ChangeItem], 
         if draft:
             items.append(_item(draft, item_id=f"event:{row.id}", occurred=de.as_utc(row.occurred_at),
                                owner=row.module_id, source="event"))
+            if draft.group:
+                groups[f"event:{row.id}"] = draft.group
     for row in legacy:
         owner_source = area_sources.get(row.area)
         if owner_source is None:
@@ -136,7 +139,31 @@ def collect(db: Session, access, *, since: datetime) -> tuple[list[ChangeItem], 
             items.append(_item(draft, item_id=f"activity:{row.id}", occurred=de.as_utc(row.timestamp),
                                owner=owner, source="activity"))
     items.sort(key=lambda x: (x[0], x[1].id), reverse=True)  # podle času, ne podle ISO textu
-    return [item for _at, item in items], truncated
+    return _collapse_groups(items, groups), truncated
+
+
+def _collapse_groups(items, groups: dict[str, tuple]) -> list[ChangeItem]:
+    """MRK-66: změny se stejnou skupinou (ChangeDraft.group) → jedna položka s počtem, na místě nejnovější."""
+    counts: dict[tuple, int] = {}
+    for _at, item in items:
+        g = groups.get(item.id)
+        if g is not None:
+            counts[(item.module_id, g[0])] = counts.get((item.module_id, g[0]), 0) + 1
+    out: list[ChangeItem] = []
+    seen: set[tuple] = set()
+    for _at, item in items:
+        g = groups.get(item.id)
+        if g is None:
+            out.append(item)
+            continue
+        key = (item.module_id, g[0])
+        if key in seen:
+            continue
+        seen.add(key)
+        if counts[key] > 1:
+            item = replace(item, title=g[1].format(count=counts[key]), entity_type=None, entity_id=None, href=g[2])
+        out.append(item)
+    return out
 
 
 def filters_for(items: list[ChangeItem], access) -> list[dict]:

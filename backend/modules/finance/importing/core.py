@@ -415,7 +415,7 @@ def commit_import(db: Session, token: str, *, skip_invalid: bool = False, catego
         counts = dict(plan.counts)
         append_domain_event(
             db, event_type="finance.import.completed", aggregate_type="import", aggregate_id=imp.id,
-            payload={"import_id": imp.id, "account_id": imp.account_id, "counts": counts,
+            payload={"import_id": imp.id, "account_id": imp.account_id, "adapter": imp.adapter, "counts": counts,
                      "date_from": plan.date_from.isoformat() if plan.date_from else None,
                      "date_to": plan.date_to.isoformat() if plan.date_to else None},
             activity=ActivityProjection(

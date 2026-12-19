@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import database
-from modules.finance import ledger, rules, service
+from modules.finance import ledger, overview, rules, service
 from modules.finance.importing import core, storage
 from modules.finance.importing.adapters import REGISTRY
 from modules.finance.importing.rows import ImportFailure
@@ -268,3 +268,13 @@ def ledger_set_category(tx_id: int, body: CategoryOverride):
         ledger.set_category(db, tx_id, body.category_id)
         return ledger.ledger_detail(db, tx_id)
     return _service(run)
+
+
+# ---------- měsíční přehled (MRK-66) ----------
+
+overview_router = APIRouter(prefix="/finance/overview", tags=["finance"])
+
+
+@overview_router.get("")
+def overview_get(month: str | None = Query(default=None, max_length=7)):
+    return _read(lambda db: overview.month_overview(db, overview.parse_month(month)))
