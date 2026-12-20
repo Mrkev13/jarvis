@@ -173,6 +173,18 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Zvuky se syntetizují za běhu přes Web Audio (vlastní kód) – žádné stažené soubory, licence třetích stran ani
   mikrofon. Bez zvukového zařízení drak tiše žije dál. Hlasitost je shora omezená, aby drak nikdy nepřehlušil hru.
 
+### Režim soustředění (MRK-216)
+
+- Rychlé menu draka → **Soustředit se 25 / 50 / 90 min**. Drak se hned vrátí na bidýlko a do konce doby:
+  - sám nevyráží na výlety ani neuhýbá oknům;
+  - nedává bubliny (události z Hubu, milníky i ranní pozdrav počkají a ukážou se po skončení);
+  - mlčí (zvuky jsou vypnuté bez ohledu na nastavení).
+- Projít smí jen běžící **časovač vypnutí / uspání** (PC se za chvíli vypne, to musí být vidět) a „přemýšlí“ nad
+  zprávou, kterou jsi sám poslal z chatu u draka.
+- Zbývající čas ukazuje popisek draka (najetí myší) a položka **Ukončit soustředění (zbývá N min)** v rychlém menu.
+- Po uplynutí doby drak jednou nenápadně řekne, že je konec. Ruční ukončení je bez bubliny.
+- Stav drží jen paměť agenta: restart Jarvise soustředění ukončí. Logika je v `agent-core/src/focus.rs` s testy.
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).

@@ -198,7 +198,17 @@ fn agent_loop(shared: Arc<Shared>) {
             greeting.reset(); // návrat k PC: ranní pozdrav hned, ne až za 30 min
         }
         if cfg.mascot_enabled {
-            greet(&shared, &cfg, &hub, &mut greeting);
+            // MRK-216: ranní pozdrav počká na konec soustředění (jinak by se den označil jako odbytý)
+            let focusing = agent_core::focus::active(
+                &lock(&shared.state),
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            );
+            if !focusing {
+                greet(&shared, &cfg, &hub, &mut greeting);
+            }
             refresh_personality(&shared, &cfg, &hub, &mut personality);
             show_events(&shared, &hub, &mut events);
         }
@@ -751,12 +761,19 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    // MRK-216: doba soustředění uplynula → konec a jedna klidná bublina (okno se ptá několikrát za sekundu)
+    let focus = {
+        let mut st = lock(&shared.state);
+        agent_core::focus::finish_if_due(&mut st, now);
+        agent_core::focus::active(&st, now)
+    };
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
     view.reactor = reactor;
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
     let night = view.life.daypart == agent_core::life::Daypart::Night;
+    let on = on && !focus; // při soustředění drak mlčí
     view.sound = look::sound(
         on,
         volume,

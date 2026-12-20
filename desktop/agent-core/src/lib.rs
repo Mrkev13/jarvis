@@ -7,6 +7,7 @@ pub mod client;
 pub mod config;
 pub mod desk;
 pub mod events;
+pub mod focus;
 pub mod greeting;
 pub mod history;
 pub mod hitmask;

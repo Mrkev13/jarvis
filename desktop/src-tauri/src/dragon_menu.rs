@@ -22,6 +22,9 @@ pub enum Action {
     Settings,
     /// MRK-204: okno chatu u draka
     Chat,
+    /// MRK-216: soustředění na tolik minut / ukončit
+    Focus(u32),
+    FocusEnd,
 }
 
 /// Id položky (z lišty nebo z rychlého menu) → akce draka.
@@ -34,7 +37,14 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_hub" => Action::Hub,
         "dragon_settings" => Action::Settings,
         "dragon_chat" => Action::Chat,
-        _ => return None,
+        "dragon_focus_end" => Action::FocusEnd,
+        other => {
+            let minutes: u32 = other.strip_prefix("dragon_focus_")?.parse().ok()?;
+            if !agent_core::focus::DURATIONS.contains(&minutes) {
+                return None;
+            }
+            Action::Focus(minutes)
+        }
     })
 }
 
@@ -53,7 +63,20 @@ pub fn run(app: &AppHandle, action: Action) {
         Action::Chat => {
             let _ = chat_window::open(app);
         }
+        // MRK-216: drak si sedne na bidýlko (stranou) a ztichne; výlety a uhýbání hlídá `bubble_free`
+        Action::Focus(minutes) => {
+            agent_core::focus::begin(&mut lock(&shared.state), minutes, now_unix());
+            roaming::go_home(&shared, app);
+        }
+        Action::FocusEnd => agent_core::focus::cancel(&mut lock(&shared.state)),
     }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Handler rychlého menu (registruje se na okno postavičky).
@@ -72,6 +95,10 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         let cfg = lock(&shared.config);
         (cfg.mascot_anchored, cfg.mascot_click_through)
     };
+    let focus = lock(&shared.state)
+        .focus
+        .filter(|f| f.active(now_unix()))
+        .map(|f| f.remaining_minutes(now_unix()));
     let id = |s: &str| format!("{POPUP}{s}");
     let home = MenuItem::with_id(
         app,
@@ -112,13 +139,46 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         true,
         None::<&str>,
     )?;
+    // MRK-216: soustředění – při běhu jen ukončení se zbývajícím časem
+    let focus_items: Vec<MenuItem<tauri::Wry>> = match focus {
+        Some(left) => vec![MenuItem::with_id(
+            app,
+            id("dragon_focus_end"),
+            format!("Ukončit soustředění (zbývá {left} min)"),
+            true,
+            None::<&str>,
+        )?],
+        None => agent_core::focus::DURATIONS
+            .iter()
+            .map(|m| {
+                MenuItem::with_id(
+                    app,
+                    id(&format!("dragon_focus_{m}")),
+                    agent_core::focus::menu_label(*m),
+                    true,
+                    None::<&str>,
+                )
+            })
+            .collect::<tauri::Result<_>>()?,
+    };
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &chat, &sep, &home, &anchor, &through, &hide, &sep, &hub, &settings,
-        ],
-    )?;
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &sep];
+    items.extend(
+        focus_items
+            .iter()
+            .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>),
+    );
+    items.extend([
+        &sep as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+        &home,
+        &anchor,
+        &through,
+        &hide,
+        &sep,
+        &hub,
+        &settings,
+    ]);
+    let menu = Menu::with_items(app, &items)?;
     w.popup_menu(&menu)
 }
 
@@ -143,5 +203,11 @@ mod tests {
         assert_eq!(parse("quit"), None, "ukončení jen z lišty");
         assert_eq!(parse("pop_quit"), None);
         assert_eq!(parse("open"), None);
+        // MRK-216: jen nabízené délky
+        assert_eq!(parse("pop_dragon_focus_25"), Some(Action::Focus(25)));
+        assert_eq!(parse("dragon_focus_90"), Some(Action::Focus(90)));
+        assert_eq!(parse("pop_dragon_focus_end"), Some(Action::FocusEnd));
+        assert_eq!(parse("pop_dragon_focus_7"), None);
+        assert_eq!(parse("pop_dragon_focus_x"), None);
     }
 }
