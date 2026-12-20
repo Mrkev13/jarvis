@@ -1024,3 +1024,15 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
   assert.match(await read("../../agent-core/src/config.rs"), /mascot_season: true/);
   assert.match(await read("../../ui/index.html"), /id="dragon-season"/);
 });
+
+test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #230)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season"\] \}\)/);
+  assert.match(rt, /setInterval\(seasonStill, 60000\)/);
+  const body = rt.slice(rt.indexOf("const seasonStill"), rt.indexOf("new MutationObserver(seasonStill)"));
+  assert.match(body, /reduceMotion\.matches/);
+  assert.match(body, /seasonTarget\(\) === seasonKey/);
+  assert.match(body, /seasonCheckedAt = -Infinity/);
+  assert.match(body, /still\(\)/);
+});

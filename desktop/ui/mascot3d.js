@@ -355,6 +355,10 @@ async function start() {
   let accessory = null;
   let seasonKey = "";
   let seasonCheckedAt = -Infinity;
+  const seasonTarget = () => {
+    const setting = jarvis.dataset.season || "on";
+    return `${setting}:${seasonWanted(setting, pragueDate())}`;
+  };
   const updateSeason = (now, t) => {
     const setting = jarvis.dataset.season || "on";
     if (now - seasonCheckedAt >= 60000 || !seasonKey.startsWith(`${setting}:`)) {
@@ -752,6 +756,15 @@ async function start() {
   // omezený pohyb: nová nálada nebo barva reaktoru (MRK-199) → jeden statický snímek
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
+  // MRK-214 (Codex review #230): omezený pohyb nemá smyčku – vypnutí doplňku nebo nový den (minutová kontrola,
+  // jako v draw) si vyžádá jeden statický snímek, jinak by čepice zůstala ve scéně až do změny nálady
+  const seasonStill = () => {
+    if (!reduceMotion.matches || document.hidden || seasonTarget() === seasonKey) return;
+    seasonCheckedAt = -Infinity;
+    still();
+  };
+  new MutationObserver(seasonStill).observe(jarvis, { attributes: true, attributeFilter: ["data-season"] });
+  setInterval(seasonStill, 60000);
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
   // hned nový snímek (i při omezeném pohybu)
