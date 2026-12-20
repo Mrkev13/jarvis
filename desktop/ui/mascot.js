@@ -40,6 +40,9 @@ async function refresh() {
     }
     // MRK-205: režim výkonu (mascot3d.js podle něj volí snímky za s a rozlišení)
     if (jarvis.dataset.power !== (v.power || "smooth")) jarvis.dataset.power = v.power || "smooth";
+    // MRK-189: zvuky (dragon-sounds.js) – zapnuto, hlasitost, ticho (noc / Nerušit) z agenta
+    const snd = JSON.stringify(v.sound || null);
+    if (jarvis.dataset.sound !== snd) jarvis.dataset.sound = snd;
     // MRK-199: klidová barva reaktoru z nastavení (mascot3d.js ji čte při každém snímku)
     if (jarvis.dataset.reactor !== (v.reactor || "cyan")) jarvis.dataset.reactor = v.reactor || "cyan";
     // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně
