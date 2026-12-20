@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
     > /etc/apt/sources.list.d/pgdg.list && \
     apt-get update && \
-    apt-get install -y --no-install-recommends postgresql-client-18 && \
+    apt-get install -y --no-install-recommends postgresql-client-18 restic && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
