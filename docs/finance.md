@@ -228,7 +228,26 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
   payload). Category overrides collapse into one item per Prague day („Změny kategorií transakcí: N“) through the
   generic `ChangeDraft.group` (`change_feed._collapse_groups`).
 
-## Next
+## Real-data acceptance (MRK-68)
 
-Real-data acceptance (MRK-68).
+After the real mBank import, `backend/scripts/finance_acceptance.py` checks the rest of the gate read-only and prints
+only counts, `OK`/`CHYBA` and fixed codes. It never prints amounts, names, descriptions, numbers, filenames or paths:
+
+```bash
+sudo docker exec -i standa-hub-backend python scripts/finance_acceptance.py              # without canaries
+sudo docker exec -i standa-hub-backend python scripts/finance_acceptance.py --canaries   # canaries on stdin, Ctrl+D
+```
+
+- Imports and counts (steps 3–5); duplicates: the same file twice on an account, the same transaction key twice.
+- Raw file (6): any file in the import temp folder, `MEDIA_DIR`, `BACKUP_DIR` or the system temp with the size **and**
+  SHA-256 of an imported statement.
+- Canaries (7): every non-Finance table (all columns cast to text) and `/health`. Canaries are reported as `#1`, `#2`.
+  Backend logs are outside the container; the script prints a host command that only counts matches.
+- No Finance AI tool (8), no work → Finance transaction since the first import (9), search text on every imported row
+  and exactly one What Changed summary per import (10), a local backup that **started** after the last import and an
+  off-site upload of **that** backup with `/health.offsite` `fresh` (11, needs MRK-217).
+- Anything the script could not verify (e.g. `/health` unreachable) is `CHYBA`, never a negative finding.
+- Steps 4 and 5 need user actions in `/finance/import`: the same file again must end as `already_imported`, an
+  overlapping export as 0 new duplicates. Run the script afterwards.
+
 Real bank files are never committed, logged or put into fixtures.
