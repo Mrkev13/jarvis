@@ -199,13 +199,16 @@ fn agent_loop(shared: Arc<Shared>) {
         }
         if cfg.mascot_enabled {
             // MRK-216: ranní pozdrav počká na konec soustředění (jinak by se den označil jako odbytý)
-            let focusing = agent_core::focus::active(
-                &lock(&shared.state),
-                SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0),
-            );
+            // konec hlídá i tahle smyčka: skrytý drak se na stav neptá a události by jinak čekaly napořád
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let focusing = {
+                let mut st = lock(&shared.state);
+                agent_core::focus::finish_if_due(&mut st, now);
+                agent_core::focus::active(&st, now)
+            };
             if !focusing {
                 greet(&shared, &cfg, &hub, &mut greeting);
             }
