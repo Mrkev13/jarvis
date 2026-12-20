@@ -6,7 +6,7 @@ live DB or MEDIA_DIR. The local backup never depends on the network: the schedul
 local step, in its own try/except.
 
 Security: credentials and the repository URL reach restic only through the child-process environment, read from
-protected files (ACL SYSTEM + Administrators) at call time. Command lines hold no secrets. Raw restic output is used
+protected files (Windows: ACL SYSTEM + Administrators; Ubuntu: root-only 0600, MRK-217) at call time. Command lines hold no secrets. Raw restic output is used
 only to pick an allowlisted outcome code; it is never logged, stored or returned.
 """
 from __future__ import annotations
@@ -514,7 +514,8 @@ def health_section(conn, now: datetime, env=os.environ) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Standa Hub off-machine backup (restic → B2). Prints codes only.")
-    parser.add_argument("--env-file", type=Path, required=True, help="protected production env file")
+    parser.add_argument("--env-file", type=Path,
+                        help="protected production env file (omit inside the production container: MRK-217)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status")
     sub.add_parser("init", help="create the restic repository once (refuses an existing one)")
@@ -527,8 +528,19 @@ def main(argv=None) -> int:
     restore.add_argument("--snapshot", default="latest")
     args = parser.parse_args(argv)
 
-    from production import load_production_environment
-    load_production_environment(str(args.env_file.resolve()))
+    if args.env_file is not None:
+        from production import load_production_environment
+        load_production_environment(str(args.env_file.resolve()))
+    elif os.environ.get("APP_ENV") == "production":
+        # Docker (deploy v3): the container already runs with the validated production environment.
+        from production import validate_environment
+        try:
+            validate_environment(os.environ)
+        except ValueError as exc:
+            print(f"offsite: production environment invalid ({exc})")
+            return 2
+    else:
+        parser.error("--env-file is required outside the production container")
     os.chdir(Path(__file__).resolve().parent)
     config = load_config()
     if config is None:

@@ -81,7 +81,13 @@ pub fn bubble_free(state: &AgentState, now_unix: u64) -> bool {
         .as_ref()
         .is_some_and(|(_, at)| now_unix.saturating_sub(*at) <= GREETING_SECONDS);
     let notice = state.notice.as_ref().is_some_and(|n| n.fresh(now_unix));
-    !recent && state.pending_power.is_none() && state.updating.is_none() && !greeting && !notice
+    // MRK-216: při soustředění bublina volná není – události, milníky i výlety počkají
+    !recent
+        && state.pending_power.is_none()
+        && state.updating.is_none()
+        && !greeting
+        && !notice
+        && !crate::focus::active(state, now_unix)
 }
 
 /// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak událost z Hubu,
@@ -126,6 +132,22 @@ fn mood_view(
             "Jarvis – odvoláno v Hubu".into(),
         );
     }
+    // MRK-216: soustředění – jen časovač napájení a „přemýšlí“ nad vlastní zprávou z chatu, jinak klid bez bubliny
+    if let Some(f) = state.focus.filter(|f| f.active(now_unix)) {
+        if let Some((action, secs)) = state.pending_power {
+            return power_view(action, secs);
+        }
+        let mood = if state.chat_waiting > 0 {
+            Mood::Thinking
+        } else {
+            Mood::Idle
+        };
+        return (
+            mood,
+            None,
+            crate::focus::title(f.remaining_minutes(now_unix)),
+        );
+    }
     let fresh = state
         .recent
         .front()
@@ -141,19 +163,7 @@ fn mood_view(
         return (mood, Some(short(text)), format!("Jarvis – {}", r.label));
     }
     if let Some((action, secs)) = state.pending_power {
-        let when = if secs >= 60 {
-            format!("{} min", secs.div_ceil(60))
-        } else {
-            format!("{secs} s")
-        };
-        // MRK-181: těsně před vypnutím / uspáním zívne a lehne si (klip usínání), bublina dál odpočítává
-        let yawn =
-            secs <= YAWN_BEFORE && matches!(action, PowerAction::Shutdown | PowerAction::Sleep);
-        return (
-            if yawn { Mood::Sleep } else { Mood::Thinking },
-            Some(format!("{} za {when}", action.label())),
-            "Jarvis – běží časovač napájení".into(),
-        );
+        return power_view(action, secs);
     }
     if let Some(version) = &state.updating {
         return (
@@ -204,6 +214,21 @@ fn mood_view(
         return (Mood::Warning, None, "Jarvis – Hub není dostupný".into());
     }
     (Mood::Idle, None, "Jarvis – připojeno k Hubu".into())
+}
+
+fn power_view(action: PowerAction, secs: u64) -> (Mood, Option<String>, String) {
+    let when = if secs >= 60 {
+        format!("{} min", secs.div_ceil(60))
+    } else {
+        format!("{secs} s")
+    };
+    // MRK-181: těsně před vypnutím / uspáním zívne a lehne si (klip usínání), bublina dál odpočítává
+    let yawn = secs <= YAWN_BEFORE && matches!(action, PowerAction::Shutdown | PowerAction::Sleep);
+    (
+        if yawn { Mood::Sleep } else { Mood::Thinking },
+        Some(format!("{} za {when}", action.label())),
+        "Jarvis – běží časovač napájení".into(),
+    )
 }
 
 #[cfg(test)]
@@ -472,5 +497,33 @@ mod tests {
             Mood::Thinking,
             "zamknutí není spánek"
         );
+    }
+
+    #[test]
+    fn focus_keeps_quiet_but_shows_power_timer() {
+        let mut st = connected();
+        st.recent.push_front(event(true, 100));
+        crate::focus::begin(&mut st, 25, 100);
+        let v = view(&st, true, false, 100);
+        assert_eq!(
+            (v.mood, v.bubble),
+            (Mood::Idle, None),
+            "čerstvý příkaz bez bubliny"
+        );
+        assert_eq!(v.title, "Jarvis – soustředění, zbývá 25 min");
+        assert!(!bubble_free(&st, 1000), "události a výlety počkají");
+        st.chat_waiting = 1;
+        assert_eq!(view(&st, true, false, 1000).mood, Mood::Thinking);
+        st.pending_power = Some((PowerAction::Shutdown, 120));
+        assert_eq!(
+            view(&st, true, false, 1000).bubble.as_deref(),
+            Some("Vypnutí za 2 min"),
+            "časovač vypnutí musí být vidět"
+        );
+        st.pending_power = None;
+        st.chat_waiting = 0;
+        assert!(crate::focus::finish_if_due(&mut st, 100 + 25 * 60));
+        let v = view(&st, true, false, 100 + 25 * 60);
+        assert!(v.bubble.unwrap().starts_with("Soustředění skončilo"));
     }
 }

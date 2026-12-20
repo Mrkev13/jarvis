@@ -71,8 +71,14 @@ def _validate_offsite(env):
     from offsite_restic import OffsiteConfigError, enabled, load_config
     if not enabled(env):
         return
-    if env['BACKUP_ENABLED'].lower() not in _TRUE:
-        raise ValueError('OFFSITE_BACKUP_ENABLED requires BACKUP_ENABLED (verified local runs are the only source)')
+    # MRK-217: on Ubuntu (deploy v3) the local runs come from the host's systemd backup timer (backup.sh →
+    # backup_service.run_backup), so the in-app daily backup stays off and LOCAL_BACKUP_EXTERNAL says who owns it.
+    external = str(env.get('LOCAL_BACKUP_EXTERNAL', '')).strip().lower() in _TRUE
+    if env['BACKUP_ENABLED'].lower() not in _TRUE and not external:
+        raise ValueError('OFFSITE_BACKUP_ENABLED requires BACKUP_ENABLED or LOCAL_BACKUP_EXTERNAL '
+                         '(verified local runs are the only source)')
+    if env['SCHEDULER_ENABLED'].lower() not in _TRUE:
+        raise ValueError('OFFSITE_BACKUP_ENABLED requires the hourly scheduler owner')
     if str(env.get('OFFSITE_ALLOW_LOCAL_REPOSITORY', '')).strip().lower() in _TRUE:
         raise ValueError('OFFSITE_ALLOW_LOCAL_REPOSITORY is for tests/drills only')
     try:
