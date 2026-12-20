@@ -72,6 +72,7 @@ def test_data_and_database_wiring():
 
 def test_dockerfiles():
     assert 'postgresql-client-18' in (ROOT / 'backend' / 'Dockerfile').read_text(), 'pg_dump for backup_service'
+    assert ' restic ' in (ROOT / 'backend' / 'Dockerfile').read_text(), 'MRK-217: off-site copy (restic → B2)'
     frontend = (ROOT / 'frontend' / 'Dockerfile').read_text()
     assert 'ARG NEXT_PUBLIC_API_URL' in frontend and 'test -n "$NEXT_PUBLIC_API_URL"' in frontend
     assert frontend.index('test -n') < frontend.index('npm run build'), 'fail before building without an API origin'
