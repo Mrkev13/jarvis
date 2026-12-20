@@ -248,6 +248,8 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
     if tracker.poll(hub, now).is_ok() {
         // MRK-203: vyřízeno jinde (telefon, Hub) → bublina s tlačítky u draka zmizí
         let mut st = lock(&shared.state);
+        // MRK-215: odznaky za minulý týden (platnost hlídá datum, ne bublina)
+        st.rewards = tracker.rewards(&system::local_date());
         if st
             .notice
             .as_ref()
@@ -623,6 +625,8 @@ struct View {
     mascot_sound: bool,
     mascot_volume: u8,
     mascot_sound_quiet: bool,
+    /// MRK-215
+    mascot_rewards: bool,
 }
 
 #[tauri::command]
@@ -657,6 +661,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound: cfg.mascot_sound,
         mascot_volume: cfg.mascot_volume,
         mascot_sound_quiet: cfg.mascot_sound_quiet,
+        mascot_rewards: cfg.mascot_rewards,
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -738,13 +743,14 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor, power, sound) = {
+    let (paused, reactor, power, sound, rewards_on) = {
         let c = lock(&shared.config);
         (
             c.paused,
             c.mascot_reactor.clone(),
             c.mascot_power.clone(),
             (c.mascot_sound, c.mascot_volume, c.mascot_sound_quiet),
+            c.mascot_rewards,
         )
     };
     let now = SystemTime::now()
@@ -753,6 +759,9 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         .unwrap_or(0);
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
     view.reactor = reactor;
+    if !rewards_on {
+        view.rewards.clear();
+    }
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
@@ -937,6 +946,13 @@ fn set_dragon_sound(
         c.mascot_volume = volume;
         c.mascot_sound_quiet = quiet;
     })?;
+    Ok(())
+}
+
+/// MRK-215: odznaky za úspěšný týden zapnout / vypnout.
+#[tauri::command]
+fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    shared.update_config(|c| c.mascot_rewards = on)?;
     Ok(())
 }
 
@@ -1301,6 +1317,7 @@ fn main() {
             dragon_record,
             notice_action,
             set_dragon_sound,
+            set_dragon_rewards,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,

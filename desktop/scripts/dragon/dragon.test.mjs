@@ -959,3 +959,39 @@ test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vy
   const js = await read("../../ui/dragon-sounds.js");
   assert.doesNotMatch(js, /getUserMedia|fetch\(|new Audio\(/, "žádný mikrofon ani stahované soubory");
 });
+
+// MRK-215: odznaky za úspěšný týden (ui/dragon-rewards.js)
+const badges = await import("../../ui/dragon-rewards.js");
+
+test("odznaky: z data-rewards jen známé druhy bez opakování (MRK-215)", () => {
+  assert.deepEqual(badges.parseRewards("games,habits"), ["habits", "games"]);
+  assert.deepEqual(badges.parseRewards("habits, habits,unicorn"), ["habits"]);
+  assert.deepEqual(badges.parseRewards(""), []);
+  assert.deepEqual(badges.parseRewards(undefined), []);
+});
+
+test("odznaky: malý model u reaktoru, jde uvolnit (MRK-215)", () => {
+  for (const kind of badges.BADGE_KINDS) {
+    const g = badges.buildBadge(THREE, kind);
+    const box = new THREE.Box3().setFromObject(g);
+    const size = box.getSize(new THREE.Vector3());
+    assert.ok(size.x < 0.4 && size.y < 0.4, `${kind}: drobný (${size.x.toFixed(3)} × ${size.y.toFixed(3)})`);
+    assert.ok(box.max.length() < 0.35, `${kind}: drží se u reaktoru`);
+    badges.disposeBadge(g);
+  }
+  assert.throws(() => badges.buildBadge(THREE, "unicorn"));
+});
+
+test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v nastavení (MRK-215)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.rewards = rewards/);
+  const rt = await read("../../ui/mascot3d.js");
+  assert.match(rt, /s\.reactor\.add\(group\)/);
+  assert.match(rt, /disposeBadge\(group\)/);
+  const main = await read("../../src-tauri/src/main.rs");
+  assert.match(main, /set_dragon_rewards,/);
+  assert.match(main, /st\.rewards = tracker\.rewards\(/);
+  assert.match(await read("../../agent-core/src/config.rs"), /mascot_rewards: true/);
+  assert.match(await read("../../ui/index.html"), /id="dragon-rewards"/);
+});

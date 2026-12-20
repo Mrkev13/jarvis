@@ -43,6 +43,9 @@ async function refresh() {
     // MRK-189: zvuky (dragon-sounds.js) – zapnuto, hlasitost, ticho (noc / Nerušit) z agenta
     const snd = JSON.stringify(v.sound || null);
     if (jarvis.dataset.sound !== snd) jarvis.dataset.sound = snd;
+    // MRK-215: odznaky za úspěšný týden („games,habits“; prázdné = žádný)
+    const rewards = (v.rewards || []).join(",");
+    if ((jarvis.dataset.rewards || "") !== rewards) jarvis.dataset.rewards = rewards;
     // MRK-199: klidová barva reaktoru z nastavení (mascot3d.js ji čte při každém snímku)
     if (jarvis.dataset.reactor !== (v.reactor || "cyan")) jarvis.dataset.reactor = v.reactor || "cyan";
     // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně

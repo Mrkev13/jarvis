@@ -38,6 +38,7 @@ import {
   pixelRatio,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
+import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
 const MOOD_COLORS = {
@@ -266,7 +267,7 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, reactor: node("Reactor"), rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -326,6 +327,28 @@ async function start() {
       sendAlpha();
     });
   });
+
+  // MRK-215: odznaky za úspěšný týden – jen při změně data-rewards (agent je vyprázdní, když jsou vypnuté)
+  let badgeKey = null;
+  const badges = new Map();
+  const updateBadges = () => {
+    const key = jarvis.dataset.rewards || "";
+    if (key === badgeKey) return;
+    badgeKey = key;
+    const want = parseRewards(key);
+    for (const [kind, group] of badges) {
+      if (want.includes(kind)) continue;
+      group.removeFromParent();
+      disposeBadge(group);
+      badges.delete(kind);
+    }
+    for (const kind of want) {
+      if (badges.has(kind)) continue;
+      const group = buildBadge(THREE, kind);
+      s.reactor.add(group);
+      badges.set(kind, group);
+    }
+  };
 
   const color = new THREE.Color(MOOD_COLORS.idle);
   const target = new THREE.Color(MOOD_COLORS.idle);
@@ -641,6 +664,7 @@ async function start() {
       z.scale.setScalar(0.8 + k * 0.4);
     });
 
+    updateBadges();
     renderer.render(s.scene, s.camera);
     if (alphaWanted) sendAlpha();
   };
