@@ -716,6 +716,10 @@ async function start() {
   // omezený pohyb: nová nálada nebo barva reaktoru (MRK-199) → jeden statický snímek
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
+  // MRK-215 (Codex review #231): omezený pohyb nemá smyčku – nový nebo skončený odznak si vyžádá jeden statický snímek
+  new MutationObserver(() => {
+    if (reduceMotion.matches && !document.hidden && (jarvis.dataset.rewards || "") !== badgeKey) still();
+  }).observe(jarvis, { attributes: true, attributeFilter: ["data-rewards"] });
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
   // hned nový snímek (i při omezeném pohybu)

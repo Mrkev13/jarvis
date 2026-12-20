@@ -995,3 +995,14 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
   assert.match(await read("../../agent-core/src/config.rs"), /mascot_rewards: true/);
   assert.match(await read("../../ui/index.html"), /id="dragon-rewards"/);
 });
+
+test("odznaky se překreslí i při omezeném pohybu (Codex review #231)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  const i = rt.indexOf('attributeFilter: ["data-rewards"]');
+  assert.ok(i > 0, "observer na data-rewards");
+  const body = rt.slice(rt.lastIndexOf("new MutationObserver", i), i);
+  assert.match(body, /reduceMotion\.matches/);
+  assert.match(body, /!== badgeKey/);
+  assert.match(body, /still\(\)/);
+});
