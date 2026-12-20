@@ -77,6 +77,15 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   neví, jestli se to uložilo, a pošle tě to ověřit do Hubu – nic se tiše neztratí ani se omylem neodloží dvakrát.
   Tlačítko patří ke konkrétní bublině: když ji mezitím vystřídá jiná, starší kliknutí se neprovede. Finance
   v bublinách nikdy nejsou.
+- **Chat s Jarvisem u draka (MRK-204):** pravé tlačítko na drakovi (nebo ikona v liště) → **Napsat Jarvisovi…**
+  otevře malé okno vedle draka. Je to tentýž Jarvis jako v Hubu – stejná konverzace (naposledy použitá, nebo
+  **Nový chat**), paměť i osobnost; co napíšeš drakovi, je vidět v Hubu a naopak. Agent žádnou AI nemá, jen předá
+  zprávu chatu Hubu. Návrh změny (např. nová připomínka) přijde jako karta s náhledem a zapíše se až po
+  **Potvrdit** – stejnou cestou jako v Hubu (kontrola aktuálnosti, audit, vrácení). Během odpovědi drak přemýšlí,
+  po ní se krátce zaraduje; okno ani drak práci neblokují. Když Hub zprávu odmítne, zůstane v políčku. Když
+  se jen ztratí odpověď (timeout, výpadek), okno nic netvrdí: načte historii z Hubu a podle ní řekne, jestli zpráva
+  dorazila (pak ji znovu neposílá), nebo ji můžeš poslat znovu. U potvrzení návrhu se ztracenou odpovědí kartu
+  zavře a pošle tě ověřit výsledek do Hubu – změna se nikdy neprovede dvakrát.
 - **Ve hře** a v jiné aplikaci přes celou obrazovku se sama schová – jen na monitoru, kde celá obrazovka běží
   (MRK-196: monitor okna v popředí); na ostatních monitorech zůstává. V režimu prezentace, nebo když monitor nejde
   zjistit, se schová všude (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.

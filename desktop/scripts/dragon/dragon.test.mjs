@@ -828,3 +828,66 @@ test("okno postavičky má místo pro tlačítka a agent zná příkaz notice_ac
     "okno posílá jen identitu bubliny, akci a volbu – odkaz na položku drží agent");
   assert.match(main, /agent_core::events::claim_action\(/, "kliknutí se ověří proti ukázané bublině");
 });
+
+// MRK-204: chat s Jarvisem u draka (ui/chat.js) – jen zobrazení, AI je v Hubu
+const chatUi = await import("../../ui/chat.js");
+
+test("chat u draka ukazuje zprávy, karty návrhů a přemýšlení (MRK-204)", () => {
+  const { entries, sendsOnKey } = chatUi;
+  const msgs = [{ role: "user", content: "ahoj" }, { role: "assistant", content: "Ahoj!" },
+    { role: "system", content: "skryté" }, { role: "assistant", content: "   " }];
+  const card = { id: "7", title: "Nová připomínka", lines: ["Zavolat: Kdy → zítra"] };
+  assert.deepEqual(entries(msgs, [card], true).map((e) => [e.kind, e.role ?? null, e.text ?? e.action.id]),
+    [["msg", "user", "ahoj"], ["msg", "assistant", "Ahoj!"], ["action", null, "7"],
+      ["msg", "assistant", "Jarvis přemýšlí…"]]);
+  assert.deepEqual(entries(null, null, false), []);
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: false }), true);
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: true, isComposing: false }), false, "Shift+Enter = nový řádek");
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: true }), false);
+});
+
+test("chat po ztracené odpovědi nic netvrdí bez důkazu – ověří historii (Codex review #220)", () => {
+  const { errorOf, sendMark, afterLostSend } = chatUi;
+  assert.deepEqual(errorOf({ text: "Hub neodpověděl", unsure: true }), { text: "Hub neodpověděl", unsure: true });
+  assert.deepEqual(errorOf("PC není spárované"), { text: "PC není spárované", unsure: false });
+  const known = [{ id: 1, role: "user", content: "ahoj" }, { id: 2, role: "assistant", content: "Ahoj!" }];
+  const mark = sendMark(4, known);
+  assert.deepEqual(mark, { conversationId: 4, maxId: 2 });
+  const view = (messages, id = 4) => ({ conversation_id: id, messages });
+  // nový zápis v historii → dorazila, znovu se neposílá
+  const arrived = afterLostSend(mark, view([...known, { id: 7, role: "user", content: "připomeň mi babičku" }]),
+    " připomeň mi babičku ");
+  assert.deepEqual([arrived.arrived, arrived.keepText], [true, false]);
+  // stejný text jen ve starší zprávě (id1), nový požadavek se nezapsal → NEdorazila
+  const repeat = afterLostSend(sendMark(4, known), view(known), "ahoj");
+  assert.deepEqual([repeat.arrived, repeat.keepText], [false, true], "starší stejný text není důkaz");
+  // mezitím přišla jiná zpráva z Hubu, naše je mezi novými, ale ne poslední → dorazila
+  const between = afterLostSend(mark, view([...known, { id: 7, role: "user", content: "ahoj" },
+    { id: 8, role: "user", content: "z Hubu" }]), "ahoj");
+  assert.equal(between.arrived, true);
+  // mezi novými zprávami není → nedorazila
+  assert.equal(afterLostSend(mark, view([...known, { id: 8, role: "user", content: "z Hubu" }]), "ahoj").arrived, false);
+  // nejde rozhodnout: bez historie, jiná konverzace, bez konverzace předem, zprávy bez id
+  for (const r of [afterLostSend(mark, null, "ahoj"), afterLostSend(mark, view(known, 5), "ahoj"),
+    afterLostSend(sendMark(null, []), view(known), "ahoj"),
+    afterLostSend(sendMark(4, [{ role: "user", content: "x" }]), view(known), "ahoj"),
+    afterLostSend(mark, view([{ role: "user", content: "ahoj" }]), "ahoj")]) {
+    assert.deepEqual([r.arrived, r.keepText], [null, true]);
+    assert.doesNotMatch(r.text, /neodeslal|dorazila,/, "bez důkazu nic netvrdí");
+  }
+});
+
+test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v menu (MRK-204)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const caps = JSON.parse(await read("../../src-tauri/capabilities/default.json"));
+  assert.ok(caps.windows.includes("chat"));
+  const main = await read("../../src-tauri/src/main.rs");
+  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject"]) {
+    assert.match(main, new RegExp(`chat_window::${cmd},`), cmd);
+  }
+  assert.match(await read("../../src-tauri/src/dragon_menu.rs"), /"dragon_chat" => Action::Chat/);
+  const js = await read("../../ui/chat.js");
+  assert.doesNotMatch(js, /innerHTML/, "text jen přes textContent");
+  assert.match(js, /invoke\(cmd, \{ actionId: a\.id \}\)/);
+});

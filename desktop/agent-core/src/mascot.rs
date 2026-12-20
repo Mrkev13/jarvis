@@ -156,6 +156,14 @@ fn mood_view(
             "Jarvis – aktualizace".into(),
         );
     }
+    // MRK-204: zpráva z chatu u draka čeká na odpověď → drak přemýšlí (práci neblokuje, okno chatu je zvlášť)
+    if state.chat_waiting > 0 {
+        return (
+            Mood::Thinking,
+            None,
+            "Jarvis – přemýšlí nad odpovědí".into(),
+        );
+    }
     if let Some(n) = state.notice.as_ref().filter(|n| n.fresh(now_unix)) {
         let mood = match n.tone {
             Tone::Joy => Mood::Success,
@@ -164,6 +172,13 @@ fn mood_view(
         };
         actions.clone_from(&n.actions);
         return (mood, Some(short(&n.text)), "Jarvis – z Hubu".into());
+    }
+    // MRK-204: odpověď v chatu je hotová → krátká radost (bez bubliny, text je v okně chatu)
+    if state
+        .chat_replied_at
+        .is_some_and(|at| now_unix.saturating_sub(at) < crate::chat::REPLY_JOY_SECONDS)
+    {
+        return (Mood::Success, None, "Jarvis – odpověděl v chatu".into());
     }
     let greeting = state
         .greeting
@@ -347,6 +362,24 @@ mod tests {
             at,
             crate::events::SHOW_SECONDS,
         )
+    }
+
+    #[test]
+    fn chat_makes_dragon_think_then_smile() {
+        // MRK-204: během čekání na odpověď přemýšlí, po odpovědi se krátce raduje, pak klid
+        let mut st = connected();
+        st.chat_waiting = 1;
+        let v = view(&st, true, false, 100);
+        assert_eq!((v.mood, v.bubble), (Mood::Thinking, None));
+        st.chat_waiting = 0;
+        st.chat_replied_at = Some(100);
+        assert_eq!(view(&st, true, false, 101).mood, Mood::Success);
+        let later = 100 + crate::chat::REPLY_JOY_SECONDS;
+        assert_eq!(view(&st, true, false, later).mood, Mood::Idle);
+        // čerstvý příkaz z Hubu má přednost
+        st.chat_waiting = 1;
+        st.recent.push_front(event(false, 100));
+        assert_eq!(view(&st, true, false, 101).mood, Mood::Error);
     }
 
     #[test]
