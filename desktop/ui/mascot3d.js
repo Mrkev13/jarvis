@@ -34,6 +34,8 @@ import {
   pupilOffset,
   pupilVisible,
   reactorHex,
+  frameRate,
+  pixelRatio,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 
@@ -42,9 +44,9 @@ const MOOD_COLORS = {
   idle: 0x00d9ff, thinking: 0x00d9ff, success: 0x34d399, warning: 0xfbbf24, error: 0xff5a2e, sleep: 0x00d9ff,
 };
 const GLOW_INTENSITY = 2.2;
-const FPS_ACTIVE = 30; // přechod mezi stavy, kurzor nad postavičkou
-const FPS_IDLE = 15; // klidové smyčky stavů a mrkání
-const FPS_SLEEP = 8; // spánek: jen pomalý dech
+// MRK-205: snímky za s podle režimu výkonu (frameRate v dragon-behavior.js): plynulý 30 / 15 / 8 (pohyb a
+// přechody / klid / spánek), úsporný 20 / 10 / 6
+const FPS_REPORT_MS = 5000; // jak často hlásí agentovi skutečně vykreslené snímky (měření výkonu)
 const FADE = 0.9; // s – prolnutí postoje při změně stavu
 // MRK-179: v klidu občas krátká akce (rozhlédnutí, protažení, zívnutí…); klipy Idle_* z animations.mjs
 const VARIANT_FADE = 0.5; // s – prolnutí z/do Idle
@@ -55,6 +57,7 @@ const SQUINT = { Idle_Yawn: [0.12, 0.78, 0.75], Sleep_Enter: [0.04, 0.46, 0.75],
 // klip pro každý výraz (názvy v GLB z scripts/dragon/animations.mjs)
 const CLIP_FOR_MOOD = { idle: "Idle", thinking: "Thinking", success: "Success", warning: "Warning", error: "Error", sleep: "Sleep" };
 const HEAD_TO_VIEWER = -0.32; // hlava se trochu otáčí k divákovi
+const GLIDE_SPEED = 0.4; // MRK-201: rychlost klipu letu při plachtění (pomalé, mělké mávnutí)
 
 const jarvis = document.getElementById("jarvis");
 const canvas = document.getElementById("jarvis3d");
@@ -275,8 +278,13 @@ async function start() {
     jarvis.classList.remove("has-3d"); // bez WebGL zůstává SVG
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  // MRK-205: rozlišení podle režimu výkonu; velikost podle okna (agent ho mění podle nastavené velikosti draka)
+  let power = jarvis.dataset.power || "smooth";
+  const fitRenderer = () => {
+    renderer.setPixelRatio(pixelRatio(window.devicePixelRatio, power));
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  };
+  fitRenderer();
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.4;
@@ -334,7 +342,7 @@ async function start() {
   let lastT = null;
   let raf = 0; // běžící smyčka (čeká na snímek)
   let timer = 0; // běžící smyčka (čeká na další snímek mimo requestAnimationFrame)
-  let frameFps = FPS_IDLE;
+  let frameFps = frameRate(false, "idle", power);
   let stillRaf = 0; // jednorázový snímek při omezeném pohybu
   let nextVariant = Infinity; // kdy v klidu přijde další krátká akce
   let history = []; // poslední klidové akce – ochrana před opakováním (MRK-185)
@@ -350,6 +358,8 @@ async function start() {
   let petting = false; // hystereze hlazení: jedno pohlazení = jedna interakce (MRK-191)
   // historie interakcí (MRK-191): jen počty a názvy klipů; mascot.js je pošle agentovi
   const record = (kind, name) => jarvis.dispatchEvent(new CustomEvent("jarvis-record", { detail: { kind, name } }));
+  // MRK-189: podnět pro zvuk (dragon-sounds.js rozhodne, jestli a co zahrát) – synchronně se začátkem klipu
+  const cue = (name) => jarvis.dispatchEvent(new CustomEvent("jarvis-sound", { detail: { cue: name } }));
   let queued = null; // { name, at } – akce, která přijde hned (náhled po změně profilu, zavrtění po kliknutí)
   let mix = null; // klidová akce smíchaná s klidovou smyčkou: { action, base, start, end, weight }
   let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
@@ -374,6 +384,7 @@ async function start() {
     action.reset().setEffectiveWeight(0).play();
     mix = { action, base, weight: motionWeight(traits) }; // konec podle času klipu (mixStep), ne hodin
     record("anim", action.getClip().name);
+    if (action.getClip().name === "Idle_Yawn") cue("yawn");
     jarvis.dataset.action = action.getClip().name; // diagnostika a UI test: co drak právě dělá
   };
   const endMix = () => {
@@ -422,6 +433,7 @@ async function start() {
     const was = mood;
     mood = m;
     moodSince = t;
+    if (m === "success" && !instant && was) cue("success");
     target.setHex(moodHex(m));
     pendingEyes = null;
     if (roaming && !instant) {
@@ -448,11 +460,13 @@ async function start() {
     } else if (m === "sleep" && s.special.enter) {
       // usínání: zívne a lehne si, oči zavře až v půlce ulehání
       playOnce(s.special.enter, next, t, VARIANT_FADE);
+      cue("sleep");
       setEyes("open");
       pendingEyes = { at: t + s.special.enter.getClip().duration * 0.7, expr: "closed" };
     } else if (was === "sleep" && s.special.exit) {
       // probouzení: zvedne hlavu, posadí se, protáhne se – pak teprve postoj nového výrazu
       playOnce(s.special.exit, next, t, VARIANT_FADE);
+      cue("wake");
       setEyes(exprOf(m));
     } else {
       // postoj: prolnutí ze stávajícího klipu do klipu nového výrazu
@@ -535,7 +549,7 @@ async function start() {
       }
     }
     const busy = roaming || pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix;
-    const fps = busy ? FPS_ACTIVE : mood === "sleep" ? FPS_SLEEP : FPS_IDLE;
+    const fps = frameRate(busy, mood, power);
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
     lastFrame = now;
@@ -566,7 +580,10 @@ async function start() {
     petK += ((gesture === "pet" ? 1 : 0) - petK) * ease;
     const pet = petEdge(petting, petK);
     petting = pet.petting;
-    if (pet.started) record("pet");
+    if (pet.started) {
+      record("pet");
+      cue("pet");
+    }
     const purr = 1 + 0.14 * petK * Math.sin(t * 7);
     const dim = mood === "idle" ? lifeGlow(life) : 1; // v noci tlumený reaktor (jen v klidu)
     const level = (mood === "thinking" ? 0.75 + 0.35 * pulse : 0.92 + 0.08 * pulse) * (1 - 0.82 * sleepK) * dim * purr; // MRK-200: ve spánku reaktor skoro zhasne
@@ -676,6 +693,33 @@ async function start() {
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
+  // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
+  // hned nový snímek (i při omezeném pohybu)
+  const refit = () => {
+    fitRenderer();
+    lastFrame = -Infinity;
+    if (reduceMotion.matches) still();
+    else run();
+  };
+  window.addEventListener("resize", refit);
+  new MutationObserver(() => {
+    const p = jarvis.dataset.power || "smooth";
+    if (p === power) return;
+    power = p;
+    refit();
+  }).observe(jarvis, { attributes: true, attributeFilter: ["data-power"] });
+  // MRK-205: kolik snímků opravdu vykreslil (měření výkonu v agentovi); schovaný nehlásí nic. Čítá všechna
+  // renderer.render – i snímky pro masku průchozího kliknutí (jarvis-alpha-request) při omezeném pohybu.
+  let reportedAt = performance.now();
+  let reportedFrames = renderer.info.render.frame;
+  setInterval(() => {
+    const now = performance.now();
+    const frames = renderer.info.render.frame;
+    const fps = ((frames - reportedFrames) * 1000) / (now - reportedAt);
+    reportedFrames = frames;
+    reportedAt = now;
+    if (!document.hidden) window.__TAURI__?.core.invoke("mascot_perf", { fps }).catch(() => {});
+  }, FPS_REPORT_MS);
   reduceMotion.addEventListener("change", update);
   jarvis.addEventListener("pointermove", (e) => {
     const r = jarvis.getBoundingClientRect();
@@ -704,6 +748,9 @@ async function start() {
     yawTarget = roamFacing(e.detail?.dir, s.pivot.rotation.y, VIEW_YAW, phase);
     bankTarget = reduceMotion.matches ? 0 : roamBank(phase, e.detail?.dir);
     jarvis.dataset.roam = phase || "rest";
+    // MRK-201: důvod cesty (nuda, zvědavost, únava, událost, domů) – jen pro styl / ladění
+    if (e.detail?.reason) jarvis.dataset.roamReason = e.detail.reason;
+    else delete jarvis.dataset.roamReason;
     const m = s.moves;
     const loopTo = (action) => {
       if (!action) return;
@@ -721,18 +768,26 @@ async function start() {
     if (phase === "walk") {
       roaming = true;
       loopTo(m.walk);
-    } else if (phase === "fly") {
+    } else if (phase === "fly" || phase === "glide") {
+      // MRK-201: plachtění = stejný klip letu zpomalený (křídla roztažená, mávne jen zlehka); rozjezd a brzdění mává
       roaming = true;
+      if (m.fly) m.fly.setEffectiveTimeScale(phase === "glide" ? GLIDE_SPEED : 1);
       if (current !== m.takeOff) loopTo(m.fly);
     } else if (phase === "take_off") {
       roaming = true;
       endMix();
       queued = null;
-      if (m.takeOff && m.fly) playOnce(m.takeOff, m.fly, t, 0.2, 0.12);
+      if (m.takeOff && m.fly) {
+        playOnce(m.takeOff, m.fly, t, 0.2, 0.12);
+        cue("take_off");
+      }
     } else if (phase === "land") {
       roaming = true;
       endMix();
-      if (m.land) playOnce(m.land, s.actions[moodOf()] || s.actions.idle, t, 0.12, 0.25);
+      if (m.land) {
+        playOnce(m.land, s.actions[moodOf()] || s.actions.idle, t, 0.12, 0.25);
+        cue("land");
+      }
     } else if (roaming) {
       // dosedl (nebo „zpět na bidýlko“ uprostřed cesty): do postoje aktuálního výrazu
       roaming = false;

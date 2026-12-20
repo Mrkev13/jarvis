@@ -289,9 +289,9 @@ export function roamFacing(dir, currentYaw, viewYaw, phase) {
 
 /**
  * MRK-200: náklon v letu – v rovině obrazovky se drak nakloní do směru letu (vršek napřed), při chůzi jen
- * nepatrně; přistání a klid ho srovnají. Kladné = proti směru hodinových ručiček (doleva).
+ * nepatrně; přistání a klid ho srovnají. MRK-201: plachtění stejně jako let (větší náklon by vytlačil křídla z výřezu kamery). Kladné = proti směru hodinových ručiček (doleva).
  */
-export const ROAM_BANK = { fly: 0.16, take_off: 0.1, walk: 0.03 };
+export const ROAM_BANK = { fly: 0.16, glide: 0.16, take_off: 0.1, walk: 0.03 };
 export function roamBank(phase, dir) {
   const k = ROAM_BANK[phase] || 0;
   return dir < 0 ? k : dir > 0 ? -k : 0;
@@ -332,4 +332,21 @@ export const REACTOR_COLORS = {
 };
 export function reactorHex(name) {
   return REACTOR_COLORS[name] ?? REACTOR_COLORS.cyan;
+}
+
+// MRK-205: režim výkonu z nastavení draka. Plynulý = dosavadní limit (30 při pohybu a přechodech, 15 v klidu,
+// 8 ve spánku), úsporný kreslí méně snímků a v nižším rozlišení (bez dvojnásobku na displejích s vysokým DPI).
+export const POWER_MODES = Object.freeze({
+  smooth: Object.freeze({ active: 30, idle: 15, sleep: 8, maxPixelRatio: 2 }),
+  saver: Object.freeze({ active: 20, idle: 10, sleep: 6, maxPixelRatio: 1 }),
+});
+export function powerMode(name) {
+  return POWER_MODES[name] || POWER_MODES.smooth;
+}
+export function frameRate(busy, mood, power) {
+  const m = powerMode(power);
+  return busy ? m.active : mood === "sleep" ? m.sleep : m.idle;
+}
+export function pixelRatio(devicePixelRatio, power) {
+  return Math.min(devicePixelRatio || 1, powerMode(power).maxPixelRatio);
 }

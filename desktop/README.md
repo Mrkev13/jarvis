@@ -69,8 +69,26 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - **Ranní pozdrav:** jednou denně (první zapnutí od 5:00) ukáže na 40 s bublinu s přehledem dne z Hubu, třeba
   „Dobré ráno. Dnes: 08:00 Matematika a 2 další.“ Skládá ho Hub z Dneška, bez AI. Zdraví, jen když je postavička
   zapnutá.
-- **Ve hře** a v jiné aplikaci přes celou obrazovku nebo v režimu prezentace se sama schová
-  (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
+- **Hotovo / Odložit z bubliny (MRK-203):** u připomínky nebo školního úkolu, na který drak upozorňuje, má bublina
+  tlačítka. **Hotovo** připomínku odškrtne (úkol splní), **Odložit** nabídne stejné volby jako Dnešek (+15 min,
+  +1 h, +3 h, zítra 8:00). Zapisuje Hub se svým auditem (v Aktivitě zdroj „drak na PC“), oznámení na telefonu se
+  tím zavře. Bublina s tlačítky drží 60 s; když položku mezitím vyřídíš na telefonu nebo v Hubu, u draka do minuty
+  zmizí. Když Hub akci odmítne, drak řekne proč („nic se neuložilo“); když neodpoví (výpadek, timeout), řekne, že
+  neví, jestli se to uložilo, a pošle tě to ověřit do Hubu – nic se tiše neztratí ani se omylem neodloží dvakrát.
+  Tlačítko patří ke konkrétní bublině: když ji mezitím vystřídá jiná, starší kliknutí se neprovede. Finance
+  v bublinách nikdy nejsou.
+- **Chat s Jarvisem u draka (MRK-204):** pravé tlačítko na drakovi (nebo ikona v liště) → **Napsat Jarvisovi…**
+  otevře malé okno vedle draka. Je to tentýž Jarvis jako v Hubu – stejná konverzace (naposledy použitá, nebo
+  **Nový chat**), paměť i osobnost; co napíšeš drakovi, je vidět v Hubu a naopak. Agent žádnou AI nemá, jen předá
+  zprávu chatu Hubu. Návrh změny (např. nová připomínka) přijde jako karta s náhledem a zapíše se až po
+  **Potvrdit** – stejnou cestou jako v Hubu (kontrola aktuálnosti, audit, vrácení). Během odpovědi drak přemýšlí,
+  po ní se krátce zaraduje; okno ani drak práci neblokují. Když Hub zprávu odmítne, zůstane v políčku. Když
+  se jen ztratí odpověď (timeout, výpadek), okno nic netvrdí: načte historii z Hubu a podle ní řekne, jestli zpráva
+  dorazila (pak ji znovu neposílá), nebo ji můžeš poslat znovu. U potvrzení návrhu se ztracenou odpovědí kartu
+  zavře a pošle tě ověřit výsledek do Hubu – změna se nikdy neprovede dvakrát.
+- **Ve hře** a v jiné aplikaci přes celou obrazovku se sama schová – jen na monitoru, kde celá obrazovka běží
+  (MRK-196: monitor okna v popředí); na ostatních monitorech zůstává. V režimu prezentace, nebo když monitor nejde
+  zjistit, se schová všude (`SHQueryUserNotificationState`). Po návratu na plochu se zase ukáže.
 - Vypnout jde v okně (**Jarvis na ploše**), z ikony v liště (**Jarvis na ploše: zobrazit / skrýt**) nebo Alt+F4 na
   postavičce.
 - Omezený pohyb (Windows: Nastavení → Usnadnění → Efekty animace) vypne vznášení a mrkání.
@@ -110,7 +128,50 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   Když okno pohneš, minimalizuješ nebo zavřeš, drak hned (i z letu) přeletí zpátky na bidýlko.
 - Drak nečte obsah oken ani obrazovky, ani titulky – jen rozměry pracovní plochy a obdélníky oken. Seznam oken se
   zjistí jen těsně před výletem; během sezení se 30× za sekundu ověřuje poloha jednoho okna. Mezi cestami se nic
-  nepočítá. Více monitorů a automatické uhýbání přijdou v dalších částech.
+  nepočítá.
+- **Uhýbání** (MRK-197, výchozí vypnuto, v okně: „Uhne, když delší dobu zakrývá okno, ve kterém pracuješ“): když
+  drak víc než 6 s zakrývá podstatnou část (15 % své plochy) okna v popředí a ty pracuješ, přejde nebo přeletí na
+  nejbližší místo na zemi, kde okno nezakrývá, a zůstane tam jako na novém bidýlku. Znovu nejdřív za 2 minuty.
+  Kurzor u draka uhnutí nikdy nespustí (pohladit a kliknout jde vždy); okno přes celou plochu, ukotvení nebo bublina
+  ho nechají sedět.
+- **Více monitorů** (MRK-196): z nudy občas (podle zvědavosti) přeletí na sousední monitor – vlevo, vpravo, nad
+  nebo pod hlavním, i se zápornými souřadnicemi – posedí tam a vrátí se. Přistává podle DPI cílového monitoru;
+  přepočet okna Windows při přechodu mezi monitory s jiným DPI není ruční přesun. Letí jen tak, aby celé okno vždy
+  leželo na plochách (ne přes mezeru mezi monitory). Na monitor s hrou / videem přes celou obrazovku neletí.
+  Odpojí-li se monitor, na který letí nebo na kterém sedí, hned přejde na nejbližší bezpečné místo.
+
+### Velikost a výkon draka (MRK-205)
+
+- **Velikost** (okno → Jarvis na ploše → Vzhled): 75–150 %, výchozí **120 %**. Okno postavičky se hned zvětší nebo
+  zmenší a drak zůstane stát na stejném místě. Chůze se velikosti přizpůsobí, aby tlapy po ploše neklouzaly.
+- **Výkon:** *Plynulý* (výchozí) kreslí 30 snímků za s v pohybu a při přechodech, 15 v klidu a 8 ve spánku.
+  *Úsporný* kreslí 20 / 10 / 6 a bez dvojnásobného rozlišení na displejích s vysokým DPI. Bez WebGL zůstává SVG.
+- **Měření výkonu** (okno → Měření výkonu): agent od spuštění každých 5 s sečte procesorový čas a pracovní paměť
+  svou i svých procesů WebView2 (okno draka a okno nastavení) a přidá, kolik snímků drak opravdu vykreslil.
+  Hodnoty dělí podle toho, co drak dělal: klid, chůze / let, bublina, schovaný. „Zkopírovat jako tabulku“ dá
+  Markdown do PR nebo do tabulky níže. CPU je podíl výkonu celého počítače (všechna jádra = 100 %). GPU se zatím
+  neměří (Windows ho po procesech nehlásí jednoduše); nepřímo ho ukazují snímky za s. Nic se neukládá ani
+  neodesílá.
+
+**Naměřené hodnoty** (doplňuje se po každém větším rozšíření z tlačítka „Zkopírovat jako tabulku“, Windows PC):
+
+| Verze | Stav | CPU ø / max | RAM ø | Snímky/s | Poznámka |
+|---|---|---|---|---|---|
+| (zatím neměřeno) | | | | | první měření po nasazení MRK-205 |
+
+### Zvuky draka (MRK-189)
+
+- **Výchozí vypnuto.** Zapíná se v okně → Jarvis na ploše → Zvuky; tam je i hlasitost (0–100 %, výchozí 60 %).
+- Drak je neverbální: mechanické předení při pohlazení, zívnutí při usínání, krátké probuzení, máchnutí křídel
+  při vzletu, tlumené dosednutí a cvrnknutí radosti po úspěchu. Každý zvuk má 2–3 varianty a stejná nezazní
+  dvakrát po sobě.
+- Zvuky spouští přímo runtime klipů (`mascot3d.js`, událost `jarvis-sound`), takže sedí s animací a nemají vlastní
+  plánovač. `ui/dragon-sounds.js` rozhoduje: nikdy přes sebe, každý podnět má prodlevu (předení 8 s, zívnutí 20 s,
+  křídla 3 s…), ve skrytém okně nic.
+- **Ztlumit v noci a v Nerušit** (výchozí zapnuto): v noci (podle denní doby draka) a když Windows nepřijímá
+  oznámení (Nerušit / Focus assist, hra nebo prezentace přes celou obrazovku) je drak potichu.
+- Zvuky se syntetizují za běhu přes Web Audio (vlastní kód) – žádné stažené soubory, licence třetích stran ani
+  mikrofon. Bez zvukového zařízení drak tiše žije dál. Hlasitost je shora omezená, aby drak nikdy nepřehlušil hru.
 
 ## Napájení
 

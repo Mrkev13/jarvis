@@ -106,9 +106,41 @@ pub fn fullscreen_busy() -> bool {
     platform::fullscreen_busy()
 }
 
+/// MRK-196: kde běží celá obrazovka – hra / video / aplikace přes celou obrazovku zakrývá jen monitor, na kterém
+/// je okno v popředí; prezentační režim platí všude. Postavička se schová jen na tom monitoru.
+pub fn fullscreen() -> agent_core::desk::Fullscreen {
+    platform::fullscreen()
+}
+
+/// MRK-189: Windows teď nechce rušit (celá obrazovka, prezentace, tichý čas / Nerušit, zamčeno) – zvuky draka
+/// s volbou „potichu“ mlčí.
+pub fn do_not_disturb() -> bool {
+    platform::do_not_disturb()
+}
+
+/// MRK-205: procesorový čas (100 ns) a pracovní paměť (bajty) agenta a všech jeho potomků (WebView2 okna
+/// postavičky a okna nastavení). `None` mimo Windows nebo když nejde zjistit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcUsage {
+    pub cpu_100ns: u64,
+    pub ram_bytes: u64,
+    /// kolik procesů se sečetlo (změna = proces skončil / vznikl, rozdíl času pak neplatí)
+    pub processes: usize,
+}
+
+pub fn process_tree_usage() -> Option<ProcUsage> {
+    platform::process_tree_usage()
+}
+
 /// MRK-195: okna na ploše odshora podle z-order (jen geometrie, žádný obsah ani titulky); bez oken Jarvise.
 pub fn top_windows() -> Vec<agent_core::roam::WinInfo> {
     platform::top_windows()
+}
+
+/// MRK-201: okno v popředí (jen jeho identita, žádný obsah ani titulek); `None` = žádné, vlastní okno Jarvise nebo
+/// neviditelné. Drak podle změny pozná, že se uživatel přepnul jinam (zvědavost).
+pub fn foreground_window() -> Option<u64> {
+    platform::foreground_window()
 }
 
 /// MRK-195: poloha jednoho okna; `None` = zavřené, minimalizované nebo skryté.
@@ -278,6 +310,16 @@ mod platform {
         u8::try_from(t.wHour).ok().filter(|h| *h < 24)
     }
 
+    pub fn do_not_disturb() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS,
+        };
+        let mut state = 0;
+        // SAFETY: funkce jen zapíše stav do předané proměnné
+        let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+        hr == 0 && state != QUNS_ACCEPTS_NOTIFICATIONS
+    }
+
     pub fn fullscreen_busy() -> bool {
         use windows_sys::Win32::UI::Shell::{
             SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
@@ -291,6 +333,111 @@ mod platform {
                 state,
                 QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
             )
+    }
+
+    pub fn fullscreen() -> agent_core::desk::Fullscreen {
+        use agent_core::desk::Fullscreen;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+        };
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let mut state = 0;
+        // SAFETY: funkce jen zapíše stav do předané proměnné
+        if unsafe { SHQueryUserNotificationState(&mut state) } != 0 {
+            return Fullscreen::None;
+        }
+        match state {
+            QUNS_PRESENTATION_MODE => Fullscreen::Everywhere,
+            QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN => {
+                // celá obrazovka patří oknu v popředí; když nejde zjistit jeho monitor, schovat všude
+                // SAFETY: dotazy bez vstupních ukazatelů; GetMonitorInfoW vyplní strukturu s nastaveným cbSize
+                let hwnd = unsafe { GetForegroundWindow() };
+                if hwnd.is_null() {
+                    return Fullscreen::Everywhere;
+                }
+                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) };
+                if mon.is_null() {
+                    return Fullscreen::Everywhere;
+                }
+                let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+                info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if unsafe { GetMonitorInfoW(mon, &mut info) } == 0 {
+                    return Fullscreen::Everywhere;
+                }
+                let r = info.rcMonitor;
+                Fullscreen::On(Rect {
+                    x: r.left,
+                    y: r.top,
+                    w: r.right - r.left,
+                    h: r.bottom - r.top,
+                })
+            }
+            _ => Fullscreen::None,
+        }
+    }
+
+    pub fn process_tree_usage() -> Option<super::ProcUsage> {
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // seznam (pid, rodič) všech procesů
+        // SAFETY: snímek procesů; struktura má nastavené dwSize, handle se zavře
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return None;
+        }
+        let mut procs = Vec::new();
+        let mut e: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = unsafe { Process32FirstW(snap, &mut e) } != 0;
+        while ok {
+            procs.push((e.th32ProcessID, e.th32ParentProcessID));
+            ok = unsafe { Process32NextW(snap, &mut e) } != 0;
+        }
+        unsafe { CloseHandle(snap) };
+        let me = unsafe { GetCurrentProcessId() };
+        let tree = agent_core::perf::descendants(me, &procs);
+        let ft = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+        let mut usage = super::ProcUsage {
+            cpu_100ns: 0,
+            ram_bytes: 0,
+            processes: 0,
+        };
+        for pid in tree {
+            // SAFETY: jen dotazy na čas a paměť procesu; handle se vždy zavře
+            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if h.is_null() {
+                continue;
+            }
+            let zero = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut c, mut x, mut k, mut u) = (zero, zero, zero, zero);
+            if unsafe { GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u) } != 0 {
+                usage.cpu_100ns += ft(k) + ft(u);
+                usage.processes += 1;
+                let mut m: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+                m.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                if unsafe { K32GetProcessMemoryInfo(h, &mut m, m.cb) } != 0 {
+                    usage.ram_bytes += m.WorkingSetSize as u64;
+                }
+            }
+            unsafe { CloseHandle(h) };
+        }
+        (usage.processes > 0).then_some(usage)
     }
 
     // ---------- MRK-195: geometrie oken pro sezení draka ----------
@@ -403,6 +550,24 @@ mod platform {
         out
     }
 
+    pub fn foreground_window() -> Option<u64> {
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        // SAFETY: dotazy bez vstupních ukazatelů; GetWindowThreadProcessId jen zapíše PID do proměnné
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() || !shown(hwnd) {
+            return None;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == unsafe { GetCurrentProcessId() } {
+            return None;
+        }
+        Some(hwnd as usize as u64)
+    }
+
     pub fn window_rect(id: u64) -> Option<Rect> {
         let hwnd = hwnd_of(id);
         if !shown(hwnd) {
@@ -492,6 +657,18 @@ mod platform {
         false
     }
 
+    pub fn do_not_disturb() -> bool {
+        false
+    }
+
+    pub fn fullscreen() -> agent_core::desk::Fullscreen {
+        agent_core::desk::Fullscreen::None
+    }
+
+    pub fn process_tree_usage() -> Option<super::ProcUsage> {
+        None
+    }
+
     pub fn idle_seconds() -> u64 {
         0
     }
@@ -522,6 +699,10 @@ mod platform {
     }
 
     pub fn window_rect(_id: u64) -> Option<agent_core::roam::Rect> {
+        None
+    }
+
+    pub fn foreground_window() -> Option<u64> {
         None
     }
 }

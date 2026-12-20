@@ -6,8 +6,17 @@ const tauri = window.__TAURI__;
 const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const jarvis = document.getElementById("jarvis");
 const bubble = document.getElementById("bubble");
+const bubbleText = document.getElementById("bubble-text");
 
 let lastPersonality = "";
+
+// MRK-205: velikost draka – agent mění velikost okna, obsah se přepočítá podle jeho šířky (základ 170 px)
+const fitSize = () => {
+  const k = Math.min(2, Math.max(0.5, (window.innerWidth || 170) / 170));
+  document.documentElement.style.setProperty("--k", String(k));
+};
+fitSize();
+window.addEventListener("resize", fitSize);
 let lastLife = "";
 let lastMilestone = null;
 
@@ -18,8 +27,10 @@ async function refresh() {
     jarvis.title = v.title;
     jarvis.setAttribute("aria-label", `${v.title} – otevřít Hub`);
     bubble.hidden = !v.bubble;
-    bubble.textContent = v.bubble || "";
+    bubbleText.textContent = v.bubble || "";
     bubble.classList.toggle("long", (v.bubble || "").length > 90); // ranní pozdrav (MRK-163)
+    // MRK-203: tlačítka bubliny (bubble-actions.js) – jen u termínu z Hubu, který jde vyřídit
+    document.dispatchEvent(new CustomEvent("jarvis-actions", { detail: (v.bubble && v.actions) || null }));
     // MRK-185: osobnost pro řeč těla 3D draka (mascot3d.js) – jen při změně
     const p = JSON.stringify([v.personality || null, v.personality_rev || 0]);
     if (p !== lastPersonality) {
@@ -27,6 +38,11 @@ async function refresh() {
       jarvis.dataset.personality = JSON.stringify({ traits: v.personality || null, rev: v.personality_rev || 0 });
       jarvis.dispatchEvent(new CustomEvent("jarvis-personality"));
     }
+    // MRK-205: režim výkonu (mascot3d.js podle něj volí snímky za s a rozlišení)
+    if (jarvis.dataset.power !== (v.power || "smooth")) jarvis.dataset.power = v.power || "smooth";
+    // MRK-189: zvuky (dragon-sounds.js) – zapnuto, hlasitost, ticho (noc / Nerušit) z agenta
+    const snd = JSON.stringify(v.sound || null);
+    if (jarvis.dataset.sound !== snd) jarvis.dataset.sound = snd;
     // MRK-199: klidová barva reaktoru z nastavení (mascot3d.js ji čte při každém snímku)
     if (jarvis.dataset.reactor !== (v.reactor || "cyan")) jarvis.dataset.reactor = v.reactor || "cyan";
     // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně
@@ -95,3 +111,5 @@ reportMotion();
 
 refresh();
 setInterval(refresh, 1500);
+// MRK-203: po kliknutí na tlačítko bubliny hned ukázat odpověď draka
+document.addEventListener("jarvis-refresh", () => refresh());

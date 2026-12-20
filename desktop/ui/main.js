@@ -106,6 +106,7 @@ function renderReplays(v) {
 
 // MRK-17: postavička na ploše
 let webUrlTouched = false;
+let volumeTouched = false; // MRK-189: rozpohybovaný posuvník hlasitosti nepřepisovat obnovou
 function renderMascot(v) {
   $("mascot-enabled").checked = v.mascot_enabled;
   if (!webUrlTouched) $("web-url").value = v.hub_web_url_setting || "";
@@ -114,9 +115,18 @@ function renderMascot(v) {
   $("dragon-roam").checked = v.mascot_roam;
   $("dragon-windows").checked = v.mascot_windows;
   $("dragon-windows").disabled = !v.mascot_roam;
+  $("dragon-dodge").checked = v.mascot_dodge; // MRK-197
+  $("dragon-dodge").disabled = !v.mascot_roam;
   $("dragon-anchored").checked = v.mascot_anchored;
   $("dragon-through").checked = v.mascot_click_through;
   $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
+  $("dragon-size").value = String(v.mascot_size || 120); // MRK-205
+  $("dragon-power").value = v.mascot_power || "smooth";
+  $("dragon-sound").checked = !!v.mascot_sound; // MRK-189
+  if (!volumeTouched) $("dragon-volume").value = String(v.mascot_volume ?? 60);
+  $("dragon-volume-value").textContent = `${$("dragon-volume").value} %`;
+  $("dragon-sound-quiet").checked = v.mascot_sound_quiet !== false;
+  $("dragon-volume").disabled = $("dragon-sound-quiet").disabled = !v.mascot_sound;
   if (!keysTouched) {
     $("shortcut-home").value = v.shortcut_home || "";
     $("shortcut-hide").value = v.shortcut_hide || "";
@@ -133,6 +143,7 @@ const saveDragon = (msg) =>
     settings: {
       roam: $("dragon-roam").checked,
       windows: $("dragon-windows").checked,
+      dodge: $("dragon-dodge").checked,
       anchored: $("dragon-anchored").checked,
       clickThrough: $("dragon-through").checked,
       shortcutHome: $("shortcut-home").value,
@@ -268,9 +279,65 @@ $("mascot-form").addEventListener("submit", (e) => {
   act(() => invoke("set_mascot", { enabled: $("mascot-enabled").checked, webUrl: $("web-url").value }), "Adresa uložena.")
     .then(() => { webUrlTouched = false; });
 });
-for (const id of ["dragon-roam", "dragon-windows", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
+for (const id of ["dragon-roam", "dragon-windows", "dragon-dodge", "dragon-anchored", "dragon-through"]) $(id).addEventListener("change", () => saveDragon());
 $("dragon-reactor").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_look", { reactor: e.target.value }), "Barva reaktoru uložena."));
+// MRK-205: velikost a režim výkonu draka
+const saveDisplay = (msg) =>
+  act(() => invoke("set_dragon_display", { size: Number($("dragon-size").value), power: $("dragon-power").value }), msg);
+$("dragon-size").addEventListener("change", () => saveDisplay("Velikost draka uložena."));
+$("dragon-power").addEventListener("change", () => saveDisplay("Režim výkonu uložen."));
+// MRK-189: zvuky draka; posuvník ukazuje hodnotu hned, ukládá se až po puštění
+const saveSound = (msg) =>
+  act(() => invoke("set_dragon_sound", {
+    on: $("dragon-sound").checked,
+    volume: Number($("dragon-volume").value),
+    quiet: $("dragon-sound-quiet").checked,
+  }), msg);
+$("dragon-sound").addEventListener("change", () => saveSound("Zvuky draka uloženy."));
+$("dragon-sound-quiet").addEventListener("change", () => saveSound("Ztlumení uloženo."));
+$("dragon-volume").addEventListener("input", () => {
+  volumeTouched = true;
+  $("dragon-volume-value").textContent = `${$("dragon-volume").value} %`;
+});
+$("dragon-volume").addEventListener("change", () => {
+  volumeTouched = false; // ukládá se právě zobrazená hodnota, obnova ji smí zase nastavit
+  saveSound("Hlasitost uložena.");
+});
+// MRK-205: měření výkonu – tabulka podle stavu draka, kopírování jako Markdown
+let perfMarkdown = "";
+const fmt = (x) => (x === null || x === undefined ? "–" : String(x).replace(".", ","));
+async function renderPerf() {
+  try {
+    const r = await invoke("perf_report");
+    perfMarkdown = r.markdown;
+    const body = $("perf-table").querySelector("tbody");
+    body.replaceChildren();
+    for (const row of r.rows) {
+      if (!row.samples) continue;
+      const tr = document.createElement("tr");
+      for (const text of [row.label, row.samples, `${fmt(row.cpu_avg)} / ${fmt(row.cpu_max)} %`, `${fmt(row.ram_avg)} MB`, fmt(row.fps_avg)]) {
+        const td = document.createElement("td");
+        td.textContent = text;
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+    const since = r.since ? new Date(r.since * 1000).toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) : null;
+    $("perf-info").textContent = !r.supported
+      ? "Měření funguje jen na Windows."
+      : body.childElementCount
+        ? `Měří se od ${since}. CPU je podíl výkonu celého počítače (všechna jádra = 100 %).`
+        : "Zatím nic naměřeno – první hodnoty přijdou do 10 s.";
+  } catch (e) {
+    $("perf-info").textContent = String(e);
+  }
+}
+$("perf-refresh").addEventListener("click", renderPerf);
+$("perf-reset").addEventListener("click", () => act(() => invoke("perf_reset"), "Měření začíná znovu.").then(renderPerf));
+$("perf-copy").addEventListener("click", () =>
+  act(() => navigator.clipboard.writeText(perfMarkdown), "Tabulka zkopírovaná."));
+renderPerf();
 for (const id of ["shortcut-home", "shortcut-hide"]) $(id).addEventListener("input", () => { keysTouched = true; });
 $("dragon-keys-form").addEventListener("submit", (e) => {
   e.preventDefault();

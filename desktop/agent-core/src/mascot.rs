@@ -43,6 +43,12 @@ pub struct MascotView {
     pub life: Life,
     /// MRK-199: klidová barva reaktoru z nastavení (doplňuje agent z configu; tady výchozí)
     pub reactor: String,
+    /// MRK-205: režim výkonu z nastavení (doplňuje agent; tady výchozí)
+    pub power: String,
+    /// MRK-189: zvuky (doplňuje agent z configu a stavu Windows; tady vypnuto)
+    pub sound: crate::look::Sound,
+    /// MRK-203: tlačítka bubliny („Hotovo“, volby odložení) – jen když bublina právě ukazuje termín z Hubu
+    pub actions: Option<crate::events::NoticeActions>,
 }
 
 fn short(text: &str) -> String {
@@ -79,8 +85,11 @@ pub fn bubble_free(state: &AgentState, now_unix: u64) -> bool {
 /// Stav postavičky: nejdřív problémy spojení, pak čerstvá událost, pak časovač napájení, pak událost z Hubu,
 /// pak ranní pozdrav, jinak klid.
 pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> MascotView {
-    let (mood, bubble, title) = mood_view(state, paired, paused, now_unix);
+    let mut actions = None;
+    let (mood, bubble, title) = mood_view(state, paired, paused, now_unix, &mut actions);
     MascotView {
+        actions,
+        sound: crate::look::Sound::default(),
         mood,
         bubble,
         title,
@@ -89,6 +98,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         milestone_rev: state.milestone_rev,
         life: state.life,
         reactor: crate::look::default_reactor(),
+        power: crate::look::default_power(),
     }
 }
 
@@ -97,6 +107,7 @@ fn mood_view(
     paired: bool,
     paused: bool,
     now_unix: u64,
+    actions: &mut Option<crate::events::NoticeActions>,
 ) -> (Mood, Option<String>, String) {
     if !paired {
         return (
@@ -148,13 +159,29 @@ fn mood_view(
             "Jarvis – aktualizace".into(),
         );
     }
+    // MRK-204: zpráva z chatu u draka čeká na odpověď → drak přemýšlí (práci neblokuje, okno chatu je zvlášť)
+    if state.chat_waiting > 0 {
+        return (
+            Mood::Thinking,
+            None,
+            "Jarvis – přemýšlí nad odpovědí".into(),
+        );
+    }
     if let Some(n) = state.notice.as_ref().filter(|n| n.fresh(now_unix)) {
         let mood = match n.tone {
             Tone::Joy => Mood::Success,
             Tone::Alert => Mood::Warning,
             Tone::Calm => Mood::Idle,
         };
+        actions.clone_from(&n.actions);
         return (mood, Some(short(&n.text)), "Jarvis – z Hubu".into());
+    }
+    // MRK-204: odpověď v chatu je hotová → krátká radost (bez bubliny, text je v okně chatu)
+    if state
+        .chat_replied_at
+        .is_some_and(|at| now_unix.saturating_sub(at) < crate::chat::REPLY_JOY_SECONDS)
+    {
+        return (Mood::Success, None, "Jarvis – odpověděl v chatu".into());
     }
     let greeting = state
         .greeting
@@ -331,12 +358,55 @@ mod tests {
     }
 
     fn notice(tone: Tone, at: u64) -> crate::events::Notice {
-        crate::events::Notice {
-            id: "x".into(),
-            text: "Za 5 min: Schůzka".into(),
+        crate::events::Notice::plain(
+            "x".into(),
+            "Za 5 min: Schůzka".into(),
             tone,
             at,
-        }
+            crate::events::SHOW_SECONDS,
+        )
+    }
+
+    #[test]
+    fn chat_makes_dragon_think_then_smile() {
+        // MRK-204: během čekání na odpověď přemýšlí, po odpovědi se krátce raduje, pak klid
+        let mut st = connected();
+        st.chat_waiting = 1;
+        let v = view(&st, true, false, 100);
+        assert_eq!((v.mood, v.bubble), (Mood::Thinking, None));
+        st.chat_waiting = 0;
+        st.chat_replied_at = Some(100);
+        assert_eq!(view(&st, true, false, 101).mood, Mood::Success);
+        let later = 100 + crate::chat::REPLY_JOY_SECONDS;
+        assert_eq!(view(&st, true, false, later).mood, Mood::Idle);
+        // čerstvý příkaz z Hubu má přednost
+        st.chat_waiting = 1;
+        st.recent.push_front(event(false, 100));
+        assert_eq!(view(&st, true, false, 101).mood, Mood::Error);
+    }
+
+    #[test]
+    fn buttons_only_while_the_hub_notice_is_on_screen() {
+        // MRK-203: tlačítka patří k bublině termínu; čerstvý příkaz nebo časovač ji překryje i s tlačítky
+        let mut st = connected();
+        let mut n = notice(Tone::Calm, 100);
+        n.actions = Some(crate::events::NoticeActions {
+            reference: "reminder:5".into(),
+            notice: "n".into(),
+            done: true,
+            snooze: vec![],
+        });
+        n.hold = crate::events::ACTION_SHOW_SECONDS;
+        st.notice = Some(n);
+        assert!(view(&st, true, false, 130).actions.is_some_and(|a| a.done));
+        assert!(
+            view(&st, true, false, 100 + crate::events::ACTION_SHOW_SECONDS)
+                .actions
+                .is_none()
+        );
+        st.recent.push_front(event(true, 129));
+        assert!(view(&st, true, false, 130).actions.is_none());
+        assert!(view(&connected(), true, false, 130).actions.is_none());
     }
 
     #[test]

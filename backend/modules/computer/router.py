@@ -16,7 +16,9 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 import database
+import device_chat_bridge
 import device_greeting_bridge
+import device_mascot_actions
 import device_mascot_bridge
 import jarvis_personality
 import device_replay_bridge
@@ -207,6 +209,79 @@ def agent_events(token: str = Depends(require_device)):
     def go(db):
         _device(db, token)
         return device_mascot_bridge.events(db)
+    return _run(go)
+
+
+class EventActionBody(BaseModel):
+    ref: str
+    action: str
+    option: str | None = None
+
+
+@agent_router.post("/events/act")
+def agent_event_act(body: EventActionBody, token: str = Depends(require_device)):
+    """MRK-203: „Hotovo“ / „Odložit“ z bubliny draka. Zápis přes stávající služby s auditem (zdroj „desktop“)."""
+    def go(db):
+        _device(db, token)
+        try:
+            return device_mascot_actions.act(db, body.ref, body.action, body.option)
+        except device_mascot_actions.ActionError as err:
+            raise service.DeviceError(err.status, err.message) from None
+    return _run(go)
+
+
+class AgentChatBody(BaseModel):
+    conversation_id: int | None = None
+    message: str
+
+
+class AgentActionBody(BaseModel):
+    action_id: str
+
+
+def _chat_call(fn):
+    try:
+        return fn()
+    except device_chat_bridge.ChatBridgeError as err:
+        raise HTTPException(status_code=err.status, detail=err.message) from None
+
+
+@agent_router.get("/chat")
+def agent_chat_current(conversation_id: int | None = None, token: str = Depends(require_device)):
+    """MRK-204: konverzace pro chat u draka (zadaná, jinak naposledy použitá) – tatáž jako v Hubu."""
+    def go(db):
+        _device(db, token)
+        return _chat_call(lambda: device_chat_bridge.current(db, conversation_id))
+    return _run(go)
+
+
+@agent_router.post("/chat/new")
+def agent_chat_new(token: str = Depends(require_device)):
+    def go(db):
+        _device(db, token)
+        return device_chat_bridge.new_conversation(db)
+    return _run(go)
+
+
+@agent_router.post("/chat")
+def agent_chat_send(body: AgentChatBody, token: str = Depends(require_device)):
+    """MRK-204: zpráva Jarvisovi z draka – stejná cesta jako chat v Hubu (`main.chat`), návrhy změn jen jako karty."""
+    _run(lambda db: _device(db, token))
+    return _chat_call(lambda: device_chat_bridge.send(body.conversation_id, body.message))
+
+
+@agent_router.post("/chat/confirm")
+def agent_chat_confirm(body: AgentActionBody, token: str = Depends(require_device)):
+    """MRK-204: potvrzení návrhu z karty u draka – `execute_confirm_action` (stale check, provedení, audit)."""
+    _run(lambda db: _device(db, token))
+    return device_chat_bridge.confirm(body.action_id)
+
+
+@agent_router.post("/chat/reject")
+def agent_chat_reject(body: AgentActionBody, token: str = Depends(require_device)):
+    def go(db):
+        _device(db, token)
+        return _chat_call(lambda: device_chat_bridge.reject(db, body.action_id))
     return _run(go)
 
 

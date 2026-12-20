@@ -581,6 +581,8 @@ test("pohyb po ploše: drak se natočí směrem cesty a v klidu zpět k divákov
   assert.ok(Math.abs(behavior.roamBank("walk", -1)) < Math.abs(behavior.roamBank("fly", -1)), "chůze jen nepatrně");
   for (const phase of ["land", "rest", undefined]) assert.equal(behavior.roamBank(phase, -1), 0, `${phase}: rovně`);
   assert.equal(behavior.roamBank("fly", 0), 0, "bez směru rovně");
+  // MRK-201: plachtění (fáze z roam.rs) se naklání jako let – kamera je ověřená na náklon letu
+  assert.equal(behavior.roamBank("glide", -1), behavior.roamBank("fly", -1));
 });
 
 test("vzhled 2: výraz očí pro každou náladu má uzly v modelu, zornice jen u otevřených očí (MRK-199)", () => {
@@ -615,7 +617,8 @@ test("vzhled 2: barvy reaktoru souhlasí s agentem, neznámá = tyrkysová (MRK-
   assert.equal(behavior.reactorHex(undefined), COLORS.glow);
   assert.equal(behavior.reactorHex("violet"), 0xa855f7);
   const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
-  const opts = [...html.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
+  const reactorSelect = html.match(/<select id="dragon-reactor">([\s\S]*?)<\/select>/)[1];
+  const opts = [...reactorSelect.matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
   assert.deepEqual(opts, names, "nabídka v nastavení = povolené barvy");
 });
 
@@ -739,4 +742,220 @@ test("maska: obdélník (bublina, SVG) a posunuté plátno", () => {
   assert.equal(at(4, 15), 0, "vpravo od pixelu");
   assert.equal(at(1, 14), 0, "nad plátnem");
   assert.equal(at(1, 18), 0, "pod pixelem");
+});
+
+test("pohyb: každá fáze a důvod z agenta (roam.rs) má obsluhu v postavičce (MRK-201)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rs = await readFile(new URL("../../agent-core/src/roam.rs", import.meta.url), "utf8");
+  const variants = (name) => {
+    const body = rs.match(new RegExp(`pub enum ${name} \\{([\\s\\S]*?)\\n\\}`))[1];
+    return [...body.matchAll(/^\s{4}([A-Z][A-Za-z]+),/gm)].map((m) => m[1].replace(/(?!^)[A-Z]/g, (c) => `_${c}`).toLowerCase());
+  };
+  const phases = variants("Phase");
+  assert.deepEqual(phases, ["rest", "walk", "take_off", "fly", "glide", "land"]);
+  const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  for (const p of phases.filter((p) => p !== "rest")) assert.ok(js.includes(`phase === "${p}"`), `fáze ${p} nemá obsluhu`);
+  assert.deepEqual(variants("Reason"), ["boredom", "curiosity", "tired", "event", "home", "dodge"]);
+});
+
+test("výkon: režim plynulý drží dosavadní limit snímků, úsporný kreslí méně a v nižším rozlišení (MRK-205)", () => {
+  assert.equal(behavior.frameRate(true, "idle", "smooth"), 30);
+  assert.equal(behavior.frameRate(false, "idle", "smooth"), 15);
+  assert.equal(behavior.frameRate(false, "sleep", "smooth"), 8);
+  assert.equal(behavior.frameRate(true, "idle", "saver"), 20);
+  assert.equal(behavior.frameRate(false, "idle", "saver"), 10);
+  assert.equal(behavior.frameRate(false, "sleep", "saver"), 6);
+  assert.equal(behavior.frameRate(false, "idle", "neznámý"), 15, "neznámý režim = plynulý");
+  assert.equal(behavior.pixelRatio(2.5, "smooth"), 2);
+  assert.equal(behavior.pixelRatio(1.5, "saver"), 1);
+  assert.equal(behavior.pixelRatio(undefined, "smooth"), 1);
+});
+
+test("výkon: FPS počítá všechna vykreslení, i snímky pro masku klikání (MRK-205, Codex P2)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  // čítač three.js roste v každém renderer.render – i v obsluze jarvis-alpha-request mimo hlavní smyčku
+  assert.match(js, /renderer\.info\.render\.frame/);
+  assert.doesNotMatch(js, /drawn\+\+/, "ruční čítač jen v draw() přehlížel snímky masky");
+  const renders = js.match(/renderer\.render\(/g) || [];
+  assert.ok(renders.length >= 2, "hlavní smyčka i snímek pro masku");
+});
+
+test("výkon: volby velikosti a režimu v okně nastavení souhlasí s agentem (MRK-205)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rs = await readFile(new URL("../../agent-core/src/look.rs", import.meta.url), "utf8");
+  const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
+  const num = (re) => Number(rs.match(re)[1]);
+  const [min, max, def] = [num(/SIZE_MIN: u16 = (\d+)/), num(/SIZE_MAX: u16 = (\d+)/), num(/fn default_size\(\) -> u16 \{\s*(\d+)/)];
+  const select = (id) => html.match(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`))[1];
+  const sizes = [...select("dragon-size").matchAll(/value="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.ok(sizes.length >= 3 && sizes.every((v) => v >= min && v <= max), `velikosti ${sizes} v rozsahu ${min}–${max}`);
+  assert.ok(sizes.includes(def) && sizes.includes(100));
+  const modes = [...select("dragon-power").matchAll(/value="(\w+)"/g)].map((m) => m[1]);
+  const agentModes = [...rs.match(/POWER_MODES: \[&str; \d\] = \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(modes, agentModes);
+  assert.deepEqual(Object.keys(behavior.POWER_MODES), agentModes);
+});
+
+// MRK-203: tlačítka bubliny (ui/bubble-actions.js) a jejich napojení na agenta
+const bubbleActions = await import("../../ui/bubble-actions.js");
+
+test("bublina nabízí jen tlačítka, která poslal agent; Odložit rozbalí volby z Hubu (MRK-203)", () => {
+  const { buttonsFor, actionsKey } = bubbleActions;
+  const snooze = [{ id: "15m", label: "+15 min" }, { id: "tomorrow", label: "Zítra 8:00" }];
+  assert.deepEqual(buttonsFor(null, false), []);
+  assert.deepEqual(buttonsFor({ done: true, snooze }, false).map((b) => [b.label, b.action]),
+    [["Hotovo", "done"], ["Odložit", "expand"]]);
+  assert.deepEqual(buttonsFor({ done: true, snooze }, true).map((b) => [b.action, b.option]),
+    [["snooze", "15m"], ["snooze", "tomorrow"], ["back", null]]);
+  assert.deepEqual(buttonsFor({ done: true, snooze: [] }, true).map((b) => b.action), ["done"], "úkol se neodkládá");
+  assert.deepEqual(buttonsFor({ done: false, snooze: [{ id: "", label: "x" }] }, false), []);
+  assert.equal(actionsKey({ done: true, snooze }), actionsKey({ done: true, snooze }));
+  assert.notEqual(actionsKey(null), actionsKey({ done: true, snooze: [] }));
+});
+
+test("okno postavičky má místo pro tlačítka a agent zná příkaz notice_action (MRK-203)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const readFileSync = (url) => readFile(url, "utf8");
+  const html = await readFileSync(new URL("../../ui/mascot.html", import.meta.url));
+  assert.match(html, /id="bubble-actions"/);
+  assert.match(html, /src="bubble-actions\.js"/);
+  const main = await readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url));
+  assert.match(main, /fn notice_action\(/);
+  assert.match(main, /^\s+notice_action,$/m);
+  const js = await readFileSync(new URL("../../ui/bubble-actions.js", import.meta.url));
+  assert.match(js, /invoke\("notice_action", \{ notice: current\?\.notice \?\? "", action: b\.action, option: b\.option \}\)/,
+    "okno posílá jen identitu bubliny, akci a volbu – odkaz na položku drží agent");
+  assert.match(main, /agent_core::events::claim_action\(/, "kliknutí se ověří proti ukázané bublině");
+});
+
+// MRK-204: chat s Jarvisem u draka (ui/chat.js) – jen zobrazení, AI je v Hubu
+const chatUi = await import("../../ui/chat.js");
+
+test("chat u draka ukazuje zprávy, karty návrhů a přemýšlení (MRK-204)", () => {
+  const { entries, sendsOnKey } = chatUi;
+  const msgs = [{ role: "user", content: "ahoj" }, { role: "assistant", content: "Ahoj!" },
+    { role: "system", content: "skryté" }, { role: "assistant", content: "   " }];
+  const card = { id: "7", title: "Nová připomínka", lines: ["Zavolat: Kdy → zítra"] };
+  assert.deepEqual(entries(msgs, [card], true).map((e) => [e.kind, e.role ?? null, e.text ?? e.action.id]),
+    [["msg", "user", "ahoj"], ["msg", "assistant", "Ahoj!"], ["action", null, "7"],
+      ["msg", "assistant", "Jarvis přemýšlí…"]]);
+  assert.deepEqual(entries(null, null, false), []);
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: false }), true);
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: true, isComposing: false }), false, "Shift+Enter = nový řádek");
+  assert.equal(sendsOnKey({ key: "Enter", shiftKey: false, isComposing: true }), false);
+});
+
+test("chat po ztracené odpovědi nic netvrdí bez důkazu – ověří historii (Codex review #220)", () => {
+  const { errorOf, sendMark, afterLostSend } = chatUi;
+  assert.deepEqual(errorOf({ text: "Hub neodpověděl", unsure: true }), { text: "Hub neodpověděl", unsure: true });
+  assert.deepEqual(errorOf("PC není spárované"), { text: "PC není spárované", unsure: false });
+  const known = [{ id: 1, role: "user", content: "ahoj" }, { id: 2, role: "assistant", content: "Ahoj!" }];
+  const mark = sendMark(4, known);
+  assert.deepEqual(mark, { conversationId: 4, maxId: 2 });
+  const view = (messages, id = 4) => ({ conversation_id: id, messages });
+  // nový zápis v historii → dorazila, znovu se neposílá
+  const arrived = afterLostSend(mark, view([...known, { id: 7, role: "user", content: "připomeň mi babičku" }]),
+    " připomeň mi babičku ");
+  assert.deepEqual([arrived.arrived, arrived.keepText], [true, false]);
+  // stejný text jen ve starší zprávě (id1), nový požadavek se nezapsal → NEdorazila
+  const repeat = afterLostSend(sendMark(4, known), view(known), "ahoj");
+  assert.deepEqual([repeat.arrived, repeat.keepText], [false, true], "starší stejný text není důkaz");
+  // mezitím přišla jiná zpráva z Hubu, naše je mezi novými, ale ne poslední → dorazila
+  const between = afterLostSend(mark, view([...known, { id: 7, role: "user", content: "ahoj" },
+    { id: 8, role: "user", content: "z Hubu" }]), "ahoj");
+  assert.equal(between.arrived, true);
+  // mezi novými zprávami není → nedorazila
+  assert.equal(afterLostSend(mark, view([...known, { id: 8, role: "user", content: "z Hubu" }]), "ahoj").arrived, false);
+  // nejde rozhodnout: bez historie, jiná konverzace, bez konverzace předem, zprávy bez id
+  for (const r of [afterLostSend(mark, null, "ahoj"), afterLostSend(mark, view(known, 5), "ahoj"),
+    afterLostSend(sendMark(null, []), view(known), "ahoj"),
+    afterLostSend(sendMark(4, [{ role: "user", content: "x" }]), view(known), "ahoj"),
+    afterLostSend(mark, view([{ role: "user", content: "ahoj" }]), "ahoj")]) {
+    assert.deepEqual([r.arrived, r.keepText], [null, true]);
+    assert.doesNotMatch(r.text, /neodeslal|dorazila,/, "bez důkazu nic netvrdí");
+  }
+});
+
+test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v menu (MRK-204)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const caps = JSON.parse(await read("../../src-tauri/capabilities/default.json"));
+  assert.ok(caps.windows.includes("chat"));
+  const main = await read("../../src-tauri/src/main.rs");
+  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject"]) {
+    assert.match(main, new RegExp(`chat_window::${cmd},`), cmd);
+  }
+  assert.match(await read("../../src-tauri/src/dragon_menu.rs"), /"dragon_chat" => Action::Chat/);
+  const js = await read("../../ui/chat.js");
+  assert.doesNotMatch(js, /innerHTML/, "text jen přes textContent");
+  assert.match(js, /invoke\(cmd, \{ actionId: a\.id \}\)/);
+});
+
+// MRK-189: zvuky draka (ui/dragon-sounds.js) – pravidla a syntéza bez skutečného zvukového zařízení
+const sounds = await import("../../ui/dragon-sounds.js");
+
+test("zvuky: hrají jen zapnuté, ne v tichu, ve skrytém okně, přes sebe ani hned znovu (MRK-189)", () => {
+  const { decide, initialState } = sounds;
+  const on = { on: true, volume: 60, quiet: false };
+  const s0 = initialState();
+  assert.equal(decide(s0, "pet", 0, { ...on, on: false }, false, 0).why, "off");
+  assert.equal(decide(s0, "pet", 0, { ...on, volume: 0 }, false, 0).why, "off");
+  assert.equal(decide(s0, "pet", 0, null, false, 0).why, "off", "bez nastavení z agenta ticho");
+  assert.equal(decide(s0, "pet", 0, { ...on, quiet: true }, false, 0).why, "quiet");
+  assert.equal(decide(s0, "pet", 0, on, true, 0).why, "hidden");
+  assert.equal(decide(s0, "neznamy", 0, on, false, 0).why, "unknown");
+  const a = decide(s0, "pet", 10, on, false, 0);
+  assert.equal(a.play, true);
+  assert.equal(a.sound, "purr");
+  assert.ok(a.gain > 0 && a.gain <= 0.35, "nikdy hlasitě");
+  assert.equal(decide(a.state, "take_off", 10.5, on, false, 0).why, "overlap", "zvuky se nepřekrývají");
+  assert.equal(decide(a.state, "pet", 12, on, false, 0).why, "cooldown");
+  const b = decide(a.state, "pet", 18.5, on, false, 0);
+  assert.equal(b.play, true, "po prodlevě zase");
+  assert.notDeepEqual(b.variant, a.variant, "stejná varianta nikdy dvakrát po sobě");
+  assert.equal(decide(b.state, "take_off", 30, on, false, 0.99).sound, "wings");
+});
+
+test("zvuky: každý zvuk se postaví a spustí i zastaví (falešný Web Audio kontext, MRK-189)", () => {
+  const { synth, CUES, VARIANTS } = sounds;
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  const node = (extra = {}) => ({ connect: (n) => n, ...extra });
+  const started = [];
+  const stopped = [];
+  const playable = () => ({ start: (t) => started.push(t), stop: (t) => stopped.push(t) });
+  const ctx = {
+    currentTime: 1,
+    sampleRate: 8000,
+    createGain: () => node({ gain: param() }),
+    createOscillator: () => node({ frequency: param(), type: "", ...playable() }),
+    createBiquadFilter: () => node({ frequency: param(), Q: param(), type: "" }),
+    createBufferSource: () => node({ buffer: null, ...playable() }),
+    createBuffer: (_c, n) => ({ getChannelData: () => new Float32Array(n) }),
+  };
+  const all = new Set(Object.values(CUES).map((c) => c.sound));
+  assert.deepEqual([...all].sort(), Object.keys(VARIANTS).sort(), "každý podnět má varianty");
+  for (const sound of all) {
+    started.length = stopped.length = 0;
+    const v = VARIANTS[sound][0];
+    synth(ctx, node(), sound, v, 0.2);
+    assert.ok(started.length > 0, `${sound} hraje`);
+    assert.equal(stopped.length, started.length, `${sound} se sám zastaví`);
+    for (const t of stopped) assert.ok(t <= 1 + v.len + 0.1, `${sound} nehraje déle než varianta`);
+  }
+});
+
+test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vypnuto (MRK-189)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rt = await read("../../ui/mascot3d.js");
+  for (const cue of Object.keys(sounds.CUES)) assert.match(rt, new RegExp(`cue\\("${cue}"\\)`), cue);
+  assert.match(await read("../../ui/mascot.html"), /src="dragon-sounds\.js"/);
+  assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.sound = snd/);
+  const main = await read("../../src-tauri/src/main.rs");
+  assert.match(main, /set_dragon_sound,/);
+  const cfg = await read("../../agent-core/src/config.rs");
+  assert.match(cfg, /mascot_sound: false/, "zvuky jsou ve výchozím stavu vypnuté");
+  const js = await read("../../ui/dragon-sounds.js");
+  assert.doesNotMatch(js, /getUserMedia|fetch\(|new Audio\(/, "žádný mikrofon ani stahované soubory");
 });

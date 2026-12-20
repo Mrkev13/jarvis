@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <title>Jarvis – chat</title>
+  <link rel="stylesheet" href="chat.css">
+</head>
+<body>
+  <!-- MRK-204: chat s Jarvisem u draka – tatáž konverzace jako v Hubu; návrhy změn se zapíšou až po potvrzení -->
+  <header>
+    <div class="title">
+      <strong>Jarvis</strong>
+      <span class="muted" id="conv-title">načítám…</span>
+    </div>
+    <button type="button" class="ghost" id="new-chat" title="Začít novou konverzaci">Nový chat</button>
+  </header>
+  <main id="log" aria-live="polite" aria-label="Konverzace"></main>
+  <p class="banner error" id="error" role="alert" hidden></p>
+  <form id="composer">
+    <textarea id="message" rows="2" maxlength="2000" placeholder="Napiš Jarvisovi… (Enter = odeslat, Shift+Enter = nový řádek)" aria-label="Zpráva"></textarea>
+    <button type="submit" id="send">Odeslat</button>
+  </form>
+  <script type="module" src="chat.js"></script>
+</body>
+</html>

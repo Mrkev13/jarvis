@@ -2,6 +2,10 @@
 //! a bez stavu (`GET /device/agent/events`); agent si pamatuje, co už ukázal, a ukazuje je po jedné, až je bublina
 //! volná a PC není ve hře / na celé obrazovce. Každá událost se ukáže jen jednou (i přes restart – `seen` je v
 //! nastavení agenta).
+//!
+//! MRK-203: termín, který jde vyřídit (připomínka, školní úkol), nese `ref` a akce. Bublina pak drží déle a má
+//! tlačítka „Hotovo“ / „Odložit“; akci provádí Hub (`POST /device/agent/events/act`) se svým auditem, agent nic
+//! nezapisuje sám. Když Hub položku přestane posílat (vyřízeno na telefonu nebo v Hubu), bublina u draka zmizí.
 
 use std::collections::VecDeque;
 
@@ -15,6 +19,11 @@ pub const CHECK_EVERY: u64 = 60;
 pub const RETRY_AFTER_ERROR: u64 = 180;
 /// Jak dlouho drží bublina jednu událost (s) – další přijde až potom.
 pub const SHOW_SECONDS: u64 = 20;
+/// MRK-203: bublina s tlačítky drží déle, ať je čas kliknout (Hub se mezitím ptá každou minutu – vyřízené jinde
+/// ji zavře dřív).
+pub const ACTION_SHOW_SECONDS: u64 = 60;
+/// MRK-203: jak dlouho drží odpověď na akci („Odloženo na 11:00.“ / chyba).
+pub const REPLY_SECONDS: u64 = 8;
 /// Jak dlouho platí poslední odpověď Hubu (s). Starší se neukazuje: po výpadku Hubu nebo dlouhé hře by drak
 /// ohlásil už vyřešený problém nebo prošlý termín. Agent se ptá každou minutu (+ nejvýš jeden long-poll), takže
 /// zdravá odpověď je vždy mladší.
@@ -32,6 +41,65 @@ pub struct HubEvent {
     pub text: String,
     #[serde(default)]
     pub priority: i32,
+    /// MRK-203: co položka v Hubu je („reminder:5“) – jen u termínů, které jde z bubliny vyřídit
+    #[serde(default, rename = "ref")]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub snooze: Vec<SnoozeOption>,
+}
+
+/// MRK-203: volba odložení – Hub posílá id a popisek, čas dopočítá sám.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SnoozeOption {
+    pub id: String,
+    pub label: String,
+}
+
+/// MRK-203: tlačítka bubliny. `reference` zůstává v agentovi (do okna jde jen `done` a volby), takže okno postavičky
+/// nemůže poslat Hubu nic jiného než právě ukázanou položku.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoticeActions {
+    #[serde(skip)]
+    pub reference: String,
+    /// Identita bubliny, ke které tlačítka patří (= `Notice.id`). Okno ji pošle zpátky s kliknutím; když se bublina
+    /// mezitím vyměnila, agent kliknutí odmítne – tlačítko staré bubliny nikdy nevyřídí novou položku.
+    pub notice: String,
+    pub done: bool,
+    pub snooze: Vec<SnoozeOption>,
+}
+
+impl NoticeActions {
+    fn from_event(e: &HubEvent) -> Option<Self> {
+        let reference = e.reference.clone().filter(|r| !r.is_empty())?;
+        let done = e.actions.iter().any(|a| a == "done");
+        let snooze = if e.actions.iter().any(|a| a == "snooze") {
+            e.snooze
+                .iter()
+                .filter(|o| !o.id.is_empty() && !o.label.trim().is_empty())
+                .take(4)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (done || !snooze.is_empty()).then_some(NoticeActions {
+            reference,
+            notice: e.id.clone(),
+            done,
+            snooze,
+        })
+    }
+
+    /// Smí okno postavičky žádat tuhle akci? (jen nabídnuté tlačítko)
+    pub fn allows(&self, action: &str, option: Option<&str>) -> bool {
+        match action {
+            "done" => self.done && option.is_none(),
+            "snooze" => option.is_some_and(|o| self.snooze.iter().any(|s| s.id == o)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -73,12 +141,95 @@ pub struct Notice {
     pub text: String,
     pub tone: Tone,
     pub at: u64,
+    /// MRK-203: tlačítka (jen termíny, které jde vyřídit)
+    pub actions: Option<NoticeActions>,
+    /// MRK-203: jak dlouho bublina drží (s)
+    pub hold: u64,
 }
 
 impl Notice {
-    pub fn fresh(&self, now_unix: u64) -> bool {
-        now_unix.saturating_sub(self.at) < SHOW_SECONDS
+    /// Krátké hlášení bez tlačítek (milník, odpověď na akci).
+    pub fn plain(id: String, text: String, tone: Tone, at: u64, hold: u64) -> Self {
+        Notice {
+            id,
+            text,
+            tone,
+            at,
+            actions: None,
+            hold,
+        }
     }
+
+    pub fn fresh(&self, now_unix: u64) -> bool {
+        now_unix.saturating_sub(self.at) < self.hold
+    }
+}
+
+/// MRK-203: krátká odpověď draka na výsledek akce z bubliny. Chyba = drak to řekne (žádná tichá ztráta).
+/// „Nic se neuložilo“ jen tam, kde Hub prokazatelně odmítl před zápisem (401, 4xx – 404/409 nesou český důvod).
+/// Síť (timeout, ztracená nebo nečitelná odpověď) a 5xx jsou neurčité: zápis mohl proběhnout, takže drak neradí
+/// opakovat (druhé odložení by posunulo čas znovu) a odkáže na Hub; stav dorovná synchronizace událostí.
+pub fn action_reply(result: Result<String, ApiError>, now_unix: u64) -> Notice {
+    let (text, tone) = match result {
+        Ok(text) if !text.trim().is_empty() => (text, Tone::Joy),
+        Ok(_) => ("Hotovo.".to_string(), Tone::Joy),
+        Err(ApiError::Unauthorized(_)) => {
+            ("Hub mě odmítl, nic se neuložilo.".to_string(), Tone::Alert)
+        }
+        Err(ApiError::Http(code, detail))
+            if (400..500).contains(&code) && !detail.is_empty() && !detail.starts_with('{') =>
+        {
+            (detail, Tone::Alert)
+        }
+        Err(ApiError::Http(code, _)) if (400..500).contains(&code) => {
+            ("Hub to odmítl, nic se neuložilo.".to_string(), Tone::Alert)
+        }
+        Err(ApiError::Network(_) | ApiError::Http(..)) => (UNSURE_REPLY.to_string(), Tone::Alert),
+    };
+    Notice::plain(
+        format!("reply:{now_unix}"),
+        text,
+        tone,
+        now_unix,
+        REPLY_SECONDS,
+    )
+}
+
+/// MRK-203: kliknutí na tlačítko bubliny. Projde jen pro bublinu, kterou okno ukazovalo (`notice_id`), dokud je
+/// čerstvá a nabízí právě tuhle akci; pak bublinu přepne na „Moment…“ bez tlačítek (druhé kliknutí nic neodešle)
+/// a vrátí položku pro Hub. Vyměněná bublina (starší tlačítko na obrazovce do dalšího obnovení) = odmítnuto.
+pub fn claim_action(
+    notice: &mut Option<Notice>,
+    notice_id: &str,
+    action: &str,
+    option: Option<&str>,
+    now_unix: u64,
+) -> Result<String, &'static str> {
+    let Some(n) = notice.as_mut().filter(|n| n.fresh(now_unix)) else {
+        return Err("Bublina už zmizela.");
+    };
+    let Some(a) = n.actions.as_ref() else {
+        return Err("Tohle tlačítko bublina nenabízí.");
+    };
+    if notice_id.is_empty() || n.id != notice_id || a.notice != notice_id {
+        return Err("Bublina se mezitím změnila, nic se neodeslalo.");
+    }
+    if !a.allows(action, option) {
+        return Err("Tohle tlačítko bublina nenabízí.");
+    }
+    let reference = a.reference.clone();
+    *n = Notice::plain(n.id.clone(), "Moment…".into(), Tone::Calm, now_unix, 30);
+    Ok(reference)
+}
+
+/// MRK-203: Hub neodpověděl jistě – nevíme, jestli se zápis provedl.
+pub const UNSURE_REPLY: &str =
+    "Hub neodpověděl, nevím, jestli se to uložilo. Mrkni do Hubu, než to zkusíš znovu.";
+
+/// MRK-203: provedení akce v Hubu (oddělené od `EventsApi`, ať testy nic nového nepotřebují).
+pub trait ActApi {
+    /// Vrací krátký text odpovědi z Hubu.
+    fn act(&self, reference: &str, action: &str, option: Option<&str>) -> Result<String, ApiError>;
 }
 
 #[derive(Debug, Default)]
@@ -88,6 +239,8 @@ pub struct EventTracker {
     pending: Vec<HubEvent>,
     /// kdy Hub `pending` poslal (unix s) – starší než `SNAPSHOT_MAX_AGE` se zahodí
     fetched_at: u64,
+    /// MRK-203: `ref` všech položek z poslední odpovědi (i už ukázaných) – co chybí, bylo vyřízeno jinde
+    live_refs: Vec<String>,
     seen: VecDeque<String>,
 }
 
@@ -119,6 +272,7 @@ impl EventTracker {
                     .filter(|e| !e.id.is_empty() && !e.text.trim().is_empty())
                     .collect();
                 events.sort_by_key(|e| std::cmp::Reverse(e.priority));
+                self.live_refs = events.iter().filter_map(|e| e.reference.clone()).collect();
                 self.pending = events;
                 self.fetched_at = now_unix;
                 Ok(())
@@ -144,12 +298,28 @@ impl EventTracker {
         while self.seen.len() > SEEN_MAX {
             self.seen.pop_front();
         }
+        let actions = NoticeActions::from_event(&e);
         Some(Notice {
+            hold: if actions.is_some() {
+                ACTION_SHOW_SECONDS
+            } else {
+                SHOW_SECONDS
+            },
             id: e.id,
             text: e.text,
             tone: Tone::parse(&e.mood),
             at: now_unix,
+            actions,
         })
+    }
+
+    /// MRK-203: vyřídil někdo položku z bubliny jinde (telefon, Hub)? Pozná to až z odpovědi Hubu novější než
+    /// bublina: položka v ní chybí. (Chybí i po uplynutí termínu – pak bublina také nemá co nabízet.)
+    pub fn resolved_elsewhere(&self, notice: &Notice) -> bool {
+        let Some(a) = &notice.actions else {
+            return false;
+        };
+        self.fetched_at > notice.at && !self.live_refs.contains(&a.reference)
     }
 
     /// Co uložit do nastavení (přežije restart).
@@ -187,6 +357,27 @@ mod tests {
             mood: mood.into(),
             text: format!("text {id}"),
             priority,
+            reference: None,
+            actions: vec![],
+            snooze: vec![],
+        }
+    }
+
+    fn actionable(id: &str, reference: &str, actions: &[&str]) -> HubEvent {
+        HubEvent {
+            reference: Some(reference.into()),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            snooze: vec![
+                SnoozeOption {
+                    id: "15m".into(),
+                    label: "+15 min".into(),
+                },
+                SnoozeOption {
+                    id: "tomorrow".into(),
+                    label: "Zítra 8:00".into(),
+                },
+            ],
+            ..ev(id, "idle", 60)
         }
     }
 
@@ -314,5 +505,175 @@ mod tests {
             !t.seen().contains(&"soon:c:15".to_string()),
             "neukázaná zůstane neviděná"
         );
+    }
+
+    #[test]
+    fn actionable_notice_holds_longer_and_offers_only_given_buttons() {
+        let api = hub(vec![
+            actionable("soon:reminder:5:15", "reminder:5", &["done", "snooze"]),
+            actionable("soon:assignment:2:15", "assignment:2", &["done"]),
+            ev("habits:1", "idle", 10),
+        ]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        let r = t.next(true, 0).unwrap();
+        let a = r.actions.clone().unwrap();
+        assert_eq!(
+            (a.reference.as_str(), a.done, a.snooze.len()),
+            ("reminder:5", true, 2)
+        );
+        assert!(r.fresh(ACTION_SHOW_SECONDS - 1) && !r.fresh(ACTION_SHOW_SECONDS));
+        assert!(a.allows("done", None));
+        assert!(a.allows("snooze", Some("15m")));
+        assert!(!a.allows("snooze", Some("99d")), "jen nabídnutá volba");
+        assert!(!a.allows("delete", None));
+        let json = serde_json::to_value(&r).unwrap();
+        assert!(
+            json["actions"].get("reference").is_none(),
+            "ref do okna nejde"
+        );
+        let s = t.next(true, 60).unwrap().actions.unwrap();
+        assert!(s.done && s.snooze.is_empty() && !s.allows("snooze", Some("15m")));
+        let plain = t.next(true, 120).unwrap();
+        assert_eq!((plain.actions, plain.hold), (None, SHOW_SECONDS));
+        // bez ref nebo bez známé akce = obyčejná bublina
+        let mut odd = actionable("x", "", &["done"]);
+        odd.reference = None;
+        assert_eq!(NoticeActions::from_event(&odd), None);
+        assert_eq!(
+            NoticeActions::from_event(&actionable("y", "reminder:1", &["edit"])),
+            None
+        );
+    }
+
+    #[test]
+    fn bubble_closes_when_resolved_elsewhere() {
+        let api = hub(vec![actionable(
+            "soon:reminder:5:15",
+            "reminder:5",
+            &["done", "snooze"],
+        )]);
+        let mut t = EventTracker::default();
+        t.poll(&api, 0).unwrap();
+        let n = t.next(true, 0).unwrap();
+        assert!(
+            !t.resolved_elsewhere(&n),
+            "stejná odpověď, ze které se ukázala"
+        );
+        // za minutu Hub posílá už neklidnější stupeň téže připomínky – pořád otevřená
+        *api.answer.borrow_mut() = Ok(EventsResponse {
+            date: String::new(),
+            events: vec![actionable(
+                "soon:reminder:5:5",
+                "reminder:5",
+                &["done", "snooze"],
+            )],
+        });
+        t.poll(&api, CHECK_EVERY).unwrap();
+        assert!(!t.resolved_elsewhere(&n));
+        // splněno na telefonu → Hub ji neposílá → bublina u draka zmizí
+        *api.answer.borrow_mut() = Ok(EventsResponse {
+            date: String::new(),
+            events: vec![],
+        });
+        t.poll(&api, 2 * CHECK_EVERY).unwrap();
+        assert!(t.resolved_elsewhere(&n));
+        // chyba Hubu nic nezavírá
+        let mut t2 = EventTracker::default();
+        t2.poll(&hub(vec![actionable("a", "reminder:7", &["done"])]), 0)
+            .unwrap();
+        let n2 = t2.next(true, 0).unwrap();
+        let offline = hub(vec![]);
+        *offline.answer.borrow_mut() = Err(ApiError::Network("x".into()));
+        assert!(t2.poll(&offline, CHECK_EVERY).is_err());
+        assert!(!t2.resolved_elsewhere(&n2));
+        let plain = Notice::plain("m".into(), "x".into(), Tone::Joy, 0, 5);
+        assert!(!t.resolved_elsewhere(&plain));
+    }
+
+    #[test]
+    fn click_belongs_to_the_bubble_it_was_shown_on() {
+        // Codex review #218: tlačítko bubliny A ještě na obrazovce, mezitím přišla B se stejnou akcí
+        let with = |id: &str, reference: &str| {
+            let mut n = Notice::plain(id.into(), "x".into(), Tone::Calm, 100, ACTION_SHOW_SECONDS);
+            n.actions = NoticeActions::from_event(&actionable(id, reference, &["done", "snooze"]));
+            n
+        };
+        let mut cur = Some(with("b", "reminder:2"));
+        assert_eq!(
+            claim_action(&mut cur, "a", "done", None, 110),
+            Err("Bublina se mezitím změnila, nic se neodeslalo.")
+        );
+        assert!(
+            cur.as_ref().unwrap().actions.is_some(),
+            "B zůstává nedotčená"
+        );
+        assert_eq!(
+            claim_action(&mut cur, "", "done", None, 110).map(|_| ()),
+            Err("Bublina se mezitím změnila, nic se neodeslalo.")
+        );
+        assert_eq!(
+            claim_action(&mut cur, "b", "delete", None, 110),
+            Err("Tohle tlačítko bublina nenabízí.")
+        );
+        assert_eq!(
+            claim_action(&mut cur, "b", "done", None, 110),
+            Ok("reminder:2".into())
+        );
+        let after = cur.as_ref().unwrap();
+        assert!(after.actions.is_none() && after.text == "Moment…");
+        assert!(
+            claim_action(&mut cur, "b", "done", None, 111).is_err(),
+            "druhé kliknutí nic neodešle"
+        );
+        let mut old = Some(with("a", "reminder:1"));
+        assert_eq!(
+            claim_action(&mut old, "a", "done", None, 100 + ACTION_SHOW_SECONDS),
+            Err("Bublina už zmizela.")
+        );
+    }
+
+    #[test]
+    fn action_reply_never_hides_a_failure() {
+        let ok = action_reply(Ok("Odloženo na 11:00.".into()), 10);
+        assert_eq!(
+            (ok.text.as_str(), ok.tone, ok.hold),
+            ("Odloženo na 11:00.", Tone::Joy, REPLY_SECONDS)
+        );
+        assert!(ok.actions.is_none());
+        // timeout / ztracená odpověď po zápisu: neurčité – nikdy „nic se neuložilo“ (Codex review #218)
+        let offline = action_reply(Err(ApiError::Network("timeout".into())), 10);
+        assert_eq!(
+            (offline.text.as_str(), offline.tone),
+            (UNSURE_REPLY, Tone::Alert)
+        );
+        assert!(!offline.text.contains("nic se neuložilo"));
+        let denied = action_reply(Err(ApiError::Unauthorized("revoked".into())), 10);
+        assert!(
+            denied.text.contains("nic se neuložilo"),
+            "401 = odmítnuto před zápisem"
+        );
+        let bad = action_reply(Err(ApiError::Http(400, "{}".into())), 10);
+        assert!(
+            bad.text.contains("nic se neuložilo"),
+            "4xx = odmítnuto před zápisem"
+        );
+        let gone = action_reply(
+            Err(ApiError::Http(
+                409,
+                "Připomínka už je hotová nebo zrušená.".into(),
+            )),
+            10,
+        );
+        assert_eq!(
+            (gone.text.as_str(), gone.tone),
+            ("Připomínka už je hotová nebo zrušená.", Tone::Alert)
+        );
+        let server = action_reply(Err(ApiError::Http(500, "Internal".into())), 10);
+        assert_eq!(server.text, UNSURE_REPLY, "5xx může přijít i po zápisu");
+        let json = r#"{"id":"x","text":"A","ref":"reminder:3","actions":["done","snooze"],"snooze":[{"id":"1h","label":"+1 h"}]}"#;
+        let e: HubEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(e.reference.as_deref(), Some("reminder:3"));
+        assert_eq!(e.snooze[0].label, "+1 h");
     }
 }

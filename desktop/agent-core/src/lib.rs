@@ -2,8 +2,10 @@
 //! Bez závislosti na Windows ani Tauri – testuje se `cargo test -p agent-core` i na Linuxu.
 
 pub mod agent;
+pub mod chat;
 pub mod client;
 pub mod config;
+pub mod desk;
 pub mod events;
 pub mod greeting;
 pub mod history;
@@ -11,6 +13,7 @@ pub mod hitmask;
 pub mod life;
 pub mod look;
 pub mod mascot;
+pub mod perf;
 pub mod personality;
 pub mod protocol;
 pub mod replays;
