@@ -97,3 +97,37 @@ def test_requires_the_expected_owner_and_valid_arguments(tmp_path):
     assert refused.returncode == 2 and "NOT_ROOT" in refused.stderr and not (tmp_path / "x").exists()
     assert run(tmp_path / "y", "prepare", "--oops").returncode == 2
     assert run(tmp_path / "y", "nonsense").returncode == 2
+
+
+@pytest.mark.parametrize("key_id,secret,repository", [
+    ('""', SECRET, None), (KEY_ID, '""', None), ("   ", SECRET, None), (KEY_ID, '""""', None),
+    (KEY_ID, SECRET, '""'), (KEY_ID, SECRET, '"s3:http://x"'),
+])
+def test_empty_or_quoted_empty_values_are_not_ready_like_runtime(tmp_path, key_id, secret, repository):
+    """Codex review #232: check must agree with offsite_restic.read_secrets, which strips spaces and quotes."""
+    import offsite_restic
+    directory = tmp_path / "offsite"
+    assert run(directory, "prepare").returncode == 0
+    repo = repository if repository is not None else '"s3:https://s3.eu-central-003.backblazeb2.com/bucket-canary/x"'
+    (directory / "b2.env").write_text(f"RESTIC_REPOSITORY={repo}\nAWS_ACCESS_KEY_ID={key_id}\n"
+                                      f"AWS_SECRET_ACCESS_KEY={secret}\n", encoding="utf-8")
+    (directory / "restic-password.txt").write_text(PASSWORD, encoding="utf-8")
+    check = run(directory, "check")
+    assert check.returncode == 1 and "ready: False" in check.stdout
+    assert_no_values(check)
+    with pytest.raises(offsite_restic.OffsiteConfigError):
+        offsite_restic.read_secrets(directory / "b2.env")
+
+
+def test_quoted_values_and_last_line_win_like_runtime(tmp_path):
+    import offsite_restic
+    directory = tmp_path / "offsite"
+    assert run(directory, "prepare").returncode == 0
+    (directory / "b2.env").write_text(
+        "AWS_ACCESS_KEY_ID=\nRESTIC_REPOSITORY = \"s3:https://s3.eu-central-003.backblazeb2.com/bucket-canary/x\"\n"
+        f"AWS_ACCESS_KEY_ID=\"{KEY_ID}\"\r\nAWS_SECRET_ACCESS_KEY= {SECRET} \n", encoding="utf-8")
+    (directory / "restic-password.txt").write_text(PASSWORD, encoding="utf-8")
+    check = run(directory, "check")
+    assert check.returncode == 0 and check.stdout.strip().endswith("ready: True"), check.stdout
+    assert_no_values(check)
+    assert offsite_restic.read_secrets(directory / "b2.env")["AWS_ACCESS_KEY_ID"] == KEY_ID

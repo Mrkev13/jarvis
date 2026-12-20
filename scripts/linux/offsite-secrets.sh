@@ -15,7 +15,7 @@ DIR="${OFFSITE_DIR:-/srv/standa-hub-data/backups/offsite}"
 EXPECT_UID="${OFFSITE_EXPECT_UID:-0}"   # tests only override this
 B2="$DIR/b2.env"
 PASSWORD="$DIR/restic-password.txt"
-ALLOWED='^(RESTIC_REPOSITORY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_DEFAULT_REGION)='
+ALLOWED='^[[:space:]]*(RESTIC_REPOSITORY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_DEFAULT_REGION)[[:space:]]*='
 
 usage() { echo "usage: $0 prepare [--generate-password] | check" >&2; exit 2; }
 
@@ -64,14 +64,20 @@ check() {
   }
   mode() { stat -c '%a' "$1" 2>/dev/null || echo none; }
   owner() { stat -c '%u' "$1" 2>/dev/null || echo none; }
-  value_set() { grep -Eq "^$1=.+" "$B2" 2>/dev/null; }
+  # Same semantics as offsite_restic.read_secrets: the last KEY=VALUE line wins, the value is stripped of
+  # whitespace and then of surrounding double quotes, so `KEY=""` or `KEY=   ` counts as empty (Codex review #232).
+  value_of() {
+    grep -E "^[[:space:]]*$1[[:space:]]*=" "$B2" 2>/dev/null | tail -n 1 |
+      sed -E 's/^[^=]*=//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^"+//; s/"+$//'
+  }
+  value_set() { [ -n "$(value_of "$1")" ]; }
 
   [ -d "$DIR" ]; say dir_exists $?
   [ "$(mode "$DIR")" = 700 ]; say dir_mode_0700 $?
   [ "$(owner "$DIR")" = "$EXPECT_UID" ]; say dir_owner_root $?
   [ -f "$B2" ] && [ ! -L "$B2" ]; say b2_env_regular_file $?
   [ "$(mode "$B2")" = 600 ] && [ "$(owner "$B2")" = "$EXPECT_UID" ]; say b2_env_mode_0600_root $?
-  grep -Eq '^RESTIC_REPOSITORY="?s3:https://[^[:space:]]+' "$B2" 2>/dev/null; say repository_is_s3_https $?
+  case "$(value_of RESTIC_REPOSITORY)" in s3:https://*) true ;; *) false ;; esac; say repository_is_s3_https $?
   value_set AWS_ACCESS_KEY_ID; say key_id_set $?
   value_set AWS_SECRET_ACCESS_KEY; say application_key_set $?
   ! grep -Ev '^[[:space:]]*(#|$)' "$B2" 2>/dev/null | grep -Evq "$ALLOWED"; say only_known_keys $?
