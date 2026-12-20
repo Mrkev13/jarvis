@@ -85,6 +85,13 @@ pub struct AgentConfig {
     pub mascot_size: u16,
     #[serde(default = "crate::look::default_power")]
     pub mascot_power: String,
+    /// MRK-189: zvuky draka (výchozí vypnuto), hlasitost 0–100 a ticho v noci / při celé obrazovce a Nerušit
+    #[serde(default)]
+    pub mascot_sound: bool,
+    #[serde(default = "crate::look::default_volume")]
+    pub mascot_volume: u8,
+    #[serde(default = "crate::look::default_true")]
+    pub mascot_sound_quiet: bool,
     /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
     #[serde(default)]
     pub mascot_anchored: bool,
@@ -144,6 +151,9 @@ impl Default for AgentConfig {
             mascot_dodge: false,
             mascot_size: crate::look::default_size(),
             mascot_power: crate::look::default_power(),
+            mascot_sound: false,
+            mascot_volume: crate::look::default_volume(),
+            mascot_sound_quiet: true,
             mascot_anchored: false,
             mascot_click_through: false,
             shortcut_home: default_shortcut_home(),

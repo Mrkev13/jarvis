@@ -112,6 +112,12 @@ pub fn fullscreen() -> agent_core::desk::Fullscreen {
     platform::fullscreen()
 }
 
+/// MRK-189: Windows teď nechce rušit (celá obrazovka, prezentace, tichý čas / Nerušit, zamčeno) – zvuky draka
+/// s volbou „potichu“ mlčí.
+pub fn do_not_disturb() -> bool {
+    platform::do_not_disturb()
+}
+
 /// MRK-205: procesorový čas (100 ns) a pracovní paměť (bajty) agenta a všech jeho potomků (WebView2 okna
 /// postavičky a okna nastavení). `None` mimo Windows nebo když nejde zjistit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +308,16 @@ mod platform {
         let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
         unsafe { GetLocalTime(&mut t) };
         u8::try_from(t.wHour).ok().filter(|h| *h < 24)
+    }
+
+    pub fn do_not_disturb() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS,
+        };
+        let mut state = 0;
+        // SAFETY: funkce jen zapíše stav do předané proměnné
+        let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+        hr == 0 && state != QUNS_ACCEPTS_NOTIFICATIONS
     }
 
     pub fn fullscreen_busy() -> bool {
@@ -638,6 +654,10 @@ mod platform {
     }
 
     pub fn fullscreen_busy() -> bool {
+        false
+    }
+
+    pub fn do_not_disturb() -> bool {
         false
     }
 

@@ -123,6 +123,15 @@
         </select>
       </label>
 
+      <!-- MRK-189: zvuky draka – výchozí vypnuto -->
+      <h3>Zvuky</h3>
+      <label class="check"><input type="checkbox" id="dragon-sound"> Drak vydává tiché zvuky (předení, zívnutí, křídla, radost)</label>
+      <label>Hlasitost <span id="dragon-volume-value">60 %</span>
+        <input type="range" id="dragon-volume" min="0" max="100" step="5" value="60">
+      </label>
+      <label class="check"><input type="checkbox" id="dragon-sound-quiet"> Ztlumit v noci a když má Windows zapnuté Nerušit nebo běží hra / prezentace na celou obrazovku</label>
+      <p class="muted">Zvuky se skládají přímo v počítači, nic se nestahuje. Nikdy se nepřekrývají a každý má pauzu, aby neotravoval.</p>
+
       <!-- MRK-205: průběžné měření výkonu (jen na tomhle PC, nic se neodesílá) -->
       <h3>Měření výkonu</h3>
       <p class="muted">Jarvis od spuštění každých 5 s měří procesor a paměť svou i okna draka a kolik snímků drak opravdu
