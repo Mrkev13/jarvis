@@ -161,6 +161,61 @@ existing delivery queue. The MRK-26 monitoring log records only `off_machine` + 
    a probe (`restic cat config`) answered `repository_missing` (exit 10) first, and after `init` the config was
    readable. Then restart `StandaHub-Backend`.
 
+### Ubuntu production (deploy v3, MRK-217)
+
+Since production moved from Windows to Ubuntu (Docker, deploy v3), the off-site copy was **not running**. On
+2026-12-20 `/health.offsite` showed `configured: false`, and the backend image had no `restic`. The Windows steps
+above still describe the B2 side. On Ubuntu only these things differ:
+
+- **restic is in the backend image** (`backend/Dockerfile` on the production branch, Debian package): `/usr/bin/restic`.
+- **Local backups come from the host**: `standa-hub-backup.timer` runs `backup.sh`, which calls
+  `backup_service.run_backup` in the container. The in-app daily backup stays off (`BACKUP_ENABLED=false`), so
+  `LOCAL_BACKUP_EXTERNAL=true` tells `production.py` who owns the local runs. Without it, enabling off-site would stop
+  the backend from starting. The hourly scheduler (`SCHEDULER_ENABLED=true`) still uploads the newest verified run.
+- **Secrets** live in `/srv/standa-hub-data/backups/offsite/` (root, 0700; files 0600). The container already mounts
+  the backups folder, so it sees them as `/data/backups/offsite/…` without a compose template change. They are never
+  part of a backup run or an upload: those only contain `runs/`, the dump and `media/`.
+- The **CLI** runs inside the container without `--env-file`. It validates the container's own production
+  environment: `sudo docker exec standa-hub-backend python -m offsite_restic <command>`.
+
+Steps (owner, on the server; none of them prints a secret):
+
+1. **Least-privilege key (MRK-59)**: with the B2 CLI, create a key restricted to the bucket with exactly
+   `listBuckets,listAllBucketNames,listFiles,readFiles,writeFiles` (`b2 key create --help` for the current syntax).
+   Prove it on a throwaway prefix first (swap procedure above). Add `deleteFiles` only if B2 refuses deletes, and never
+   any `writeBucket*` capability.
+2. **Secrets**, from the git checkout on the server:
+
+   ```bash
+   sudo scripts/linux/offsite-secrets.sh prepare        # or: prepare --generate-password for a new repository
+   sudo nano /srv/standa-hub-data/backups/offsite/b2.env              # RESTIC_REPOSITORY / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+   sudo nano /srv/standa-hub-data/backups/offsite/restic-password.txt # repository password, one line
+   sudo scripts/linux/offsite-secrets.sh check          # names and True/False only; must end with "ready: True"
+   ```
+
+   - **Existing repository** (history from Windows): the same `RESTIC_REPOSITORY` and the **same password** as
+     `C:\ProgramData\StandaHub\offsite\restic-password.txt`. The host name `standa-hub` is a code constant, so the
+     lineage continues.
+   - **Password lost**: use a new prefix (`…/<bucket>/standa-hub-ubuntu`), `--generate-password`, and `init` in step 4.
+     Store the new password in your password manager, off this server.
+3. **Backend env file** (the one the deploy scripts render the container from; edit in place, never commit):
+
+   ```
+   OFFSITE_BACKUP_ENABLED=true
+   LOCAL_BACKUP_EXTERNAL=true
+   OFFSITE_RESTIC_PATH=/usr/bin/restic
+   OFFSITE_SECRETS_FILE=/data/backups/offsite/b2.env
+   OFFSITE_RESTIC_PASSWORD_FILE=/data/backups/offsite/restic-password.txt
+   OFFSITE_TIMEOUT_SECONDS=1200
+   ```
+
+   Only once the deployed image contains restic (`docker exec standa-hub-backend restic version`). Then restart via
+   `with-deployment-lock.sh restart-v3.sh`.
+4. **First run**: `snapshots` (existing repository → a count; new prefix → `repository_missing`, then `init` once),
+   `backup`, `check`, `status`. Expected: `offsite backup: success` (or `already_uploaded`), then
+   `/health.offsite.status` is `fresh`.
+5. **Revoke the old broad key** in B2 (MRK-59).
+
 ### Production state and acceptance (2026-10-20)
 
 - **Deployed:** main `adf0d4c` (PR #33), migration `0024_offsite_backup_runs`, restic 0.19.1 machine-wide.
