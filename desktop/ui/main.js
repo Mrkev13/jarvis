@@ -121,6 +121,7 @@ function renderMascot(v) {
   $("dragon-through").checked = v.mascot_click_through;
   $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
   $("dragon-rewards").checked = v.mascot_rewards !== false; // MRK-215
+  $("dragon-season").checked = v.mascot_season !== false; // MRK-214
   $("dragon-size").value = String(v.mascot_size || 120); // MRK-205
   $("dragon-power").value = v.mascot_power || "smooth";
   $("dragon-sound").checked = !!v.mascot_sound; // MRK-189
@@ -285,6 +286,8 @@ $("dragon-reactor").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_look", { reactor: e.target.value }), "Barva reaktoru uložena."));
 $("dragon-rewards").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_rewards", { on: e.target.checked }), e.target.checked ? "Odznaky zapnuté." : "Odznaky vypnuté."));
+$("dragon-season").addEventListener("change", (e) =>
+  act(() => invoke("set_dragon_season", { on: e.target.checked }), e.target.checked ? "Sezónní doplňky zapnuté." : "Sezónní doplňky vypnuté."));
 // MRK-205: velikost a režim výkonu draka
 const saveDisplay = (msg) =>
   act(() => invoke("set_dragon_display", { size: Number($("dragon-size").value), power: $("dragon-power").value }), msg);

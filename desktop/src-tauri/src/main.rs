@@ -640,6 +640,8 @@ struct View {
     mascot_sound_quiet: bool,
     /// MRK-215
     mascot_rewards: bool,
+    /// MRK-214
+    mascot_season: bool,
 }
 
 #[tauri::command]
@@ -675,6 +677,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_volume: cfg.mascot_volume,
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
+        mascot_season: cfg.mascot_season,
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -756,7 +759,7 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor, power, sound, rewards_on) = {
+    let (paused, reactor, power, sound, rewards_on, season) = {
         let c = lock(&shared.config);
         (
             c.paused,
@@ -764,6 +767,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
             c.mascot_power.clone(),
             (c.mascot_sound, c.mascot_volume, c.mascot_sound_quiet),
             c.mascot_rewards,
+            c.mascot_season,
         )
     };
     let now = SystemTime::now()
@@ -781,6 +785,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     if !rewards_on {
         view.rewards.clear();
     }
+    view.season = season;
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
@@ -973,6 +978,13 @@ fn set_dragon_sound(
 #[tauri::command]
 fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
     shared.update_config(|c| c.mascot_rewards = on)?;
+    Ok(())
+}
+
+/// MRK-214: sezónní doplňky draka zapnout / vypnout.
+#[tauri::command]
+fn set_dragon_season(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    shared.update_config(|c| c.mascot_season = on)?;
     Ok(())
 }
 
@@ -1338,6 +1350,7 @@ fn main() {
             notice_action,
             set_dragon_sound,
             set_dragon_rewards,
+            set_dragon_season,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,

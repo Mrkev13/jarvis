@@ -170,6 +170,14 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   `reward.until`). Při výpadku Hubu odznak drží podle data; vypnutý modul (Návyky, WoT) odměnu nedá.
 - Vypíná se v okně → Jarvis na ploše → Vzhled → „Odznaky za úspěšný týden“ (výchozí zapnuto). Finance se nepočítají.
 
+### Sezónní doplňky (MRK-214)
+
+- V prosinci nosí drak **čepici**, od 25. do 31. 10. má na hlavě **dýni** a 31. 12. a 1. 1. mu nad hlavou bouchá
+  malý **ohňostroj**. Datum se počítá v Europe/Prague (ne podle zóny PC) a kontroluje se jednou za minutu.
+- Vypíná se v okně → Jarvis na ploše → Vzhled → „Sezónní doplňky“ (výchozí zapnuto).
+- Doplňky jsou malé samostatné modely poskládané za běhu (`ui/dragon-season.js`, desítky až stovky trojúhelníků).
+  Model draka (GLB) se nemění; čepice a dýně jsou připnuté k hlavě, takže se hýbou s ní.
+
 ### Zvuky draka (MRK-189)
 
 - **Výchozí vypnuto.** Zapíná se v okně → Jarvis na ploše → Zvuky; tam je i hlasitost (0–100 %, výchozí 60 %).

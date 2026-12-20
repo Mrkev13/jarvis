@@ -51,6 +51,8 @@ pub struct MascotView {
     pub actions: Option<crate::events::NoticeActions>,
     /// MRK-215: odznaky za úspěšný minulý týden (agent je vyprázdní, když jsou v nastavení vypnuté)
     pub rewards: Vec<String>,
+    /// MRK-214: sezónní doplňky zapnuté (doplňuje agent z configu; tady zapnuto) – který kdy, rozhoduje okno podle data
+    pub season: bool,
 }
 
 fn short(text: &str) -> String {
@@ -98,6 +100,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
     MascotView {
         actions,
         rewards: state.rewards.clone(),
+        season: true,
         sound: crate::look::Sound::default(),
         mood,
         bubble,
