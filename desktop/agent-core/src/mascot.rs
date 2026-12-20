@@ -49,6 +49,8 @@ pub struct MascotView {
     pub sound: crate::look::Sound,
     /// MRK-203: tlačítka bubliny („Hotovo“, volby odložení) – jen když bublina právě ukazuje termín z Hubu
     pub actions: Option<crate::events::NoticeActions>,
+    /// MRK-214: sezónní doplňky zapnuté (doplňuje agent z configu; tady zapnuto) – který kdy, rozhoduje okno podle data
+    pub season: bool,
 }
 
 fn short(text: &str) -> String {
@@ -89,6 +91,7 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
     let (mood, bubble, title) = mood_view(state, paired, paused, now_unix, &mut actions);
     MascotView {
         actions,
+        season: true,
         sound: crate::look::Sound::default(),
         mood,
         bubble,

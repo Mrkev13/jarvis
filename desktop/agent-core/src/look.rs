@@ -99,6 +99,17 @@ mod tests {
                 .unwrap();
         assert_eq!(cfg.mascot_reactor, "cyan");
     }
+
+    #[test]
+    fn season_accessories_default_on_and_old_config_keeps_them() {
+        let cfg: crate::config::AgentConfig =
+            serde_json::from_str("{\"hub_url\":\"http://x\"}").unwrap();
+        assert!(cfg.mascot_season, "MRK-214: výchozí zapnuto");
+        assert!(crate::config::AgentConfig::default().mascot_season);
+        let cfg: crate::config::AgentConfig =
+            serde_json::from_str("{\"hub_url\":\"http://x\",\"mascot_season\":false}").unwrap();
+        assert!(!cfg.mascot_season);
+    }
 }
 
 /// MRK-189: výchozí hlasitost zvuků draka (%), rozsah 0–100.

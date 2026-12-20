@@ -959,3 +959,68 @@ test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vy
   const js = await read("../../ui/dragon-sounds.js");
   assert.doesNotMatch(js, /getUserMedia|fetch\(|new Audio\(/, "žádný mikrofon ani stahované soubory");
 });
+
+// MRK-214: sezónní doplňky (ui/dragon-season.js) – datum v Praze → doplněk, stavba a úklid modelu
+const season = await import("../../ui/dragon-season.js");
+
+test("sezóna: čepice v prosinci, ohňostroj na Silvestra a Nový rok, dýně 25.–31. 10., jinak nic (MRK-214)", () => {
+  const cases = {
+    "2026-12-01": "hat", "2026-12-24": "hat", "2026-12-30": "hat", "2026-12-31": "fireworks", "2027-01-01": "fireworks",
+    "2027-01-02": null, "2026-11-30": null, "2026-10-24": null, "2026-10-25": "pumpkin", "2026-10-31": "pumpkin",
+    "2026-11-01": null, "2026-06-15": null, "": null, "31.12.2026": null,
+  };
+  for (const [day, want] of Object.entries(cases)) assert.equal(season.seasonFor(day), want, day);
+  assert.equal(season.seasonWanted("off", "2026-12-24"), null, "vypnuto v nastavení");
+  assert.equal(season.seasonWanted("on", "2026-12-24"), "hat");
+});
+
+test("sezóna: datum se bere v Praze, ne v zóně PC (MRK-214)", () => {
+  // 31. 12. 23:30 UTC = už 1. 1. v Praze; 30. 11. 23:30 UTC = už 1. 12. v Praze
+  assert.equal(season.pragueDate(new Date("2026-12-31T23:30:00Z")), "2027-01-01");
+  assert.equal(season.pragueDate(new Date("2026-11-30T23:30:00Z")), "2026-12-01");
+  assert.equal(season.pragueDate(new Date("2026-07-01T21:59:00Z")), "2026-07-01", "letní čas: UTC+2");
+  assert.equal(season.pragueDate(new Date("2026-07-01T22:00:00Z")), "2026-07-02");
+});
+
+test("sezóna: každý doplněk je malý model, ohňostroj se animuje a vše jde uvolnit (MRK-214)", () => {
+  for (const kind of ["hat", "pumpkin", "fireworks"]) {
+    const acc = season.buildAccessory(THREE, kind, 0.4);
+    assert.equal(acc.kind, kind);
+    let tris = 0;
+    let meshes = 0;
+    acc.group.traverse((o) => {
+      if (o.isMesh) {
+        meshes += 1;
+        const g = o.geometry;
+        tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      }
+    });
+    assert.ok(tris < 3000, `${kind}: ${tris} trojúhelníků – doplněk nesmí zatížit vykreslování`);
+    if (kind === "fireworks") {
+      const pts = acc.group.children[0];
+      const before = Array.from(pts.geometry.attributes.position.array);
+      acc.update(0.9);
+      assert.notDeepEqual(Array.from(pts.geometry.attributes.position.array), before, "ohňostroj se hýbe");
+    } else {
+      assert.ok(meshes > 0);
+      const box = new THREE.Box3().setFromObject(acc.group);
+      assert.ok(box.min.y >= -0.4 * 0.1, `${kind}: sedí na temeni (dno u y=0)`);
+      assert.ok(box.getSize(new THREE.Vector3()).x < 0.4 * 1.2, `${kind}: není širší než hlava`);
+    }
+    season.disposeAccessory(acc);
+  }
+  assert.throws(() => season.buildAccessory(THREE, "unicorn", 1));
+});
+
+test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime připíná doplněk k hlavě (MRK-214)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.season = season/);
+  const rt = await read("../../ui/mascot3d.js");
+  assert.match(rt, /from "\.\/dragon-season\.js"/);
+  assert.match(rt, /s\.head\.add\(accessory\.group\)/);
+  assert.match(rt, /disposeAccessory\(accessory\)/);
+  assert.match(await read("../../src-tauri/src/main.rs"), /set_dragon_season,/);
+  assert.match(await read("../../agent-core/src/config.rs"), /mascot_season: true/);
+  assert.match(await read("../../ui/index.html"), /id="dragon-season"/);
+});
