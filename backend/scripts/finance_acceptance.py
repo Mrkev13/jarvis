@@ -60,10 +60,11 @@ def duplicate_checks(db):
                  .filter(FinanceImport.status == 'committed')
                  .group_by(FinanceImport.account_id, FinanceImport.file_sha256)
                  .having(func.count() > 1).count())
-    same_key = (db.query(FinanceTransaction.txn_key)
+    # Uniqueness is per account (model + importer: account_id, txn_key) – the same bank id on two accounts is valid.
+    same_key = (db.query(FinanceTransaction.account_id, FinanceTransaction.txn_key)
                 .filter(FinanceTransaction.source == 'import', FinanceTransaction.voided_at.is_(None),
                         FinanceTransaction.txn_key.isnot(None))
-                .group_by(FinanceTransaction.txn_key).having(func.count() > 1).count())
+                .group_by(FinanceTransaction.account_id, FinanceTransaction.txn_key).having(func.count() > 1).count())
     imported = (db.query(FinanceTransaction)
                 .filter(FinanceTransaction.source == 'import', FinanceTransaction.voided_at.is_(None)).count())
     flagged = (db.query(FinanceTransaction)
@@ -118,12 +119,13 @@ def canary_tables(db, canaries):
     return found
 
 
-def fetch_health(url=HEALTH_URL) -> str:
+def fetch_health(url=HEALTH_URL):
+    """Body of /health, or None when it could not be read – unverified, never "canary not found" (Codex #234)."""
     try:
         with urllib.request.urlopen(url, timeout=5) as resp:  # noqa: S310 - pevná adresa 127.0.0.1
             return resp.read().decode('utf-8', 'replace')
-    except OSError:
-        return ''
+    except (OSError, ValueError):
+        return None
 
 
 def what_changed(db, imports):
@@ -171,20 +173,27 @@ def ai_finance_tools():
 
 
 def backup_after(db, imports):
-    from models import BackupLog
+    """A local backup whose dump STARTED after the last import was committed, and an off-site upload OF THAT backup
+    (source_backup_id) – a fresh off-site copy of an older dump does not contain the import (Codex #234)."""
+    from models import BackupLog, OffsiteBackupRun
     last = max((r.finished_at or r.created_at for r in imports if r.status == 'committed'), default=None)
     q = db.query(BackupLog).filter(BackupLog.status == 'success')
     if last is not None:
-        q = q.filter(BackupLog.finished_at >= last)
-    local = q.count() > 0
-    lines = [f'[{_ok(local)}] místní záloha po posledním importu: {"ano" if local else "ne"}']
+        q = q.filter(BackupLog.started_at >= last)
+    after = [b.id for b in q.all()]
+    local = bool(after)
+    lines = [f'[{_ok(local)}] místní záloha pořízená po posledním importu: {"ano" if local else "ne"}']
+    uploaded = bool(after) and db.query(OffsiteBackupRun).filter(
+        OffsiteBackupRun.operation == 'backup', OffsiteBackupRun.status == 'success',
+        OffsiteBackupRun.source_backup_id.in_(after)).count() > 0
     from offsite_restic import health_section
     from time_utils import utc_now
     with db.get_bind().connect() as conn:
         off = health_section(conn, utc_now())
-    off_ok = off.get('status') == 'fresh'
-    lines.append(f'[{_ok(off_ok)}] záloha mimo server: configured={off.get("configured")} status={off.get("status")}'
-                 + ('' if off_ok else ' (MRK-217)'))
+    fresh = off.get('status') == 'fresh'
+    off_ok = uploaded and fresh
+    lines.append(f'[{_ok(off_ok)}] záloha mimo server obsahuje zálohu po importu: {"ano" if uploaded else "ne"}, '
+                 f'configured={off.get("configured")} status={off.get("status")}' + ('' if off_ok else ' (MRK-217)'))
     return local and off_ok, lines
 
 
@@ -193,7 +202,7 @@ def read_canaries(stream) -> list[str]:
     return [c for c in canaries if len(c) >= MIN_CANARY]
 
 
-def run(db, *, canaries=(), roots=None, health_text=None) -> tuple[bool, list[str]]:
+def run(db, *, canaries=(), roots=None, health_fetch=None) -> tuple[bool, list[str]]:
     imports, lines = imports_summary(db)
     results = []
     for ok, part in (duplicate_checks(db),):
@@ -205,13 +214,18 @@ def run(db, *, canaries=(), roots=None, health_text=None) -> tuple[bool, list[st
     lines.append(f'[{_ok(raw_ok)}] surový soubor výpisu: ' +
                  ', '.join(f'{label} {"NALEZEN" if n else "nenalezen"}' for label, n in hits.items()))
     if canaries:
-        health = (fetch_health() if health_text is None else health_text).lower()
+        health = fetch_health() if health_fetch is None else health_fetch()
+        if health is None:
+            results.append(False)
+            lines.append('[CHYBA] /health: nepodařilo se načíst – kanáry v /health neověřeny')
         for index, tables in canary_tables(db, canaries):
-            in_health = canaries[index - 1].lower() in health
-            ok = not tables and not in_health
+            in_health = health is not None and canaries[index - 1].lower() in health.lower()
+            ok = not tables and not in_health and health is not None
             results.append(ok)
             where = ', '.join(tables + (['/health'] if in_health else []))
-            lines.append(f'[{_ok(ok)}] kanár #{index}: ' + (f'NALEZEN ({where})' if where else 'nenalezen'))
+            state = f'NALEZEN ({where})' if where else ('nenalezen' if health is not None
+                                                        else 'v tabulkách nenalezen, /health neověřen')
+            lines.append(f'[{_ok(ok)}] kanár #{index}: {state}')
     else:
         lines.append('[--] kanáry: nezadané (spusť s --canaries a vlož je přes stdin)')
     for check in (ai_finance_tools(), work_sync_since(db, imports), searchable(db), what_changed(db, imports),
