@@ -42,7 +42,9 @@ SIZE_HELP = f"P16: soubor nad {SIZE_LIMIT} řádků nesmí růst – přesuň do
 
 TIME_OK = {"backend/time_utils.py"}
 ENV_OK = {"backend/env_config.py", "backend/llm_config.py"}
-FETCH_OK = {"frontend/lib/api.ts"}
+# proxy.ts běží na serveru Next (ověření session před stránkou) – apiFetch je klientský a na 401 přesměrovává.
+FETCH_OK = {"frontend/lib/api.ts", "frontend/proxy.ts"}
+FRONTEND_SKIP_DIRS = {"node_modules", ".next", "out", "scripts"}
 
 
 def rel(path: Path) -> str:
@@ -60,14 +62,17 @@ def backend_files(root: Path = ROOT) -> list[Path]:
 
 
 def frontend_files(root: Path = ROOT) -> list[Path]:
+    """Všechny TS/TSX zdrojáky frontendu (app, components, hooks, lib, modules, proxy…) kromě testů a buildů."""
+    base = root / "frontend"
+    if not base.exists():
+        return []
     out = []
-    for sub in ("app", "components", "lib", "hooks"):
-        base = root / "frontend" / sub
-        if not base.exists():
+    for p in sorted(base.rglob("*")):
+        if p.suffix not in (".ts", ".tsx") or p.name.endswith(".d.ts") or ".test." in p.name:
             continue
-        for p in sorted(base.rglob("*")):
-            if p.suffix in (".ts", ".tsx") and ".test." not in p.name and "node_modules" not in p.parts:
-                out.append(p)
+        if FRONTEND_SKIP_DIRS & set(p.relative_to(base).parts[:-1]):
+            continue
+        out.append(p)
     return out
 
 
@@ -92,6 +97,16 @@ def _receiver(node: ast.AST) -> str:
     return ""
 
 
+def _is_none(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _zone_missing(call: ast.Call) -> bool:
+    """datetime.now() i datetime.now(None) / now(tz=None) vrací naivní lokální čas."""
+    tz = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "tz"), None)
+    return tz is None or _is_none(tz)
+
+
 def check_python(path: str, source: str, modules: set[str]) -> Counter:
     """Počty porušení v jednom Python souboru, klíč = pravidlo."""
     found: Counter = Counter()
@@ -107,7 +122,7 @@ def check_python(path: str, source: str, modules: set[str]) -> Counter:
         # P12 – naivní čas
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and path not in TIME_OK:
             attr, recv = node.func.attr, _receiver(node.func.value)
-            no_tz = not node.args and not any(k.arg == "tz" for k in node.keywords)
+            no_tz = _zone_missing(node)
             if recv in ("datetime", "dt") and attr == "now" and no_tz:
                 found["naive-time"] += 1
             elif recv in ("datetime", "dt") and attr in ("utcnow", "today"):
@@ -132,18 +147,79 @@ def check_python(path: str, source: str, modules: set[str]) -> Counter:
     return found
 
 
-_FETCH = re.compile(r"(?<![\w.])fetch\(")
+_FETCH = re.compile(r"(?<![\w.$])fetch\s*\(")
+
+
+def strip_js(source: str) -> str:
+    """Zdroják bez komentářů a textu řetězců; výrazy uvnitř `${…}` v template literal zůstanou.
+
+    Regex literály se nerozpoznávají (`/fetch(/` by se započítal) – ve frontendu se nevyskytují; případná
+    výjimka jde do baseline se zdůvodněním.
+    """
+    out: list[str] = []
+    i, n = 0, len(source)
+    stack: list[int] = []  # hloubka závorek ve výrazech ${…} vnořených template literals
+    in_template = False
+    while i < n:
+        c = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if in_template:
+            if c == "\\":
+                i += 2
+            elif c == "`":
+                in_template = False
+                out.append(" ")
+                i += 1
+            elif c == "$" and nxt == "{":
+                stack.append(0)
+                in_template = False
+                out.append(" ")
+                i += 2
+            else:
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+            continue
+        if c == "/" and nxt == "/":
+            while i < n and source[i] != "\n":
+                i += 1
+        elif c == "/" and nxt == "*":
+            end = source.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            out.append("\n" * source.count("\n", i, end))
+            i = end
+        elif c in ("'", '"'):
+            i += 1
+            while i < n and source[i] != c and source[i] != "\n":
+                i += 2 if source[i] == "\\" else 1
+            out.append(" ")
+            i += 1
+        elif c == "`":
+            in_template = True
+            out.append(" ")
+            i += 1
+        elif c == "{" and stack:
+            stack[-1] += 1
+            out.append(c)
+            i += 1
+        elif c == "}" and stack:
+            if stack[-1] == 0:
+                stack.pop()
+                in_template = True
+                out.append(" ")
+            else:
+                stack[-1] -= 1
+                out.append(c)
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def check_frontend(path: str, source: str) -> Counter:
     found: Counter = Counter()
-    if path in FETCH_OK:
-        return found
-    for line in source.splitlines():
-        stripped = line.strip()
-        if stripped.startswith(("//", "*", "/*")):
-            continue
-        found["raw-fetch"] += len(_FETCH.findall(line))
+    if path not in FETCH_OK:
+        found["raw-fetch"] = len(_FETCH.findall(strip_js(source)))
     return found
 
 
