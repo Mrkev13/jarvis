@@ -3,6 +3,9 @@
 Permanent rules for every future roadmap (Roadmap 3.5 onward). They describe how this codebase already works
 at its best; when code disagrees with them, the code is the debt. Concrete examples point at real modules.
 
+**Automatic check (MRK-219):** `scripts/arch_check.py` enforces the measurable rules (P4, P6, P12, P16) in CI;
+the current debt is `scripts/arch_baseline.json` and may only shrink.
+
 Audit and current debt: [`architecture-audit.md`](architecture-audit.md) · open items:
 [`follow-ups.md`](follow-ups.md) · new modules: [`module-integration-checklist.md`](module-integration-checklist.md) ·
 frontend direction: [`roadmap4-ui-foundation.md`](roadmap4-ui-foundation.md).

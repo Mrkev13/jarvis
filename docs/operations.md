@@ -390,9 +390,9 @@ they need a proper isolation boundary for the reviewer and the fixer (see that i
 
 1. *Settings* → *Branches* → *Add classic branch protection rule*, pattern `main`:
    - **Require a pull request before merging**, required approvals **0** (the gate is the review requirement);
-   - **Require status checks to pass before merging**, add these five checks:
-     `Backend tests and pyflakes`, `PostgreSQL migration round-trip`, `Frontend lint, types, tests and build`,
-     `UI checks (ui-check, module flags, changes)`, `Review gate (Codex verdict)`.
+   - **Require status checks to pass before merging**, add these six checks:
+     `Architecture principles (ratchet)` (MRK-219), `Backend tests and pyflakes`, `PostgreSQL migration round-trip`,
+     `Frontend lint, types, tests and build`, `UI checks (ui-check, module flags, changes)`, `Review gate (Codex verdict)`.
      A check is offered only after it has reported once, so add the gate after it ran on a PR;
    - leave *Require branches to be up to date* **off** (the gate is tied to the exact head commit anyway);
    - keep *Do not allow bypassing* **off**, so Standa can still merge by hand in an emergency.

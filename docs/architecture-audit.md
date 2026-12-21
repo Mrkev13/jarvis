@@ -1,4 +1,51 @@
-# Architecture audit – after Roadmap 3.0 (v0.8.0)
+# Architecture audit
+
+## Audit 2026-12 (MRK-219) – po Hub 2.0, Finance, Jarvis pro PC
+
+Baseline: `main` @ `c9a7b32`. Velikost: ~155 tisíc řádků kódu (backend 45k + 36k testů, frontend 55k + 7k testů,
+desktop 17k), 106 modulů v `backend/*.py` a 8 doménových balíčků v `backend/modules/`, 114 rout v `main.py`
+a 22 modulů s vlastním `APIRouter`.
+
+### Automatická kontrola (systém)
+
+Měřitelné principy hlídá `scripts/arch_check.py` (CI job `Architecture principles (ratchet)`). Současný dluh je
+v `scripts/arch_baseline.json` a **smí jen klesat**: nové porušení shodí CI a splacený dluh se musí z baseline
+odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: `python3 scripts/arch_check.py --report`.
+
+| Pravidlo | Princip | Stav 2026-12 | Splácí |
+|---|---|---|---|
+| `naive-time` – `datetime.now()` / `utcnow()` / `date.today()` bez zóny | P12 | 24 v 7 souborech (main 8, scheduler 7, backup 4) | MRK-220 |
+| `private-import` – `from modul import _x` mezi moduly aplikace | P4 | 18 v 8 souborech (vč. L13) | MRK-221 |
+| `http-in-service` – `HTTPException` mimo routy | P4 | 8 ve 2 souborech (`ai.py` 7, `upload_limits`) | MRK-222 |
+| `env-outside-config` – `os.environ` / `os.getenv` mimo `env_config` | P6 | 43 v 15 souborech (vč. L12 `DATABASE_URL`) | MRK-223 |
+| `raw-fetch` – `fetch()` mimo `lib/api.ts` | P6 | 3 ve 2 souborech (login, herní assety) | MRK-223 |
+| `file-size` – soubor nad 600 řádků nesmí růst | P16 | 19 souborů; největší `main.py` 3152, `roam.rs` 2645, `desktop main.rs` 1436, `tools.py` 1338 | MRK-224, MRK-225, MRK-226 |
+
+### Principy, které kód neověří (ruční audit)
+
+| Princip | Stav | Poznámka |
+|---|---|---|
+| P1 KISS, P2 YAGNI | ✅ | Scheduler zůstal u malých funkcí, Proactive Engine (MRK-170) má jedno pravidlo = jedna funkce. |
+| P3 DRY | ⚠️ | Stavové literály v `finance_integrations`, `work_integrations`, `wot_integrations` (dřív L14 v `main.py`) → MRK-221. |
+| P5 Separation of concerns | ⚠️ | Doménová logika v handlerech `main.py` (dashboard, `/chat`, `/work/session`) – L1 → MRK-224. |
+| P7 Deterministicky před AI, P8 AI není databáze | ✅ | Snapshoty, planner, finance mimo AI (MRK-60, `finance_ai_policy.py`). |
+| P9 Bezpečné zápisy | ✅ | Všechny AI zápisy přes pending action; `tools.py` zápisy duplikují REST (L7) → MRK-225. |
+| P10 Graceful degradation, P11 Idempotence, P13 Limity | ✅ | Izolované joby, `dedupe_key`, outbox událostí; bez nálezu. |
+| P14 Logy bez secrets | ✅ | Off-site/finance výstupy jen počty a stavy (MRK-68, MRK-217). |
+| P15 Aditivní migrace | ✅ | Alembic round-trip + drift v CI. |
+| P17 Stabilní rozhraní | ⚠️ | Nepoužívané `GET /ai/confirm/{id}` a `POST /ai/execute` (L10) → MRK-222. |
+| P18 Testy | ⚠️ | Pytest + pytest-socket, fake hodiny; in-memory DB setup kopírovaný v 59 souborech (L8, nízká priorita). |
+| P19 Historie | ✅ | MRK-29 audit, `domain_events` + `activity_logs`. |
+
+### Stav položek z auditu v0.8.0
+
+Otevřené: L1 (main.py), L2/L3 (ai.py), L5 (4 místa → dnes 9 míst vytvářejí `Notification`), L7 (tools.py),
+L8, L10, L12, L13, L14 (přesunuto do integračních modulů). Vyřešené: R9 (`/ai` 2150 → 212 řádků), R10
+(`proxy.ts`, jedno `API_URL` v `lib/api.ts`), L11 (MRK-83).
+
+---
+
+# Historie: audit po Roadmap 3.0 (v0.8.0)
 
 Baseline: `main` @ `d86c064` (v0.8.0, phases A–G). Audit and fixes on `feat/roadmap3-5-architecture`.
 Principles referenced as **P1–P18** ([architecture-principles.md](architecture-principles.md)).
