@@ -43,6 +43,9 @@ async function refresh() {
     // MRK-189: zvuky (dragon-sounds.js) – zapnuto, hlasitost, ticho (noc / Nerušit) z agenta
     const snd = JSON.stringify(v.sound || null);
     if (jarvis.dataset.sound !== snd) jarvis.dataset.sound = snd;
+    // MRK-215: odznaky za úspěšný týden („games,habits“; prázdné = žádný)
+    const rewards = (v.rewards || []).join(",");
+    if ((jarvis.dataset.rewards || "") !== rewards) jarvis.dataset.rewards = rewards;
     // MRK-214: sezónní doplňky (výchozí zapnuto; mascot3d.js je přidá podle data v Praze)
     const season = v.season === false ? "off" : "on";
     if (jarvis.dataset.season !== season) jarvis.dataset.season = season;

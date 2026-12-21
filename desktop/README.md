@@ -159,6 +159,17 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 |---|---|---|---|---|---|
 | (zatím neměřeno) | | | | | první měření po nasazení MRK-205 |
 
+### Odznaky za úspěšný týden (MRK-215)
+
+- Hub (bez AI, `backend/device_mascot_rewards.py`) jednou za minutu spočítá, jestli byl **minulý týden**
+  (pondělí–neděle, Praha) úspěšný:
+  - **návyky:** ani jeden vynechaný den a aspoň 5 splněných dní (přeskočení nevadí) → svítící zlatá spára kolem
+    reaktoru;
+  - **hry:** aspoň jedno M-ko ve World of Tanks → malá zlatá hvězda vedle reaktoru.
+- Odměna přijde kanálem událostí: jednou radostná bublina, odznak pak drak nosí do konce tohoto týdne (pole
+  `reward.until`). Při výpadku Hubu odznak drží podle data; vypnutý modul (Návyky, WoT) odměnu nedá.
+- Vypíná se v okně → Jarvis na ploše → Vzhled → „Odznaky za úspěšný týden“ (výchozí zapnuto). Finance se nepočítají.
+
 ### Sezónní doplňky (MRK-214)
 
 - V prosinci nosí drak **čepici**, od 25. do 31. 10. má na hlavě **dýni** a 31. 12. a 1. 1. mu nad hlavou bouchá

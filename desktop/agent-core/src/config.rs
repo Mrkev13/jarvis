@@ -92,6 +92,9 @@ pub struct AgentConfig {
     pub mascot_volume: u8,
     #[serde(default = "crate::look::default_true")]
     pub mascot_sound_quiet: bool,
+    /// MRK-215: odznaky za úspěšný týden (návyky, hry) – výchozí zapnuto
+    #[serde(default = "crate::look::default_true")]
+    pub mascot_rewards: bool,
     /// MRK-214: sezónní doplňky (čepice, dýně, ohňostroj) – výchozí zapnuto
     #[serde(default = "crate::look::default_true")]
     pub mascot_season: bool,
@@ -157,6 +160,7 @@ impl Default for AgentConfig {
             mascot_sound: false,
             mascot_volume: crate::look::default_volume(),
             mascot_sound_quiet: true,
+            mascot_rewards: true,
             mascot_season: true,
             mascot_anchored: false,
             mascot_click_through: false,

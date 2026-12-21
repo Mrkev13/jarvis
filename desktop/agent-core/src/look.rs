@@ -101,6 +101,17 @@ mod tests {
     }
 
     #[test]
+    fn rewards_default_on_and_old_config_keeps_them() {
+        let cfg: crate::config::AgentConfig =
+            serde_json::from_str("{\"hub_url\":\"http://x\"}").unwrap();
+        assert!(cfg.mascot_rewards, "MRK-215: výchozí zapnuto");
+        assert!(crate::config::AgentConfig::default().mascot_rewards);
+        let cfg: crate::config::AgentConfig =
+            serde_json::from_str("{\"hub_url\":\"http://x\",\"mascot_rewards\":false}").unwrap();
+        assert!(!cfg.mascot_rewards);
+    }
+
+    #[test]
     fn season_accessories_default_on_and_old_config_keeps_them() {
         let cfg: crate::config::AgentConfig =
             serde_json::from_str("{\"hub_url\":\"http://x\"}").unwrap();

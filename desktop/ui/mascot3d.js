@@ -38,6 +38,7 @@ import {
   pixelRatio,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
+import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
 import { buildAccessory, disposeAccessory, pragueDate, seasonWanted } from "./dragon-season.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
@@ -290,7 +291,7 @@ async function build(renderer) {
     skyAt: idleHead.clone().add(new THREE.Vector3(0.32, 0.42, 0)),
   };
 
-  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, season, rest: { headQ: head.quaternion.clone() } };
+  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, season, reactor: node("Reactor"), rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -350,6 +351,28 @@ async function start() {
       sendAlpha();
     });
   });
+
+  // MRK-215: odznaky za úspěšný týden – jen při změně data-rewards (agent je vyprázdní, když jsou vypnuté)
+  let badgeKey = null;
+  const badges = new Map();
+  const updateBadges = () => {
+    const key = jarvis.dataset.rewards || "";
+    if (key === badgeKey) return;
+    badgeKey = key;
+    const want = parseRewards(key);
+    for (const [kind, group] of badges) {
+      if (want.includes(kind)) continue;
+      group.removeFromParent();
+      disposeBadge(group);
+      badges.delete(kind);
+    }
+    for (const kind of want) {
+      if (badges.has(kind)) continue;
+      const group = buildBadge(THREE, kind);
+      s.reactor.add(group);
+      badges.set(kind, group);
+    }
+  };
 
   // MRK-214: sezónní doplněk – datum (Praha) se kontroluje jednou za minutu a při změně nastavení
   let accessory = null;
@@ -704,6 +727,7 @@ async function start() {
       z.scale.setScalar(0.8 + k * 0.4);
     });
 
+    updateBadges();
     updateSeason(now, t);
     renderer.render(s.scene, s.camera);
     if (alphaWanted) sendAlpha();
@@ -756,6 +780,10 @@ async function start() {
   // omezený pohyb: nová nálada nebo barva reaktoru (MRK-199) → jeden statický snímek
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
+  // MRK-215 (Codex review #231): omezený pohyb nemá smyčku – nový nebo skončený odznak si vyžádá jeden statický snímek
+  new MutationObserver(() => {
+    if (reduceMotion.matches && !document.hidden && (jarvis.dataset.rewards || "") !== badgeKey) still();
+  }).observe(jarvis, { attributes: true, attributeFilter: ["data-rewards"] });
   // MRK-214 (Codex review #230): omezený pohyb nemá smyčku – vypnutí doplňku nebo nový den (minutová kontrola,
   // jako v draw) si vyžádá jeden statický snímek, jinak by čepice zůstala ve scéně až do změny nálady
   const seasonStill = () => {
