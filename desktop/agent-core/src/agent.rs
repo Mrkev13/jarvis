@@ -190,6 +190,10 @@ pub struct AgentState {
     pub chat_waiting: u32,
     /// MRK-204: kdy přišla poslední odpověď (unix s) – drak se krátce raduje
     pub chat_replied_at: Option<u64>,
+    /// MRK-215: platné odznaky za úspěšný minulý týden (`habits`, `games`) z kanálu událostí Hubu
+    pub rewards: Vec<String>,
+    /// MRK-216: běžící režim soustředění (jen v paměti – restart ho ukončí)
+    pub focus: Option<crate::focus::Focus>,
 }
 
 pub fn command_label(cmd: &Command, cfg: &AgentConfig) -> String {

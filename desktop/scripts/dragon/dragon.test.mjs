@@ -959,3 +959,126 @@ test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vy
   const js = await read("../../ui/dragon-sounds.js");
   assert.doesNotMatch(js, /getUserMedia|fetch\(|new Audio\(/, "žádný mikrofon ani stahované soubory");
 });
+
+// MRK-215: odznaky za úspěšný týden (ui/dragon-rewards.js)
+const badges = await import("../../ui/dragon-rewards.js");
+
+test("odznaky: z data-rewards jen známé druhy bez opakování (MRK-215)", () => {
+  assert.deepEqual(badges.parseRewards("games,habits"), ["habits", "games"]);
+  assert.deepEqual(badges.parseRewards("habits, habits,unicorn"), ["habits"]);
+  assert.deepEqual(badges.parseRewards(""), []);
+  assert.deepEqual(badges.parseRewards(undefined), []);
+});
+
+test("odznaky: malý model u reaktoru, jde uvolnit (MRK-215)", () => {
+  for (const kind of badges.BADGE_KINDS) {
+    const g = badges.buildBadge(THREE, kind);
+    const box = new THREE.Box3().setFromObject(g);
+    const size = box.getSize(new THREE.Vector3());
+    assert.ok(size.x < 0.4 && size.y < 0.4, `${kind}: drobný (${size.x.toFixed(3)} × ${size.y.toFixed(3)})`);
+    assert.ok(box.max.length() < 0.35, `${kind}: drží se u reaktoru`);
+    badges.disposeBadge(g);
+  }
+  assert.throws(() => badges.buildBadge(THREE, "unicorn"));
+});
+
+test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v nastavení (MRK-215)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.rewards = rewards/);
+  const rt = await read("../../ui/mascot3d.js");
+  assert.match(rt, /s\.reactor\.add\(group\)/);
+  assert.match(rt, /disposeBadge\(group\)/);
+  const main = await read("../../src-tauri/src/main.rs");
+  assert.match(main, /set_dragon_rewards,/);
+  assert.match(main, /st\.rewards = tracker\.rewards\(/);
+  assert.match(await read("../../agent-core/src/config.rs"), /mascot_rewards: true/);
+  assert.match(await read("../../ui/index.html"), /id="dragon-rewards"/);
+});
+
+test("odznaky se překreslí i při omezeném pohybu (Codex review #231)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  const i = rt.indexOf('attributeFilter: ["data-rewards"]');
+  assert.ok(i > 0, "observer na data-rewards");
+  const body = rt.slice(rt.lastIndexOf("new MutationObserver", i), i);
+  assert.match(body, /reduceMotion\.matches/);
+  assert.match(body, /!== badgeKey/);
+});
+
+// MRK-214: sezónní doplňky (ui/dragon-season.js) – datum v Praze → doplněk, stavba a úklid modelu
+const season = await import("../../ui/dragon-season.js");
+
+test("sezóna: čepice v prosinci, ohňostroj na Silvestra a Nový rok, dýně 25.–31. 10., jinak nic (MRK-214)", () => {
+  const cases = {
+    "2026-12-01": "hat", "2026-12-24": "hat", "2026-12-30": "hat", "2026-12-31": "fireworks", "2027-01-01": "fireworks",
+    "2027-01-02": null, "2026-11-30": null, "2026-10-24": null, "2026-10-25": "pumpkin", "2026-10-31": "pumpkin",
+    "2026-11-01": null, "2026-06-15": null, "": null, "31.12.2026": null,
+  };
+  for (const [day, want] of Object.entries(cases)) assert.equal(season.seasonFor(day), want, day);
+  assert.equal(season.seasonWanted("off", "2026-12-24"), null, "vypnuto v nastavení");
+  assert.equal(season.seasonWanted("on", "2026-12-24"), "hat");
+});
+
+test("sezóna: datum se bere v Praze, ne v zóně PC (MRK-214)", () => {
+  // 31. 12. 23:30 UTC = už 1. 1. v Praze; 30. 11. 23:30 UTC = už 1. 12. v Praze
+  assert.equal(season.pragueDate(new Date("2026-12-31T23:30:00Z")), "2027-01-01");
+  assert.equal(season.pragueDate(new Date("2026-11-30T23:30:00Z")), "2026-12-01");
+  assert.equal(season.pragueDate(new Date("2026-07-01T21:59:00Z")), "2026-07-01", "letní čas: UTC+2");
+  assert.equal(season.pragueDate(new Date("2026-07-01T22:00:00Z")), "2026-07-02");
+});
+
+test("sezóna: každý doplněk je malý model, ohňostroj se animuje a vše jde uvolnit (MRK-214)", () => {
+  for (const kind of ["hat", "pumpkin", "fireworks"]) {
+    const acc = season.buildAccessory(THREE, kind, 0.4);
+    assert.equal(acc.kind, kind);
+    let tris = 0;
+    let meshes = 0;
+    acc.group.traverse((o) => {
+      if (o.isMesh) {
+        meshes += 1;
+        const g = o.geometry;
+        tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      }
+    });
+    assert.ok(tris < 3000, `${kind}: ${tris} trojúhelníků – doplněk nesmí zatížit vykreslování`);
+    if (kind === "fireworks") {
+      const pts = acc.group.children[0];
+      const before = Array.from(pts.geometry.attributes.position.array);
+      acc.update(0.9);
+      assert.notDeepEqual(Array.from(pts.geometry.attributes.position.array), before, "ohňostroj se hýbe");
+    } else {
+      assert.ok(meshes > 0);
+      const box = new THREE.Box3().setFromObject(acc.group);
+      assert.ok(box.min.y >= -0.4 * 0.1, `${kind}: sedí na temeni (dno u y=0)`);
+      assert.ok(box.getSize(new THREE.Vector3()).x < 0.4 * 1.2, `${kind}: není širší než hlava`);
+    }
+    season.disposeAccessory(acc);
+  }
+  assert.throws(() => season.buildAccessory(THREE, "unicorn", 1));
+});
+
+test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime připíná doplněk k hlavě (MRK-214)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.season = season/);
+  const rt = await read("../../ui/mascot3d.js");
+  assert.match(rt, /from "\.\/dragon-season\.js"/);
+  assert.match(rt, /s\.head\.add\(accessory\.group\)/);
+  assert.match(rt, /disposeAccessory\(accessory\)/);
+  assert.match(await read("../../src-tauri/src/main.rs"), /set_dragon_season,/);
+  assert.match(await read("../../agent-core/src/config.rs"), /mascot_season: true/);
+  assert.match(await read("../../ui/index.html"), /id="dragon-season"/);
+});
+
+test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #230)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season"\] \}\)/);
+  assert.match(rt, /setInterval\(seasonStill, 60000\)/);
+  const body = rt.slice(rt.indexOf("const seasonStill"), rt.indexOf("new MutationObserver(seasonStill)"));
+  assert.match(body, /reduceMotion\.matches/);
+  assert.match(body, /seasonTarget\(\) === seasonKey/);
+  assert.match(body, /seasonCheckedAt = -Infinity/);
+  assert.match(body, /still\(\)/);
+});

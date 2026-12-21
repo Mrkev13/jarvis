@@ -198,7 +198,20 @@ fn agent_loop(shared: Arc<Shared>) {
             greeting.reset(); // návrat k PC: ranní pozdrav hned, ne až za 30 min
         }
         if cfg.mascot_enabled {
-            greet(&shared, &cfg, &hub, &mut greeting);
+            // MRK-216: ranní pozdrav počká na konec soustředění (jinak by se den označil jako odbytý)
+            // konec hlídá i tahle smyčka: skrytý drak se na stav neptá a události by jinak čekaly napořád
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let focusing = {
+                let mut st = lock(&shared.state);
+                agent_core::focus::finish_if_due(&mut st, now);
+                agent_core::focus::active(&st, now)
+            };
+            if !focusing {
+                greet(&shared, &cfg, &hub, &mut greeting);
+            }
             refresh_personality(&shared, &cfg, &hub, &mut personality);
             show_events(&shared, &hub, &mut events);
         }
@@ -248,6 +261,8 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
     if tracker.poll(hub, now).is_ok() {
         // MRK-203: vyřízeno jinde (telefon, Hub) → bublina s tlačítky u draka zmizí
         let mut st = lock(&shared.state);
+        // MRK-215: odznaky za minulý týden (platnost hlídá datum, ne bublina)
+        st.rewards = tracker.rewards(&system::local_date());
         if st
             .notice
             .as_ref()
@@ -623,6 +638,10 @@ struct View {
     mascot_sound: bool,
     mascot_volume: u8,
     mascot_sound_quiet: bool,
+    /// MRK-215
+    mascot_rewards: bool,
+    /// MRK-214
+    mascot_season: bool,
 }
 
 #[tauri::command]
@@ -657,6 +676,8 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound: cfg.mascot_sound,
         mascot_volume: cfg.mascot_volume,
         mascot_sound_quiet: cfg.mascot_sound_quiet,
+        mascot_rewards: cfg.mascot_rewards,
+        mascot_season: cfg.mascot_season,
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -738,25 +759,38 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor, power, sound) = {
+    let (paused, reactor, power, sound, rewards_on, season) = {
         let c = lock(&shared.config);
         (
             c.paused,
             c.mascot_reactor.clone(),
             c.mascot_power.clone(),
             (c.mascot_sound, c.mascot_volume, c.mascot_sound_quiet),
+            c.mascot_rewards,
+            c.mascot_season,
         )
     };
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    // MRK-216: doba soustředění uplynula → konec a jedna klidná bublina (okno se ptá několikrát za sekundu)
+    let focus = {
+        let mut st = lock(&shared.state);
+        agent_core::focus::finish_if_due(&mut st, now);
+        agent_core::focus::active(&st, now)
+    };
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
     view.reactor = reactor;
+    if !rewards_on {
+        view.rewards.clear();
+    }
+    view.season = season;
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
     let night = view.life.daypart == agent_core::life::Daypart::Night;
+    let on = on && !focus; // při soustředění drak mlčí
     view.sound = look::sound(
         on,
         volume,
@@ -937,6 +971,20 @@ fn set_dragon_sound(
         c.mascot_volume = volume;
         c.mascot_sound_quiet = quiet;
     })?;
+    Ok(())
+}
+
+/// MRK-215: odznaky za úspěšný týden zapnout / vypnout.
+#[tauri::command]
+fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    shared.update_config(|c| c.mascot_rewards = on)?;
+    Ok(())
+}
+
+/// MRK-214: sezónní doplňky draka zapnout / vypnout.
+#[tauri::command]
+fn set_dragon_season(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    shared.update_config(|c| c.mascot_season = on)?;
     Ok(())
 }
 
@@ -1301,6 +1349,8 @@ fn main() {
             dragon_record,
             notice_action,
             set_dragon_sound,
+            set_dragon_rewards,
+            set_dragon_season,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,

@@ -38,6 +38,8 @@ import {
   pixelRatio,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
+import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
+import { buildAccessory, disposeAccessory, pragueDate, seasonWanted } from "./dragon-season.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
 const MOOD_COLORS = {
@@ -206,6 +208,8 @@ async function build(renderer) {
   const box = new THREE.Box3();
   const sleepHead = new THREE.Vector3(); // „z“ ve spánku stoupají od hlavy ležícího draka
   const idleHead = new THREE.Vector3(); // ukazatele (tečky, vykřičník) nad hlavou sedícího draka
+  // MRK-214: temeno hlavy v klidovém postoji – sem se připne sezónní doplněk (čepice, dýně)
+  const crown = { box: new THREE.Box3(), headQ: new THREE.Quaternion(), headS: new THREE.Vector3(), headInv: new THREE.Matrix4() };
   const played = [...Object.values(actions), ...variants, ...Object.values(special).filter(Boolean), ...Object.values(moves).filter(Boolean)];
   const points = collectFitPoints(THREE, {
     scene, mixer, model: pivot, actions: played,
@@ -214,7 +218,13 @@ async function build(renderer) {
       // obálka (stín, výchozí vzdálenost) jako dosud jen z výchozích póz stavů a variant
       if (!Object.values(special).includes(action)) box.union(new THREE.Box3().setFromObject(pivot));
       if (action === actions.sleep) new THREE.Box3().setFromObject(head).getCenter(sleepHead);
-      if (action === actions.idle) new THREE.Box3().setFromObject(head).getCenter(idleHead);
+      if (action === actions.idle) {
+        new THREE.Box3().setFromObject(head).getCenter(idleHead);
+        crown.box.setFromObject(head);
+        head.getWorldQuaternion(crown.headQ);
+        head.getWorldScale(crown.headS);
+        crown.headInv.copy(head.matrixWorld).invert();
+      }
     },
   });
   const size = box.getSize(new THREE.Vector3());
@@ -266,7 +276,22 @@ async function build(renderer) {
   zzz.position.copy(sleepHead).add(new THREE.Vector3(0, size.y * 0.22, 0));
   scene.add(zzz);
 
-  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, rest: { headQ: head.quaternion.clone() } };
+  // MRK-214: kotvy sezónních doplňků. Čepice a dýně jsou dítě hlavy (hýbou se s ní), v klidovém postoji stojí
+  // svisle na temeni a dýně kouká ke kameře; ohňostroj je ve scéně nad hlavou na opačné straně než ukazatele.
+  const headSize = crown.box.getSize(new THREE.Vector3());
+  const top = new THREE.Vector3((crown.box.min.x + crown.box.max.x) / 2, crown.box.max.y - headSize.y * 0.3, (crown.box.min.z + crown.box.max.z) / 2);
+  const camYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(camera.position.x - center.x, camera.position.z - center.z));
+  const headQinv = crown.headQ.clone().invert();
+  const season = {
+    unit: Math.min(headSize.x, headSize.z) / Math.max(crown.headS.x, 1e-6),
+    worldUnit: Math.min(headSize.x, headSize.z),
+    crownAt: top.applyMatrix4(crown.headInv),
+    upright: headQinv.clone(),
+    facing: headQinv.clone().multiply(camYaw),
+    skyAt: idleHead.clone().add(new THREE.Vector3(0.32, 0.42, 0)),
+  };
+
+  return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, season, reactor: node("Reactor"), rest: { headQ: head.quaternion.clone() } };
 }
 
 async function start() {
@@ -326,6 +351,67 @@ async function start() {
       sendAlpha();
     });
   });
+
+  // MRK-215: odznaky za úspěšný týden – jen při změně data-rewards (agent je vyprázdní, když jsou vypnuté)
+  let badgeKey = null;
+  const badges = new Map();
+  const updateBadges = () => {
+    const key = jarvis.dataset.rewards || "";
+    if (key === badgeKey) return;
+    badgeKey = key;
+    const want = parseRewards(key);
+    for (const [kind, group] of badges) {
+      if (want.includes(kind)) continue;
+      group.removeFromParent();
+      disposeBadge(group);
+      badges.delete(kind);
+    }
+    for (const kind of want) {
+      if (badges.has(kind)) continue;
+      const group = buildBadge(THREE, kind);
+      s.reactor.add(group);
+      badges.set(kind, group);
+    }
+  };
+
+  // MRK-214: sezónní doplněk – datum (Praha) se kontroluje jednou za minutu a při změně nastavení
+  let accessory = null;
+  let seasonKey = "";
+  let seasonCheckedAt = -Infinity;
+  const seasonTarget = () => {
+    const setting = jarvis.dataset.season || "on";
+    return `${setting}:${seasonWanted(setting, pragueDate())}`;
+  };
+  const updateSeason = (now, t) => {
+    const setting = jarvis.dataset.season || "on";
+    if (now - seasonCheckedAt >= 60000 || !seasonKey.startsWith(`${setting}:`)) {
+      seasonCheckedAt = now;
+      const want = seasonWanted(setting, pragueDate());
+      const key = `${setting}:${want}`;
+      if (key !== seasonKey) {
+        seasonKey = key;
+        if (accessory) {
+          accessory.group.removeFromParent();
+          disposeAccessory(accessory);
+          accessory = null;
+        }
+        if (want) {
+          const a = s.season;
+          if (want === "fireworks") {
+            accessory = buildAccessory(THREE, want, a.worldUnit);
+            accessory.group.position.copy(a.skyAt);
+            s.scene.add(accessory.group);
+          } else {
+            accessory = buildAccessory(THREE, want, a.unit);
+            accessory.group.position.copy(a.crownAt);
+            accessory.group.quaternion.copy(want === "pumpkin" ? a.facing : a.upright);
+            s.head.add(accessory.group);
+          }
+        }
+      }
+    }
+    accessory?.update(t);
+  };
 
   const color = new THREE.Color(MOOD_COLORS.idle);
   const target = new THREE.Color(MOOD_COLORS.idle);
@@ -641,6 +727,8 @@ async function start() {
       z.scale.setScalar(0.8 + k * 0.4);
     });
 
+    updateBadges();
+    updateSeason(now, t);
     renderer.render(s.scene, s.camera);
     if (alphaWanted) sendAlpha();
   };
@@ -692,6 +780,19 @@ async function start() {
   // omezený pohyb: nová nálada nebo barva reaktoru (MRK-199) → jeden statický snímek
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
+  // MRK-215 (Codex review #231): omezený pohyb nemá smyčku – nový nebo skončený odznak si vyžádá jeden statický snímek
+  new MutationObserver(() => {
+    if (reduceMotion.matches && !document.hidden && (jarvis.dataset.rewards || "") !== badgeKey) still();
+  }).observe(jarvis, { attributes: true, attributeFilter: ["data-rewards"] });
+  // MRK-214 (Codex review #230): omezený pohyb nemá smyčku – vypnutí doplňku nebo nový den (minutová kontrola,
+  // jako v draw) si vyžádá jeden statický snímek, jinak by čepice zůstala ve scéně až do změny nálady
+  const seasonStill = () => {
+    if (!reduceMotion.matches || document.hidden || seasonTarget() === seasonKey) return;
+    seasonCheckedAt = -Infinity;
+    still();
+  };
+  new MutationObserver(seasonStill).observe(jarvis, { attributes: true, attributeFilter: ["data-season"] });
+  setInterval(seasonStill, 60000);
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
   // hned nový snímek (i při omezeném pohybu)

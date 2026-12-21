@@ -159,6 +159,25 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 |---|---|---|---|---|---|
 | (zatím neměřeno) | | | | | první měření po nasazení MRK-205 |
 
+### Odznaky za úspěšný týden (MRK-215)
+
+- Hub (bez AI, `backend/device_mascot_rewards.py`) jednou za minutu spočítá, jestli byl **minulý týden**
+  (pondělí–neděle, Praha) úspěšný:
+  - **návyky:** ani jeden vynechaný den a aspoň 5 splněných dní (přeskočení nevadí) → svítící zlatá spára kolem
+    reaktoru;
+  - **hry:** aspoň jedno M-ko ve World of Tanks → malá zlatá hvězda vedle reaktoru.
+- Odměna přijde kanálem událostí: jednou radostná bublina, odznak pak drak nosí do konce tohoto týdne (pole
+  `reward.until`). Při výpadku Hubu odznak drží podle data; vypnutý modul (Návyky, WoT) odměnu nedá.
+- Vypíná se v okně → Jarvis na ploše → Vzhled → „Odznaky za úspěšný týden“ (výchozí zapnuto). Finance se nepočítají.
+
+### Sezónní doplňky (MRK-214)
+
+- V prosinci nosí drak **čepici**, od 25. do 31. 10. má na hlavě **dýni** a 31. 12. a 1. 1. mu nad hlavou bouchá
+  malý **ohňostroj**. Datum se počítá v Europe/Prague (ne podle zóny PC) a kontroluje se jednou za minutu.
+- Vypíná se v okně → Jarvis na ploše → Vzhled → „Sezónní doplňky“ (výchozí zapnuto).
+- Doplňky jsou malé samostatné modely poskládané za běhu (`ui/dragon-season.js`, desítky až stovky trojúhelníků).
+  Model draka (GLB) se nemění; čepice a dýně jsou připnuté k hlavě, takže se hýbou s ní.
+
 ### Zvuky draka (MRK-189)
 
 - **Výchozí vypnuto.** Zapíná se v okně → Jarvis na ploše → Zvuky; tam je i hlasitost (0–100 %, výchozí 60 %).
@@ -172,6 +191,18 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   oznámení (Nerušit / Focus assist, hra nebo prezentace přes celou obrazovku) je drak potichu.
 - Zvuky se syntetizují za běhu přes Web Audio (vlastní kód) – žádné stažené soubory, licence třetích stran ani
   mikrofon. Bez zvukového zařízení drak tiše žije dál. Hlasitost je shora omezená, aby drak nikdy nepřehlušil hru.
+
+### Režim soustředění (MRK-216)
+
+- Rychlé menu draka → **Soustředit se 25 / 50 / 90 min**. Drak se hned vrátí na bidýlko a do konce doby:
+  - sám nevyráží na výlety ani neuhýbá oknům;
+  - nedává bubliny (události z Hubu, milníky i ranní pozdrav počkají a ukážou se po skončení);
+  - mlčí (zvuky jsou vypnuté bez ohledu na nastavení).
+- Projít smí jen běžící **časovač vypnutí / uspání** (PC se za chvíli vypne, to musí být vidět) a „přemýšlí“ nad
+  zprávou, kterou jsi sám poslal z chatu u draka.
+- Zbývající čas ukazuje popisek draka (najetí myší) a položka **Ukončit soustředění (zbývá N min)** v rychlém menu.
+- Po uplynutí doby drak jednou nenápadně řekne, že je konec. Ruční ukončení je bez bubliny.
+- Stav drží jen paměť agenta: restart Jarvise soustředění ukončí. Logika je v `agent-core/src/focus.rs` s testy.
 
 ## Napájení
 

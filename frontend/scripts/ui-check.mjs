@@ -652,6 +652,28 @@ for (const width of [1920, 1366]) {
   await ctx.close();
 }
 {
+  // MRK-208: okno Financí má vlastní titulek (Jarvis pro PC ho podle něj nevyfotí), ostatní stránky ne.
+  const titles = {};
+  for (const path of ["/finance", "/finance/transactions", "/finance/settings", "/finance/import", "/", "/work"]) {
+    const { ctx, page } = await open(path);
+    titles[path] = await page.title();
+    await ctx.close();
+  }
+  const fin = Object.entries(titles).filter(([p]) => p.startsWith("/finance"));
+  check("finance: titulek okna „Finance · Standa Hub“ na všech stránkách Financí", fin.every(([, t]) => t === "Finance · Standa Hub"), JSON.stringify(titles));
+  check("finance: ostatní stránky titulek Financí nemají", titles["/"] === "Standa Hub" && titles["/work"] === "Standa Hub", JSON.stringify(titles));
+  const { ctx, page } = await open("/");
+  await page.locator('a[href="/finance"]:visible').first().click();
+  await page.waitForURL("**/finance");
+  await page.waitForFunction(() => document.title.startsWith("Finance ·"), null, { timeout: 5000 }).catch(() => {});
+  const afterIn = await page.title();
+  await page.goBack();
+  await page.waitForFunction(() => !document.title.startsWith("Finance ·"), null, { timeout: 5000 }).catch(() => {});
+  const afterOut = await page.title();
+  check("finance: titulek se přepne i při navigaci v aplikaci (tam i zpět)", afterIn === "Finance · Standa Hub" && afterOut === "Standa Hub", `${afterIn} / ${afterOut}`);
+  await ctx.close();
+}
+{
   const { ctx, page } = await open("/memory");
   const text = await page.locator("main").innerText();
   check("paměť: kategorie česky (žádné plan/context/decision)", !/\b(plan|context|decision|routine|constraint)\b/.test(text)); // „preference" je i české slovo

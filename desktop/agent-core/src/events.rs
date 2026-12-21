@@ -48,7 +48,20 @@ pub struct HubEvent {
     pub actions: Vec<String>,
     #[serde(default)]
     pub snooze: Vec<SnoozeOption>,
+    /// MRK-215: odměna za úspěšný minulý týden – drak nosí odznak do `until` (pražské datum včetně)
+    #[serde(default)]
+    pub reward: Option<Reward>,
 }
+
+/// MRK-215: druh odměny (`habits` / `games`) a poslední den, kdy platí („YYYY-MM-DD“).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Reward {
+    pub kind: String,
+    pub until: String,
+}
+
+/// Druhy odměn, které drak umí ukázat (jiné z novějšího Hubu ignoruje).
+pub const REWARD_KINDS: [&str; 2] = ["habits", "games"];
 
 /// MRK-203: volba odložení – Hub posílá id a popisek, čas dopočítá sám.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -242,6 +255,8 @@ pub struct EventTracker {
     /// MRK-203: `ref` všech položek z poslední odpovědi (i už ukázaných) – co chybí, bylo vyřízeno jinde
     live_refs: Vec<String>,
     seen: VecDeque<String>,
+    /// MRK-215: odměny z poslední úspěšné odpovědi (i už ukázané) – platnost hlídá `until`, ne stáří odpovědi
+    rewards: Vec<Reward>,
 }
 
 impl EventTracker {
@@ -273,6 +288,11 @@ impl EventTracker {
                     .collect();
                 events.sort_by_key(|e| std::cmp::Reverse(e.priority));
                 self.live_refs = events.iter().filter_map(|e| e.reference.clone()).collect();
+                self.rewards = events
+                    .iter()
+                    .filter_map(|e| e.reward.clone())
+                    .filter(|r| REWARD_KINDS.contains(&r.kind.as_str()))
+                    .collect();
                 self.pending = events;
                 self.fetched_at = now_unix;
                 Ok(())
@@ -322,6 +342,19 @@ impl EventTracker {
         self.fetched_at > notice.at && !self.live_refs.contains(&a.reference)
     }
 
+    /// MRK-215: odznaky, které dnes (`today` = „YYYY-MM-DD“) platí – seřazené, bez opakování.
+    pub fn rewards(&self, today: &str) -> Vec<String> {
+        let mut kinds: Vec<String> = self
+            .rewards
+            .iter()
+            .filter(|r| r.until.as_str() >= today)
+            .map(|r| r.kind.clone())
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
     /// Co uložit do nastavení (přežije restart).
     pub fn seen(&self) -> Vec<String> {
         self.seen.iter().cloned().collect()
@@ -360,6 +393,7 @@ mod tests {
             reference: None,
             actions: vec![],
             snooze: vec![],
+            reward: None,
         }
     }
 
@@ -675,5 +709,59 @@ mod tests {
         let e: HubEvent = serde_json::from_str(json).unwrap();
         assert_eq!(e.reference.as_deref(), Some("reminder:3"));
         assert_eq!(e.snooze[0].label, "+1 h");
+    }
+
+    #[test]
+    fn rewards_come_with_events_and_last_until_their_day() {
+        let reward = |kind: &str, until: &str| HubEvent {
+            reward: Some(Reward {
+                kind: kind.into(),
+                until: until.into(),
+            }),
+            ..ev(&format!("reward:{kind}"), "success", 25)
+        };
+        let hub = FakeHub {
+            answer: RefCell::new(Ok(EventsResponse {
+                date: "2026-12-17".into(),
+                events: vec![
+                    reward("habits", "2026-12-20"),
+                    reward("games", "2026-12-20"),
+                    reward("unicorn", "2026-12-20"),
+                    ev("x", "idle", 10),
+                ],
+            })),
+            calls: Cell::new(0),
+        };
+        let mut t = EventTracker::new(&[]);
+        t.poll(&hub, 100).unwrap();
+        assert_eq!(t.rewards("2026-12-17"), vec!["games", "habits"]);
+        assert_eq!(
+            t.rewards("2026-12-20"),
+            vec!["games", "habits"],
+            "neděle ještě platí"
+        );
+        assert!(
+            t.rewards("2026-12-21").is_empty(),
+            "nový týden – odznak zmizí"
+        );
+        // bublina se ukáže jen jednou, odznak drží dál
+        while t.next(true, 100).is_some() {}
+        assert_eq!(t.rewards("2026-12-18"), vec!["games", "habits"]);
+        // Hub nedostupný: odznak drží podle data, ne podle stáří odpovědi
+        *hub.answer.borrow_mut() = Err(ApiError::Network("x".into()));
+        let _ = t.poll(&hub, 100 + CHECK_EVERY);
+        assert_eq!(t.rewards("2026-12-18"), vec!["games", "habits"]);
+        // Hub odměnu přestal posílat (nový týden bez úspěchu) → pryč
+        *hub.answer.borrow_mut() = Ok(EventsResponse {
+            date: "2026-12-21".into(),
+            events: vec![],
+        });
+        t.poll(&hub, 100 + CHECK_EVERY + RETRY_AFTER_ERROR).unwrap();
+        assert!(t.rewards("2026-12-18").is_empty());
+        let e: HubEvent = serde_json::from_str(
+            r#"{"id":"reward:games:2026-W50","text":"x","reward":{"kind":"games","until":"2026-12-20"}}"#,
+        )
+        .unwrap();
+        assert_eq!(e.reward.unwrap().kind, "games");
     }
 }

@@ -422,6 +422,38 @@ def test_production_validation(setup, tmp_path):
     for bad in ({"BACKUP_ENABLED": "false"}, {"OFFSITE_ALLOW_LOCAL_REPOSITORY": "true"}, {"OFFSITE_RESTIC_PATH": "x"}):
         with pytest.raises(ValueError):
             validate_environment({**base, **setup["env"], **bad})
+    # MRK-217: Ubuntu – local runs come from the host's systemd backup timer, the in-app daily backup stays off
+    validate_environment({**base, **setup["env"], "BACKUP_ENABLED": "false", "LOCAL_BACKUP_EXTERNAL": "true"})
+    for bad in ({"BACKUP_ENABLED": "false", "LOCAL_BACKUP_EXTERNAL": "false"},
+                {"BACKUP_ENABLED": "false", "LOCAL_BACKUP_EXTERNAL": "true", "SCHEDULER_ENABLED": "false"}):
+        with pytest.raises(ValueError):
+            validate_environment({**base, **setup["env"], **bad})
+    validate_environment({**base, "BACKUP_ENABLED": "false", "LOCAL_BACKUP_EXTERNAL": "true"})   # off-site off: ignored
+
+
+def test_cli_inside_production_container_uses_process_environment(setup, tmp_path, monkeypatch, capsys):
+    """MRK-217: `docker exec standa-hub-backend python -m offsite_restic status` – no env file in the container."""
+    import bcrypt
+    prod = dict(APP_ENV="production", DATABASE_URL="postgresql+psycopg2://user:placeholder@localhost/standa_test",
+                PRODUCTION_DATABASE_NAME="standa_test", AUTH_PIN_HASH=bcrypt.hashpw(b"x", bcrypt.gensalt(rounds=4)).decode(),
+                FRONTEND_ORIGINS="http://localhost:3000", MEDIA_DIR=str(tmp_path / "m"), BACKUP_DIR=setup["env"]["BACKUP_DIR"],
+                GROQ_API_KEY="dummy", SCHEDULER_ENABLED="true", REMINDERS_CHECK_ENABLED="true",
+                DAILY_BRIEFING_ENABLED="false", WEEKLY_REVIEW_ENABLED="false", EXTERNAL_DELIVERY_ENABLED="false",
+                BACKUP_ENABLED="false", RUN_ALEMBIC_UPGRADE_AT_STARTUP="false", OFFSITE_BACKUP_ENABLED="false")
+    for key, value in prod.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(tmp_path)
+    assert off.main(["status"]) == 2                              # validated, off-site off → clear code, no traceback
+    assert "disabled" in capsys.readouterr().out
+    monkeypatch.setenv("OFFSITE_BACKUP_ENABLED", "true")         # on, but no LOCAL_BACKUP_EXTERNAL → refused
+    for key, value in setup["env"].items():
+        monkeypatch.setenv(key, value)
+    assert off.main(["status"]) == 2
+    out = capsys.readouterr().out
+    assert "production environment invalid" in out and "canary" not in out
+    monkeypatch.setenv("APP_ENV", "development")                 # outside the container the env file stays mandatory
+    with pytest.raises(SystemExit):
+        off.main(["status"])
 
 
 # ---------- optional real restic integration (local repository, no network) ----------
