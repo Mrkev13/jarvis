@@ -60,6 +60,7 @@ function LoginInner() {
   useEffect(() => {
     (async () => {
       try {
+        // eslint-disable-next-line no-restricted-syntax -- přihlášení: apiFetch na 401 přesměrovává na /login (MRK-223)
         const r = await fetch(`${BASE}/auth/session/validate`, { credentials: "include", cache: "no-store" });
         if (r.ok) {
           const b = await r.json();
@@ -77,6 +78,7 @@ function LoginInner() {
     setErr("");
     setLoading(true);
     try {
+      // eslint-disable-next-line no-restricted-syntax -- přihlášení: apiFetch na 401 přesměrovává na /login (MRK-223)
       const r = await fetch(`${BASE}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

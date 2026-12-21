@@ -60,17 +60,6 @@ def test_env_reads_belong_to_env_config():
     assert py(src, "backend/scripts/check.py")["env-outside-config"] == 0
 
 
-def test_raw_fetch_ignores_comments_methods_and_api_module():
-    src = (
-        "// fetch(old) v komentáři\n"
-        "const r = await fetch(url);\n"
-        "const q = client.fetch(x); prefetch(y);\n"
-        "/**\n * fetch(docs)\n */\n"
-    )
-    assert arch.check_frontend("frontend/app/x/page.tsx", src)["raw-fetch"] == 1
-    assert arch.check_frontend("frontend/lib/api.ts", src)["raw-fetch"] == 0
-
-
 def _state(rules=None, sizes=None):
     base = {name: {} for name in arch.RULES}
     for rule, items in (rules or {}).items():
@@ -115,40 +104,28 @@ def test_collect_reads_a_fake_tree(tmp_path):
     (tmp_path / "backend" / "svc.py").write_text("from datetime import date\nx = date.today()\n" + "\n" * 700, encoding="utf-8")
     (tmp_path / "backend" / "tests" / "test_x.py").write_text("from datetime import date\ndate.today()\n", encoding="utf-8")
     (tmp_path / "frontend" / "app").mkdir(parents=True)
-    (tmp_path / "frontend" / "app" / "page.tsx").write_text("fetch('/x')\n", encoding="utf-8")
+    (tmp_path / "frontend" / "app" / "page.tsx").write_text("\n" * 650, encoding="utf-8")
     rules, sizes = arch.collect(tmp_path)
     assert rules["naive-time"] == {"backend/svc.py": 1}
-    assert rules["raw-fetch"] == {"frontend/app/page.tsx": 1}
-    assert set(sizes) == {"backend/svc.py"}
+    assert set(sizes) == {"backend/svc.py", "frontend/app/page.tsx"}
     assert isinstance(arch.check_python("backend/broken.py", "def (", MODULES), Counter)
 
 
-def test_raw_fetch_ignores_strings_and_inline_comments_but_not_template_expressions():
-    """Codex review #238: text a komentáře nejsou volání; výraz uvnitř ${…} ano."""
-    src = (
-        'export const help = "fetch(url)";\n'
-        "const v = 1; // fetch(url) moved to apiFetch\n"
-        "const s = 'it\\'s fetch(x)';\n"
-        "const t = `doc fetch(no) ${await fetch(yes)} ${`inner fetch(no) ${fetch(deep)}`}`;\n"
-        "/* fetch(block)\n fetch(block) */ const r = await fetch(real);\n"
-    )
-    assert arch.check_frontend("frontend/lib/help.ts", src)["raw-fetch"] == 3
-    assert arch.check_frontend("frontend/proxy.ts", "await fetch(u)")["raw-fetch"] == 0
-
-
 def test_frontend_scan_includes_domain_modules_and_skips_builds(tmp_path):
-    """Codex review #238: doménové UI ve frontend/modules patří do kontroly."""
+    """Codex review #238: doménové UI ve frontend/modules patří do kontroly velikosti."""
     fe = tmp_path / "frontend"
-    for rel_path, text in {
-        "modules/finance/example.ts": "export const load = () => fetch('/finance')\n",
-        "modules/finance/big.tsx": "\n" * 700,
-        "modules/finance/example.test.ts": "fetch('/x')\n",
-        "node_modules/pkg/index.ts": "fetch('/x')\n",
-        ".next/server/page.ts": "fetch('/x')\n",
-        "next-env.d.ts": "fetch('/x')\n",
-    }.items():
+    big = "\n" * 700
+    for rel_path in ("modules/finance/big.tsx", "modules/finance/big.test.ts", "node_modules/pkg/index.ts",
+                     ".next/server/page.ts", "next-env.d.ts", "scripts/check.ts"):
         (fe / rel_path).parent.mkdir(parents=True, exist_ok=True)
-        (fe / rel_path).write_text(text, encoding="utf-8")
-    rules, sizes = arch.collect(tmp_path)
-    assert rules["raw-fetch"] == {"frontend/modules/finance/example.ts": 1}
+        (fe / rel_path).write_text(big, encoding="utf-8")
+    _, sizes = arch.collect(tmp_path)
     assert set(sizes) == {"frontend/modules/finance/big.tsx"}
+    assert "raw-fetch" not in arch.RULES, "přímý fetch hlídá ESLint (frontend/eslint.config.mjs)"
+
+
+def test_eslint_guards_raw_fetch_in_frontend():
+    """Codex review #238: P6 pro TS/TSX (včetně JSX) hlídá ESLint, který zdroják opravdu parsuje."""
+    config = (ROOT / "frontend" / "eslint.config.mjs").read_text(encoding="utf-8")
+    assert "callee.name='fetch'" in config and "no-restricted-syntax" in config
+    assert '"lib/api.ts", "proxy.ts"' in config

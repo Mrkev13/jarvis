@@ -15,6 +15,7 @@ const listeners = new Set<() => void>();
 function load() {
   if (started) return;
   started = true;
+  // eslint-disable-next-line no-restricted-syntax -- statický manifest z frontendu, ne backend API (MRK-223)
   fetch(MANIFEST_URL, { cache: "no-cache" })
     .then((res) => (res.ok ? res.json() : null))
     .then((raw) => parseManifest(raw))

@@ -9,6 +9,9 @@ Hlídá jen to, co jde spolehlivě změřit bez spuštění aplikace. Současný
 - `--update` baseline jen snižuje; nový dluh se do ní nikdy nezapíše sám – výjimku je třeba přidat
   ručně a zdůvodnit v PR.
 
+Přímý `fetch()` ve frontendu (P6) hlídá ESLint (`frontend/eslint.config.mjs`, `no-restricted-syntax`), protože
+TS/TSX včetně JSX parsuje správně; tady se frontend prochází jen kvůli velikosti souborů.
+
 Použití (z kořene repa, jen standardní knihovna):
     python3 scripts/arch_check.py            # kontrola (CI)
     python3 scripts/arch_check.py --report   # přehled dluhu podle pravidel (audit)
@@ -19,7 +22,6 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -35,15 +37,12 @@ RULES = {
     "private-import": "P4: import privátního jména (_x) z jiného modulu aplikace – zveřejni ho",
     "http-in-service": "P4: HTTPException mimo routy – doménový kód hází vlastní výjimky",
     "env-outside-config": "P6: os.environ / os.getenv mimo env_config.py / llm_config.py",
-    "raw-fetch": "P6: přímý fetch() ve frontendu mimo lib/api.ts (apiFetch)",
 }
 SIZE_RULE = "file-size"
 SIZE_HELP = f"P16: soubor nad {SIZE_LIMIT} řádků nesmí růst – přesuň dotčenou část do vlastního modulu"
 
 TIME_OK = {"backend/time_utils.py"}
 ENV_OK = {"backend/env_config.py", "backend/llm_config.py"}
-# proxy.ts běží na serveru Next (ověření session před stránkou) – apiFetch je klientský a na 401 přesměrovává.
-FETCH_OK = {"frontend/lib/api.ts", "frontend/proxy.ts"}
 FRONTEND_SKIP_DIRS = {"node_modules", ".next", "out", "scripts"}
 
 
@@ -147,82 +146,6 @@ def check_python(path: str, source: str, modules: set[str]) -> Counter:
     return found
 
 
-_FETCH = re.compile(r"(?<![\w.$])fetch\s*\(")
-
-
-def strip_js(source: str) -> str:
-    """Zdroják bez komentářů a textu řetězců; výrazy uvnitř `${…}` v template literal zůstanou.
-
-    Regex literály se nerozpoznávají (`/fetch(/` by se započítal) – ve frontendu se nevyskytují; případná
-    výjimka jde do baseline se zdůvodněním.
-    """
-    out: list[str] = []
-    i, n = 0, len(source)
-    stack: list[int] = []  # hloubka závorek ve výrazech ${…} vnořených template literals
-    in_template = False
-    while i < n:
-        c = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-        if in_template:
-            if c == "\\":
-                i += 2
-            elif c == "`":
-                in_template = False
-                out.append(" ")
-                i += 1
-            elif c == "$" and nxt == "{":
-                stack.append(0)
-                in_template = False
-                out.append(" ")
-                i += 2
-            else:
-                out.append("\n" if c == "\n" else " ")
-                i += 1
-            continue
-        if c == "/" and nxt == "/":
-            while i < n and source[i] != "\n":
-                i += 1
-        elif c == "/" and nxt == "*":
-            end = source.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            out.append("\n" * source.count("\n", i, end))
-            i = end
-        elif c in ("'", '"'):
-            i += 1
-            while i < n and source[i] != c and source[i] != "\n":
-                i += 2 if source[i] == "\\" else 1
-            out.append(" ")
-            i += 1
-        elif c == "`":
-            in_template = True
-            out.append(" ")
-            i += 1
-        elif c == "{" and stack:
-            stack[-1] += 1
-            out.append(c)
-            i += 1
-        elif c == "}" and stack:
-            if stack[-1] == 0:
-                stack.pop()
-                in_template = True
-                out.append(" ")
-            else:
-                stack[-1] -= 1
-                out.append(c)
-            i += 1
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
-
-
-def check_frontend(path: str, source: str) -> Counter:
-    found: Counter = Counter()
-    if path not in FETCH_OK:
-        found["raw-fetch"] = len(_FETCH.findall(strip_js(source)))
-    return found
-
-
 def collect(root: Path = ROOT) -> tuple[dict[str, dict[str, int]], dict[str, int]]:
     """Aktuální stav: {pravidlo: {soubor: počet}} a {soubor: řádků} pro soubory nad limitem."""
     modules = project_modules(root)
@@ -244,7 +167,6 @@ def collect(root: Path = ROOT) -> tuple[dict[str, dict[str, int]], dict[str, int
     for p in frontend_files(root):
         text = p.read_text(encoding="utf-8")
         path = p.relative_to(root).as_posix()
-        add(path, check_frontend(path, text))
         lines = text.count("\n")
         if lines > SIZE_LIMIT:
             sizes[path] = lines

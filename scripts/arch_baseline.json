@@ -40,10 +40,6 @@
       "backend/offsite_restic.py": 8,
       "backend/production.py": 10,
       "backend/weekly_review_service.py": 2
-    },
-    "raw-fetch": {
-      "frontend/app/login/page.tsx": 2,
-      "frontend/hooks/useGameAssets.ts": 1
     }
   },
   "file-size": {

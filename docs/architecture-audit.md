@@ -8,7 +8,8 @@ a 22 modulů s vlastním `APIRouter`.
 
 ### Automatická kontrola (systém)
 
-Měřitelné principy hlídá `scripts/arch_check.py` (CI job `Architecture principles (ratchet)`). Současný dluh je
+Měřitelné principy hlídá `scripts/arch_check.py` (CI job `Architecture principles (ratchet)`); přímý `fetch()` ve
+frontendu hlídá ESLint, který TS/TSX včetně JSX parsuje. Současný dluh je
 v `scripts/arch_baseline.json` a **smí jen klesat**: nové porušení shodí CI a splacený dluh se musí z baseline
 odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: `python3 scripts/arch_check.py --report`.
 
@@ -18,7 +19,7 @@ odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: 
 | `private-import` – `from modul import _x` mezi moduly aplikace | P4 | 18 v 8 souborech (vč. L13) | MRK-221 |
 | `http-in-service` – `HTTPException` mimo routy | P4 | 8 ve 2 souborech (`ai.py` 7, `upload_limits`) | MRK-222 |
 | `env-outside-config` – `os.environ` / `os.getenv` mimo `env_config` | P6 | 43 v 15 souborech (vč. L12 `DATABASE_URL`) | MRK-223 |
-| `raw-fetch` – `fetch()` mimo `lib/api.ts` | P6 | 3 ve 2 souborech (login, herní assety) | MRK-223 |
+| `fetch()` mimo `lib/api.ts` – hlídá ESLint (`no-restricted-syntax` v `frontend/eslint.config.mjs`) | P6 | 3 zdůvodněné výjimky (`eslint-disable-next-line`: login 2×, herní manifest) | MRK-223 |
 | `file-size` – soubor nad 600 řádků nesmí růst | P16 | 19 souborů; největší `main.py` 3152, `roam.rs` 2645, `desktop main.rs` 1436, `tools.py` 1338 | MRK-224, MRK-225, MRK-226 |
 
 ### Principy, které kód neověří (ruční audit)
