@@ -36,6 +36,9 @@ merge A5 ani release v0.2.0; zápis i čtení zůstávají bezpečné.
 
 # Technický dluh z auditu Roadmap 3.5
 
+> Od MRK-219 je aktuální dluh v `docs/architecture-audit.md` (audit 2026-12) a měřitelná část v
+> `scripts/arch_baseline.json`; otevřené body níže splácí MRK-220 až MRK-226.
+
 Podrobnosti a klasifikace: `docs/architecture-audit.md` (L1–L12, R1–R10). Krátký seznam k naplánování:
 
 ## Backend (LATER)

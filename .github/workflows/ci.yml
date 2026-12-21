@@ -12,6 +12,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  architecture:
+    # MRK-219: principy P4/P6/P12/P16 (docs/architecture-principles.md). Dluh v scripts/arch_baseline.json
+    # smí jen klesat – nové porušení i nesnížená baseline po opravě shodí tenhle job.
+    name: Architecture principles (ratchet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check principles against the baseline
+        run: python scripts/arch_check.py
+
   backend:
     name: Backend tests and pyflakes
     runs-on: ubuntu-latest

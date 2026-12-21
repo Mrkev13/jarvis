@@ -43,7 +43,12 @@ export DATABASE_URL='sqlite+pysqlite:///:memory:' GROQ_API_KEY=ci-placeholder-no
   DAILY_BRIEFING_ENABLED=false WEEKLY_REVIEW_ENABLED=false EXTERNAL_DELIVERY_ENABLED=false
 "$PY" -m pyflakes backend/*.py backend/scripts/*.py backend/modules/*.py backend/modules/*/*.py
 "$PY" -m pytest backend/tests --disable-socket --allow-unix-socket -x -q
+python3 scripts/arch_check.py   # principy P4/P6/P12/P16 – dluh smí jen klesat (MRK-219)
 ```
+
+- Principy: `scripts/arch_check.py` porovná kód s `scripts/arch_baseline.json` (současný dluh). Nové porušení =
+  oprav kód; splacený dluh = `python3 scripts/arch_check.py --update` a commitni baseline. Výjimku přidej do baseline
+  jen ručně se zdůvodněním v PR. Přehled dluhu: `--report`, audit: [docs/architecture-audit.md](docs/architecture-audit.md).
 
 Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm run build`
 
