@@ -18,18 +18,21 @@ from dataclasses import asdict, dataclass, field
 BACKEND_ENV = ("DATABASE_URL='sqlite+pysqlite:///:memory:' GROQ_API_KEY=ci-placeholder-not-a-secret "
                "GROQ_BASE_URL=http://127.0.0.1:9 SCHEDULER_ENABLED=false REMINDERS_CHECK_ENABLED=false "
                "DAILY_BRIEFING_ENABLED=false WEEKLY_REVIEW_ENABLED=false EXTERNAL_DELIVERY_ENABLED=false")
+ARCH = "python3 scripts/arch_check.py   # principy P4/P6/P12/P16 – dluh smí jen klesat (MRK-219)"
 CHECKS = {
     "backend": [
+        ARCH,
         "$PY -m pyflakes backend/*.py backend/scripts/*.py backend/modules/*.py backend/modules/*/*.py",
         f"env {BACKEND_ENV} $PY -m pytest backend/tests --disable-socket --allow-unix-socket -x -q",
     ],
-    "frontend": ["cd frontend && npm run lint && npx tsc --noEmit && npm test && npm run build"],
+    "frontend": [ARCH, "cd frontend && npm run lint && npx tsc --noEmit && npm test && npm run build"],
     "ui": ["frontend/scripts/ui-check-run.sh ui --no-build   # after the frontend build; screenshots → .ui-check/"],
     "migration": [
         "TEST_POSTGRES_URL=postgresql+psycopg2://…/<db with 'test' in its name> "
         "$PY -m pytest backend/tests/test_migration_postgres.py backend/tests/test_alembic_migration.py -q",
     ],
     "desktop": [
+        ARCH,
         "cd desktop && cargo fmt --all --check && cargo clippy -p agent-core --all-targets --locked -- -D warnings",
         "cd desktop && cargo test -p agent-core --locked && cargo clippy -p jarvis-agent --locked -- -D warnings",
         "cd desktop && node --test scripts/release-manifest.test.mjs && node --test scripts/dragon/dragon.test.mjs",
@@ -91,7 +94,7 @@ def plan(paths: list[str], added: set[str] | None = None) -> Plan:
     p.deploy_base = any(f.startswith("deploy/") for f in paths)
     order = ["backend", "migration", "frontend", "ui", "desktop", "deploy"]
     p.groups = [g for g in order if g in groups]
-    p.commands = [c for g in p.groups for c in CHECKS[g]]
+    p.commands = list(dict.fromkeys(c for g in p.groups for c in CHECKS[g]))
     p.critical = [label for label, rx in CRITICAL if any(rx.search(f) for f in paths)]
     p.manual_merge = bool(p.critical)
     if p.migrations:
