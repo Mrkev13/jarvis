@@ -117,6 +117,31 @@ export function draftPayload(d: TimetableDraft, todayIso: string) {
   };
 }
 
+/** MRK-229: výběr hodin pro hromadnou změnu platnosti – „attendance“ = cvičení, semináře a laborky (bez přednášek). */
+export type BulkKind = "attendance" | "all" | TimetableKind;
+export const BULK_KIND_OPTIONS: { value: BulkKind; label: string }[] = [
+  { value: "attendance", label: "Cvičení, semináře a laborky" },
+  { value: "exercise", label: "Jen cvičení" },
+  { value: "seminar", label: "Jen semináře" },
+  { value: "lab", label: "Jen laborky" },
+  { value: "lecture", label: "Jen přednášky" },
+  { value: "all", label: "Všechny hodiny" },
+];
+
+export function bulkTargets(entries: TimetableEntry[], kind: BulkKind, subjectId: string): TimetableEntry[] {
+  return entries.filter((e) => {
+    if (subjectId && String(e.subject_id) !== subjectId) return false;
+    if (kind === "all") return true;
+    if (kind === "attendance") return e.kind === "exercise" || e.kind === "seminar" || e.kind === "lab";
+    return e.kind === kind;
+  });
+}
+
+/** Hodiny, kterým by nové „Platí do“ nenechalo žádný výskyt (začínají až po něm) – backend by změnu odmítl celou. */
+export function bulkConflicts(targets: TimetableEntry[], validUntil: string): TimetableEntry[] {
+  return validUntil ? targets.filter((e) => e.valid_from > validUntil) : [];
+}
+
 /** Rozvrh po dnech: jen dny, kdy něco je; v rámci dne podle začátku. */
 export function byWeekday(entries: TimetableEntry[]): { weekday: number; label: string; entries: TimetableEntry[] }[] {
   const out: { weekday: number; label: string; entries: TimetableEntry[] }[] = [];

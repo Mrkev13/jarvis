@@ -160,21 +160,16 @@ class BackupTestCase(unittest.TestCase):
         self.db.add(existing_log)
         self.db.commit()
 
-        with patch.object(backup_service, "SessionLocal", self.TestSession), \
-             patch.object(backup_service, "datetime") as mock_dt:
-            mock_dt.utcnow.return_value = datetime(now.year, now.month, now.day, 4, 0, 0)
-            mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw)
-            result1 = backup_service.should_run_backup_daily(hour_of_day=3)
+        at_four = datetime(now.year, now.month, now.day, 4, 0, 0)  # MRK-220: čas předaný parametrem, ne mock datetime
+        with patch.object(backup_service, "SessionLocal", self.TestSession):
+            result1 = backup_service.should_run_backup_daily(hour_of_day=3, now_utc=at_four)
             self.assertFalse(result1, "should_run_backup_daily should be False when already ran today")
 
         self.db.delete(existing_log)
         self.db.commit()
 
-        with patch.object(backup_service, "SessionLocal", self.TestSession), \
-             patch.object(backup_service, "datetime") as mock_dt:
-            mock_dt.utcnow.return_value = datetime(now.year, now.month, now.day, 4, 0, 0)
-            mock_dt.side_effect = lambda *args, **kw: datetime(*args, **kw)
-            result2 = backup_service.should_run_backup_daily(hour_of_day=3)
+        with patch.object(backup_service, "SessionLocal", self.TestSession):
+            result2 = backup_service.should_run_backup_daily(hour_of_day=3, now_utc=at_four)
             self.assertTrue(result2, "should_run_backup_daily should be True when not ran today")
 
     def test_04_backup_hour_is_prague_local_time(self):
