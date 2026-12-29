@@ -100,6 +100,12 @@ def timetable_create(body: dict = Body(...)):
     return _run(lambda db: timetable.create_entry(db, body))
 
 
+@router.post('/timetable/validity')
+def timetable_validity(body: dict = Body(...)):
+    """MRK-229: {entry_ids, valid_until, valid_from?} – nová platnost víc hodin najednou (všechno, nebo nic)."""
+    return _run(lambda db: timetable.set_validity(db, body))
+
+
 @router.put('/timetable/{entry_id}')
 def timetable_update(entry_id: int, body: dict = Body(...)):
     return _run(lambda db: timetable.update_entry(db, entry_id, body))
