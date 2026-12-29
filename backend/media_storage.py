@@ -8,15 +8,14 @@
 """
 from __future__ import annotations
 
-import os
 import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from env_config import env_int
+from env_config import env_int, media_dir
 
-MEDIA_DIR = os.environ.get("MEDIA_DIR", "./media")
+MEDIA_DIR = media_dir()
 MAX_BYTES = min(env_int("WOT_SCREENSHOT_MAX_MB", 10, minimum=1), 50) * 1024 * 1024
 
 # typ → (přípona uloženého souboru, povolené přípony původního názvu)

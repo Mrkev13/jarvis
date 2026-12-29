@@ -1,6 +1,5 @@
 import json
 import zlib
-import os
 import time
 import types
 from datetime import datetime, timedelta
@@ -19,6 +18,7 @@ from time_utils import now_local
 from text_utils import WEEKDAYS_CZ, ai_action_label, ai_action_summary
 from context_service import CurrentContext, build_current_context
 from llm_budget import estimate_fixed_overhead, estimate_tool_schema_tokens
+from env_config import env_str
 from llm_config import LLM_SETTINGS
 from ai_metrics import record as record_ai_metric
 from jarvis_chat_style import chat_style_block
@@ -46,7 +46,7 @@ load_dotenv()
 
 client = OpenAI(
     # Groq klíč: GROQ_API_KEY, jinak OPENAI_API_KEY (dosavadní chování – SDK fallback, nyní explicitně).
-    api_key=os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY"),
+    api_key=env_str("GROQ_API_KEY") or env_str("OPENAI_API_KEY") or None,
     base_url=LLM_SETTINGS.groq_base_url,
     max_retries=LLM_SETTINGS.sdk_max_retries,
 )

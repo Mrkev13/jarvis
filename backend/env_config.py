@@ -55,6 +55,27 @@ def env_flag(name: str, default: bool) -> tuple[bool, bool]:
     return parse_flag(os.environ.get(name), default)
 
 
+# MRK-223: jediný default adresy DB pro nástroje, které běží i bez nastavené DB (zálohy, Alembic). Aplikace sama
+# (`database.py`) default nemá – bez DATABASE_URL odmítne start.
+DEFAULT_DATABASE_URL = "sqlite+pysqlite:///./standa-hub.db"
+DEFAULT_MEDIA_DIR = "./media"
+
+
+def database_url(default: str = DEFAULT_DATABASE_URL) -> str:
+    return env_str("DATABASE_URL", default)
+
+
+def media_dir() -> str:
+    """Kořen médií (MEDIA_DIR) – stejný výklad pro WoT screenshoty, studijní materiály i zálohu."""
+    return env_str("MEDIA_DIR", DEFAULT_MEDIA_DIR)
+
+
+def process_env():
+    """Živé prostředí procesu jako mapa – jen pro místa, která ho celé předávají dál (subprocess, validace
+    produkce, přepínače modulů). Jednotlivé hodnoty se čtou přes `env_*` výše."""
+    return os.environ
+
+
 def env_ip_networks(name: str) -> tuple:
     """Čárkami oddělené IP adresy / CIDR (MRK-73). Prázdné = nic. Neplatná položka = ValueError (překlep nesmí
     potichu změnit, komu backend věří)."""
