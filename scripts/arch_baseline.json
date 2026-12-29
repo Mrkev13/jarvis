@@ -1,15 +1,7 @@
 {
   "_about": "MRK-219: současný architektonický dluh. Smí jen klesat – viz scripts/arch_check.py.",
   "rules": {
-    "naive-time": {
-      "backend/ai.py": 2,
-      "backend/backup_service.py": 4,
-      "backend/goal_history_service.py": 1,
-      "backend/main.py": 8,
-      "backend/notifications_service.py": 1,
-      "backend/planner_service.py": 1,
-      "backend/scheduler_service.py": 7
-    },
+    "naive-time": {},
     "private-import": {},
     "http-in-service": {
       "backend/ai.py": 7,

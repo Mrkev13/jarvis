@@ -341,6 +341,42 @@ def update_entry(db: Session, entry_id: int, data: dict) -> dict:
     return entry_dict(db, row, {v["subject"].id: v["subject"].name})
 
 
+def set_validity(db: Session, data: dict) -> dict:
+    """MRK-229: nové „Platí do“ (volitelně i „Platí od“) pro víc hodin najednou – např. cvičení končí v prosinci,
+    přednášky až v lednu. Všechno, nebo nic: jedna chybná hodina (v novém období by žádný výskyt neměla) zastaví celou
+    změnu a `_run` vrátí transakci. Každá změněná hodina = vlastní doménová událost (jako `update_entry`)."""
+    ids = data.get("entry_ids")
+    if (not isinstance(ids, list) or not ids or len(ids) > MAX_ENTRIES
+            or any(not isinstance(i, int) or isinstance(i, bool) for i in ids)):
+        raise TimetableError(400, "Vyber hodiny, kterým se má změnit platnost.")
+    valid_until = _day(data.get("valid_until"), "Platí do")
+    valid_from = _day(data["valid_from"], "Platí od") if data.get("valid_from") else None
+    changed: list[CalendarEvent] = []
+    for entry_id in dict.fromkeys(ids):
+        row = _get(db, entry_id)
+        current = entry_dict(db, row)
+        body = {"subject_id": current["subject_id"], "kind": current["kind"], "weekday": current["weekday"],
+                "start": current["start"], "end": current["end"], "room": current["room"], "every": current["every"],
+                "week_anchor": current["week_anchor"], "valid_from": (valid_from or date.fromisoformat(
+                    current["valid_from"])).isoformat(), "valid_until": valid_until.isoformat()}
+        try:
+            v = _validated(db, body)
+        except TimetableError as error:
+            raise TimetableError(400, f"{_label(row)}: {error.message}") from None
+        before = row.rrule, row.starts_at
+        _apply(row, v)
+        if (row.rrule, row.starts_at) == before:
+            continue
+        dropped = _drop_orphan_overrides(db, row)
+        row.sequence = (row.sequence or 0) + 1
+        row.updated_at = now_utc()
+        db.flush()
+        _fact(db, row, "updated", "update", f"Rozvrh: platnost do {valid_until.day}. {valid_until.month}. – {_label(row)}",
+              {"exceptions_removed": dropped} if dropped else None)
+        changed.append(row)
+    return {"updated": len(changed), **list_entries(db)}
+
+
 def _drop_orphan_overrides(db: Session, row: CalendarEvent) -> int:
     """Smaže výjimky, jejichž původní výskyt už do série nepatří (jiný den / čas, zkrácená platnost) – jinak by
     přesunutá hodina zůstala v Kalendáři a v rozvrhu by nešla spravovat. Výjimky platných výskytů zůstanou."""

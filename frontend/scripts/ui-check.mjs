@@ -4353,6 +4353,18 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     await exc.getByLabel("Do", { exact: true }).fill("17:30");
     await exc.getByRole("button", { name: "Přesunout hodinu" }).click();
     check("rozvrh: přesun jedné hodiny", await eventually(async () => (await tt.locator('[data-timetable-entry="2"]').innerText()).includes("9. 12. → 10. 12. 16:00"), 4000));
+    // MRK-229: konec výuky hromadně – cvičení do 18. 12., přednáška zůstane do 31. 1.
+    const val = tt.locator("[data-timetable-validity]");
+    check("rozvrh: u hodiny je vidět konec platnosti", (await tt.locator('[data-timetable-entry="1"]').innerText()).includes("do 31. 1."));
+    check("rozvrh konec výuky: výchozí výběr bez přednášek", (await val.locator("[data-timetable-validity-count]").innerText()).includes("Vybráno hodin: 1"));
+    await val.getByRole("button", { name: "Nastavit konec" }).click();
+    check("rozvrh konec výuky: bez data = chyba", await eventually(async () => (await val.innerText()).includes("Vyber, do kdy hodiny platí"), 2000));
+    await val.getByLabel("Platí do").fill("2026-12-18");
+    await val.getByRole("button", { name: "Nastavit konec" }).click();
+    check("rozvrh konec výuky: cvičení končí 18. 12.", await eventually(async () => (await tt.locator('[data-timetable-entry="2"]').innerText()).includes("do 18. 12."), 4000));
+    check("rozvrh konec výuky: přednáška beze změny", (await tt.locator('[data-timetable-entry="1"]').innerText()).includes("do 31. 1."));
+    check("rozvrh konec výuky: potvrzení", (await tt.innerText()).includes("Platnost změněna u 1 hodiny"));
+    await val.screenshot({ path: `${OUT}school-timetable-validity.png` });
     await tt.getByRole("button", { name: /^Upravit: .* Pondělí 09:00/ }).click();
     await form.getByLabel("Místnost").fill("S7");
     await form.getByRole("button", { name: "Uložit změnu" }).click();

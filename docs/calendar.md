@@ -316,7 +316,15 @@ No own model and **no migration** (`backend/modules/calendar/timetable.py`):
 - REST (module-gated like the rest of `/calendar`): `GET/POST /calendar/timetable`, `PUT/DELETE /calendar/timetable/{id}`,
   `POST /calendar/timetable/{id}/exceptions` (`{date, action: cancel|move, new_date?, start?, end?}`),
   `DELETE /calendar/timetable/{id}/exceptions/{YYYY-MM-DD}`. Validation errors are 400 with a Czech `detail`.
-- Tests: `backend/tests/test_calendar_timetable.py`, `frontend/modules/school/timetableLib.test.mjs`, ui-check section 40.
+- **End of teaching in bulk (MRK-229)**: `POST /calendar/timetable/validity` `{entry_ids, valid_until, valid_from?}` sets
+  a new validity for several lessons at once (e.g. exercises end in December, lectures run until the end of January).
+  All or nothing: if any lesson would have no occurrence in the new range, the whole change is rejected (400, the
+  lesson is named). Each changed lesson gets its own `calendar.event.updated` event with an Activity projection,
+  unchanged ones are skipped, exceptions outside the new range are dropped. After the end there are no occurrences in
+  Calendar / Today and no attendance prompt (MRK-149). UI: card „Konec výuky“ under the timetable (default selection =
+  exercises, seminars and labs); every lesson shows „do D. M.“.
+- Tests: `backend/tests/test_calendar_timetable.py`, `backend/tests/test_timetable_validity.py`,
+  `frontend/modules/school/timetableLib.test.mjs`, ui-check section 40.
 
 ## Framework and UI
 

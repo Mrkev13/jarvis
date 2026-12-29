@@ -12,7 +12,7 @@ from goal_history_service import compute_goal_progress_and_value, compute_goal_s
 import memory_service
 from models import Assignment, Exam, Goal, Memory, PlannerRecommendationHistory
 from text_utils import days_left_cz, format_date_cz, format_hours_cz, memory_count_cz
-from time_utils import today_local
+from time_utils import today_local, utc_now
 from statuses import ASSIGNMENT_DONE_STATUSES, EXAM_OPEN_STATUSES, GOAL_INACTIVE_STATUSES
 
 
@@ -27,7 +27,7 @@ class PlannerActionCandidate:
 
 
 def _now() -> datetime:
-    return datetime.utcnow()
+    return utc_now()
 
 
 def _stagnation_threshold_days(priority: str) -> int:
