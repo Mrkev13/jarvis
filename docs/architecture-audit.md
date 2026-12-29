@@ -16,7 +16,7 @@ odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: 
 | Pravidlo | Princip | Stav 2026-12 | Splácí |
 |---|---|---|---|
 | `naive-time` – `datetime.now()` / `utcnow()` / `date.today()` bez zóny | P12 | 24 v 7 souborech (main 8, scheduler 7, backup 4) | MRK-220 |
-| `private-import` – `from modul import _x` mezi moduly aplikace | P4 | 18 v 8 souborech (vč. L13) | MRK-221 |
+| `private-import` – `from modul import _x` mezi moduly aplikace | P4 | ~~18 v 8 souborech (vč. L13)~~ 0 – splaceno | MRK-221 |
 | `http-in-service` – `HTTPException` mimo routy | P4 | 8 ve 2 souborech (`ai.py` 7, `upload_limits`) | MRK-222 |
 | `env-outside-config` – `os.environ` / `os.getenv` mimo `env_config` | P6 | 43 v 15 souborech (vč. L12 `DATABASE_URL`) | MRK-223 |
 | `fetch()` mimo `lib/api.ts` – hlídá ESLint (`no-restricted-syntax` v `frontend/eslint.config.mjs`) | P6 | 3 zdůvodněné výjimky (`eslint-disable-next-line`: login 2×, herní manifest) | MRK-223 |
@@ -27,7 +27,7 @@ odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: 
 | Princip | Stav | Poznámka |
 |---|---|---|
 | P1 KISS, P2 YAGNI | ✅ | Scheduler zůstal u malých funkcí, Proactive Engine (MRK-170) má jedno pravidlo = jedna funkce. |
-| P3 DRY | ⚠️ | Stavové literály v `finance_integrations`, `work_integrations`, `wot_integrations` (dřív L14 v `main.py`) → MRK-221. |
+| P3 DRY | ✅ | Stavové literály v `finance_integrations`, `work_integrations`, `wot_integrations` (a `wot_service`) přešly na `statuses.py` (`is_goal_inactive`, `is_grind_closed`, `GRIND_*`) – MRK-221. |
 | P5 Separation of concerns | ⚠️ | Doménová logika v handlerech `main.py` (dashboard, `/chat`, `/work/session`) – L1 → MRK-224. |
 | P7 Deterministicky před AI, P8 AI není databáze | ✅ | Snapshoty, planner, finance mimo AI (MRK-60, `finance_ai_policy.py`). |
 | P9 Bezpečné zápisy | ✅ | Všechny AI zápisy přes pending action; `tools.py` zápisy duplikují REST (L7) → MRK-225. |
@@ -152,7 +152,7 @@ alembic: 12 revisions (0001–0012), additive since 0007
 | L10 | Unused endpoints `GET /ai/confirm/{id}`, `POST /ai/execute` | LATER (delete) | low | remove after confirming no external client |
 | L11 | `classify_areas` matches "test" as school (follow-up #1) | LATER | low | heuristic tuning + test |
 | L12 | `DATABASE_URL` default differs (database.py none vs backup/alembic sqlite) | LATER | low | one default in env_config |
-| L13 | Two older private cross-module imports remain: `main.py` ← `ai._get_pending_action` / `ai._check_pending_expired`; `reminder_actions.py` ← `mutation_service._find_targets` / `_snapshot` | LATER | low | public names when L2 / reminders are touched |
+| L13 | ~~Two older private cross-module imports~~ – done in MRK-221: all cross-module private imports now use public names (`get_pending_action`, `check_pending_expired`, `find_targets`, `entity_snapshot`, …) | DONE | – | – |
 | L14 | Hard-coded status literals in `main.py`: goal lists `("completed", "cancelled", "paused")` (~l. 2057, 2107, duplicate `GOAL_INACTIVE_STATUSES`) and WoT grind `("completed", "done", "cancelled")` (~l. 2205) | LATER | low | use `statuses.py` (consistency follow-up) |
 | D1 | Single `ZoneInfo` in `time_utils`, tool registry/router, mutation plan/stale/undo design, delivery layering, structured_llm core | LEAVE | – | coherent, well tested |
 | D2 | Scheduler boilerplate (4 small jobs) | LEAVE | – | no job framework (YAGNI) |

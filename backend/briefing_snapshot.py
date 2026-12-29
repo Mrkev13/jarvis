@@ -50,8 +50,8 @@ _WEEKDAYS = WEEKDAYS_CZ_SHORT
 _PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
 
 # Technický audit bez hodnoty pro člověka (sekce „změny"): automatické vedlejší zápisy a provoz.
-_NOISE_AREAS = {"ai", "system", "auth", "backup", "scheduler", "maintenance", "migration"}
-_NOISE_ACTIONS = {"snapshot", "sync", "sync_to_finance", "error", "cleanup", "maintenance", "migration",
+NOISE_AREAS = {"ai", "system", "auth", "backup", "scheduler", "maintenance", "migration"}
+NOISE_ACTIONS = {"snapshot", "sync", "sync_to_finance", "error", "cleanup", "maintenance", "migration",
                   "migrate", "backup", "restore", "seed", "purge"}
 _NOISE_CONTEXTS = {"test", "unit_test", "tests", "cleanup", "maintenance", "migration", "system", "scheduler",
                    "verify", "verification", "seed"}
@@ -60,8 +60,8 @@ _NOISE_SUMMARY = re.compile(r"\[(?:test|verify|verification|e2e|qa)\]|__test|\bt
 
 def _is_noise(log: ActivityLog) -> bool:
     ctx = (log.user_context or "").strip().lower()
-    return ((log.area or "").lower() in _NOISE_AREAS
-            or (log.action_type or "").lower() in _NOISE_ACTIONS
+    return ((log.area or "").lower() in NOISE_AREAS
+            or (log.action_type or "").lower() in NOISE_ACTIONS
             or ctx in _NOISE_CONTEXTS or ctx.startswith("test")
             or bool(_NOISE_SUMMARY.search(log.summary or "")))
 

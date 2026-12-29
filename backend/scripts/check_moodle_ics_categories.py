@@ -28,11 +28,11 @@ def shape(value: str) -> str:
 
 def report(data: bytes, course_keys=None) -> list[str]:
     from icalendar import Calendar
-    from modules.calendar.parser import _course_ref
+    from modules.calendar.parser import parse_course_ref
 
     events = Calendar.from_ical(data).walk('VEVENT')
     with_prop = sum(1 for e in events if e.get('CATEGORIES') is not None)
-    refs = [_course_ref(e) for e in events]
+    refs = [parse_course_ref(e) for e in events]
     usable = [r for r in refs if r]
     distinct = {r.strip().casefold() for r in usable}  # matching ignores case and outer spaces
     lines = [f'Událostí: {len(events)}',

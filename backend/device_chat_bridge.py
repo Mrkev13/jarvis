@@ -149,7 +149,7 @@ def reject(db, action_id: str) -> dict:
     import ai
     from fastapi import HTTPException
 
-    ai._check_pending_expired(db)
+    ai.check_pending_expired(db)
     try:
         ai.reject_pending(db, str(action_id))
     except HTTPException as exc:

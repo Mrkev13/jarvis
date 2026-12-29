@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from domain_events import ActivityProjection, append_domain_event
 from models import Subject
 from modules.calendar.models import CalendarEvent, CalendarSource, now_utc
-from modules.calendar.occurrences import _instances
+from modules.calendar.occurrences import expand_instances
 from time_utils import APP_TZ, today_local
 
 SOURCE_KEY = "timetable"
@@ -117,7 +117,7 @@ def _next_dates(row: CalendarEvent, overrides: list[CalendarEvent], today: date)
     excepted = {o.recurrence_id for o in overrides}
     regular = []
     if hi > lo:  # konec platnosti omezuje jen pravidelné opakování …
-        found = _instances(row, lo.astimezone(timezone.utc), hi.astimezone(timezone.utc), 120)  # rok týdně = 53
+        found = expand_instances(row, lo.astimezone(timezone.utc), hi.astimezone(timezone.utc), 120)  # rok týdně = 53
         regular = sorted(v for k, v in found.items() if isinstance(v, datetime) and k not in excepted)
     # … přesunutá hodina platí v novém termínu, i když leží za koncem série (review #128)
     moved = [o.starts_at for o in overrides if o.status == "active" and o.starts_at >= lo]
@@ -127,7 +127,7 @@ def _next_dates(row: CalendarEvent, overrides: list[CalendarEvent], today: date)
 
 
 def _key(start_local: datetime) -> str:
-    """Klíč výskytu přesně jako `occurrences._instances` (UTC isoformat)."""
+    """Klíč výskytu přesně jako `occurrences.expand_instances` (UTC isoformat)."""
     return start_local.astimezone(timezone.utc).isoformat()
 
 
@@ -221,7 +221,7 @@ def attendance_lessons(db: Session, lo_dt: datetime, hi_dt: datetime) -> list[tu
         overrides = _overrides(db, row)
         excepted = {o.recurrence_id for o in overrides}
         span = row.ends_at - row.starts_at
-        found = _instances(row, lo_dt.astimezone(timezone.utc), hi_dt.astimezone(timezone.utc), 1000)
+        found = expand_instances(row, lo_dt.astimezone(timezone.utc), hi_dt.astimezone(timezone.utc), 1000)
         for key, value in found.items():
             if key not in excepted and isinstance(value, datetime) and lo_dt <= value < hi_dt:
                 begin = value.astimezone(timezone.utc)
@@ -349,7 +349,7 @@ def _drop_orphan_overrides(db: Session, row: CalendarEvent) -> int:
         return 0
     until = _until(row) or row.starts_at.astimezone(APP_TZ).date()
     hi = datetime.combine(until + timedelta(days=1), time.min, tzinfo=APP_TZ).astimezone(timezone.utc)
-    keys = set(_instances(row, row.starts_at, hi, 1000))
+    keys = set(expand_instances(row, row.starts_at, hi, 1000))
     dropped = [o for o in overrides if o.recurrence_id not in keys]
     for o in dropped:
         db.delete(o)
@@ -375,7 +375,7 @@ def delete_entry(db: Session, entry_id: int) -> None:
 def _instance(row: CalendarEvent, day: date) -> datetime:
     """Začátek výskytu dané hodiny v den `day`, nebo chyba (ten den hodina není)."""
     lo = datetime.combine(day, time.min, tzinfo=APP_TZ)
-    found = _instances(row, lo.astimezone(timezone.utc), (lo + timedelta(days=1)).astimezone(timezone.utc), 5)
+    found = expand_instances(row, lo.astimezone(timezone.utc), (lo + timedelta(days=1)).astimezone(timezone.utc), 5)
     if not found:
         raise TimetableError(404, "Ten den tahle hodina není.")
     value = next(iter(found.values()))

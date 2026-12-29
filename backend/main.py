@@ -34,7 +34,7 @@ import school_service
 import wot_replay_service
 
 
-from ai import DailyLimitError, LLMRateLimitError, ask_ai, execute_confirm_action, propose_undo_action, reject_pending, _get_pending_action, _check_pending_expired
+from ai import DailyLimitError, LLMRateLimitError, ask_ai, execute_confirm_action, propose_undo_action, reject_pending, get_pending_action, check_pending_expired
 import ai as _ai_module
 from history_service import prepare_conversation_history, window_client_messages
 from llm_config import LLM_SETTINGS
@@ -201,7 +201,7 @@ def run_migrations() -> None:
 def _recover_pending_actions() -> None:
     db = SessionLocal()
     try:
-        expired_count = _check_pending_expired(db)
+        expired_count = check_pending_expired(db)
         if expired_count:
             print(f"[recovery] {expired_count} pending označen jako expired při startu")
         from models import PendingAction as _PA
@@ -978,8 +978,8 @@ def undo_action(request: ConfirmActionRequest):
 def ai_confirm_get(pending_id: str):
     db = SessionLocal()
     try:
-        _check_pending_expired(db)
-        pa = _get_pending_action(db, pending_id)
+        check_pending_expired(db)
+        pa = get_pending_action(db, pending_id)
         if pa is None:
             raise HTTPException(status_code=404, detail="Pending action not found")
         if pa["status"] in ("rejected", "expired", "executed", "failed"):
@@ -1012,7 +1012,7 @@ def ai_execute(request: ExecutePendingRequest):
 def ai_reject(pending_id: str):
     db = SessionLocal()
     try:
-        _check_pending_expired(db)
+        check_pending_expired(db)
         try:
             reject_pending(db, pending_id)
         except HTTPException:
