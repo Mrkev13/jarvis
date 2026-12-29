@@ -31,10 +31,10 @@ from main import (
     _get_work_with_goal,
     _get_finance_with_goal,
     _get_upcoming,
-    _get_notifications_preview,
     _get_wot_quick_status,
     _get_mff_quick_status,
 )
+from overview_router import get_notifications_preview as _get_notifications_preview  # noqa: E402
 
 
 def _now():

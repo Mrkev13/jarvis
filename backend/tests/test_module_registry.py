@@ -23,7 +23,9 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import auth_service  # noqa: E402
+import database  # noqa: E402
 import main  # noqa: E402
+import overview_router  # noqa: E402
 import module_registry as mr  # noqa: E402
 import quick_add_service as qa  # noqa: E402
 import search_service as ss  # noqa: E402
@@ -294,9 +296,9 @@ class ApiGateTestCase(unittest.TestCase):
 
     def setUp(self):
         self.engine, Session = _session()
-        self._orig = (auth_service.SessionLocal, main.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
+        self._orig = (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
                       auth_service._failed_attempts)
-        auth_service.SessionLocal = main.SessionLocal = tools.SessionLocal = Session
+        auth_service.SessionLocal = main.SessionLocal = database.SessionLocal = tools.SessionLocal = Session
         auth_service._failed_attempts = {}
         auth_service.AUTH_PIN_HASH = ""
         db = Session()
@@ -309,7 +311,7 @@ class ApiGateTestCase(unittest.TestCase):
 
     def tearDown(self):
         self._env.stop()
-        (auth_service.SessionLocal, main.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
+        (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
          auth_service._failed_attempts) = self._orig
         self.engine.dispose()
 
@@ -345,7 +347,7 @@ class ApiGateTestCase(unittest.TestCase):
         self.assertNotIn("off", str(body))
 
     def test_dashboard_skips_disabled_sections(self):
-        with patch.object(main, "generate_plan", return_value={"actions": [
+        with patch.object(overview_router, "generate_plan", return_value={"actions": [
             {"title": "Úkol", "ref": "assignment:1"}, {"title": "Cíl", "ref": "goal:1"}], "summary": ""}):
             on = self.client.get("/dashboard").json()
             self.assertIsNotNone(on["mff"])
@@ -417,9 +419,9 @@ class MainEraGateTestCase(unittest.TestCase):
 
     def setUp(self):
         self.engine, self.Session = _session()
-        self._orig = (auth_service.SessionLocal, main.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
+        self._orig = (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
                       auth_service._failed_attempts)
-        auth_service.SessionLocal = main.SessionLocal = tools.SessionLocal = self.Session
+        auth_service.SessionLocal = main.SessionLocal = database.SessionLocal = tools.SessionLocal = self.Session
         auth_service._failed_attempts = {}
         auth_service.AUTH_PIN_HASH = ""
         db = self.Session()
@@ -444,7 +446,7 @@ class MainEraGateTestCase(unittest.TestCase):
 
     def tearDown(self):
         self._env.stop()
-        (auth_service.SessionLocal, main.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
+        (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
          auth_service._failed_attempts) = self._orig
         self.engine.dispose()
 

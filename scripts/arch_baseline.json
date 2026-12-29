@@ -44,7 +44,7 @@
   },
   "file-size": {
     "backend/ai.py": 1043,
-    "backend/main.py": 3152,
+    "backend/main.py": 2944,
     "backend/models.py": 1054,
     "backend/mutation_service.py": 1097,
     "backend/offsite_backup.py": 955,
