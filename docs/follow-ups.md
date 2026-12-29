@@ -52,7 +52,7 @@ Podrobnosti a klasifikace: `docs/architecture-audit.md` (L1–L12, R1–R10). Kr
 - **L5** společný helper „vytvoř notifikaci jednou" (4 místa).
 - **L6** doručování pushů běží v jobu připomínek (závislost na `REMINDERS_CHECK_ENABLED`), MAX_AGE 12 h pro
   všechny typy.
-- **L7** zápisy v `tools.py` duplikují REST handlery (finance, práce, cíle…) → doménové služby (Roadmap 5).
+- **L7** zápisy v `tools.py` duplikují REST handlery (cíle, škola, WoT…) → doménové služby (MRK-225; práce hotová: `work_service.py`).
 - **L8** kopírované in-memory DB setupy v 33 testech → helper pro nové testy.
 - **L9** `datetime.utcnow()` (deprecated v Pythonu 3.12) → `time_utils.utc_now()` jedním mechanickým krokem.
 - **L10** nepoužívané endpointy `GET /ai/confirm/{id}` a `POST /ai/execute` – smazat po ověření, že je nic

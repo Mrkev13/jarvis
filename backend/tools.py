@@ -17,7 +17,7 @@ from models import (
     parse_legacy_uru_state,
 )
 from activity_service import log_activity, delta_dict
-from text_utils import format_date_cz, format_hours_cz
+from text_utils import format_date_cz
 
 
 def get_wot_resources():
@@ -221,63 +221,16 @@ def add_work_session(
     sync_to_finance: bool = False,
     user_context: str = "manual",
 ):
-    """MRK-60: `sync_to_finance` se ignoruje (starší pending akce ho nesou) – práce Finance nezapisuje."""
+    """MRK-60: `sync_to_finance` se ignoruje (starší pending akce ho nesou) – práce Finance nezapisuje.
+    MRK-225: zápis přes `work_service` – stejná cesta jako REST `POST /work/session`."""
+    import work_service
+
     db = SessionLocal()
-
     try:
-        item = WorkSession(
-            date=date.fromisoformat(date_value),
-            hours=hours,
-            project=project,
-            hourly_rate=hourly_rate,
-            description=description,
-            sync_to_finance=False,
+        item = work_service.create_work_session(
+            db, day=date.fromisoformat(date_value), hours=hours, project=project, hourly_rate=hourly_rate,
+            description=description, user_context=user_context,
         )
-
-        db.add(item)
-        db.flush()
-
-        earnings = round(item.hours * item.hourly_rate, 2)
-
-        work_summary = f"Práce {format_hours_cz(hours)}"
-        if project:
-            work_summary = f"{work_summary} – {project}"
-        if description:
-            work_summary = f"{work_summary} ({description})"
-        log_activity(
-            db, "work", "create", work_summary,
-            entity_type="WorkSession", entity_id=item.id,
-            delta=delta_dict(None, item, ["date", "hours", "project", "description", "hourly_rate", "sync_to_finance"]),
-            user_context=user_context
-        )
-
-        db.commit()
-        db.refresh(item)
-
-        from goal_history_service import ensure_goal_progress_snapshot, compute_goal_progress_and_value
-
-        goals = (
-            db.query(Goal)
-            .filter((Goal.tracking_type == "automatic") | (Goal.tracking_type == "Automatic"))
-            .filter(Goal.source.in_(["work_month_hours", "finance_balance"]))
-            .all()
-        )
-        changed = 0
-        for g in goals:
-            before_pct, _ = compute_goal_progress_and_value(db, g)
-            if ensure_goal_progress_snapshot(db, g):
-                after_pct, _ = compute_goal_progress_and_value(db, g)
-                if before_pct != after_pct:
-                    log_activity(
-                        db, "goals", "snapshot",
-                        f"Cíl '{g.title}' {before_pct}% → {after_pct}%",
-                        entity_type="Goal", entity_id=g.id,
-                        user_context=user_context
-                    )
-                changed += 1
-        if changed:
-            db.commit()
-
         return {
             "id": item.id,
             "date": item.date.isoformat(),
@@ -285,11 +238,10 @@ def add_work_session(
             "project": item.project,
             "hourly_rate": item.hourly_rate,
             "description": item.description,
-            "earnings": earnings,
+            "earnings": work_service.earnings(item),
             "finance_transaction_id": item.finance_transaction_id,
             "sync_to_finance": False,
         }
-
     finally:
         db.close()
 

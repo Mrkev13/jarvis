@@ -146,7 +146,7 @@ alembic: 12 revisions (0001–0012), additive since 0007
 | L4 | Briefing/weekly near-duplicate claim/generate/notify/run_scheduled | LATER | med | extract at third instance |
 | L5 | 4 notification creation sites without a shared create-once helper | LATER | low | helper with next new type |
 | L6 | Push delivery runs inside the reminders job; 12 h max age for all types | LATER | low | documented; own job if needed |
-| L7 | `tools.py` write functions duplicate REST handlers (finance, work, goals…) | LATER | med | domain service per module (Roadmap 5) |
+| L7 | `tools.py` write functions duplicate REST handlers (finance, goals…); work done in MRK-225 (`work_service.py`) | PARTIAL | med | domain service per module (MRK-225, one area per PR) |
 | L8 | In-memory DB setup copied in 33 test files | LATER | low | helper for new tests, migrate when touched |
 | L9 | `datetime.utcnow()` (deprecated in 3.12) ~30 uses | LATER | low | mechanical swap to `utc_now()` |
 | L10 | Unused endpoints `GET /ai/confirm/{id}`, `POST /ai/execute` | LATER (delete) | low | remove after confirming no external client |
