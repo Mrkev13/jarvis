@@ -102,12 +102,78 @@ test("úprava během načítání má přednost před odpovědí serveru", async
   assert.equal(JSON.stringify(state.server), FINANCE);
 });
 
-test("potvrzení platí jen pro odeslanou verzi – novější úprava zůstane neodeslaná", async () => {
-  const { sync } = harness();
+test("úprava během běžícího PUT se odešle hned po něm", async () => {
+  const { sync, state } = harness();
   await sync.pull();
   sync.save(FINANCE);
   const sending = sync.pushNow();
   sync.save(GOALS); // změna během běžícího PUT
   await sending;
-  assert.equal(sync.hasUnsent(), true);
+  assert.deepEqual(state.calls, ["GET", "PUT", "PUT"]);
+  assert.equal(JSON.stringify(state.server), GOALS);
+  assert.equal(sync.hasUnsent(), false);
+});
+
+// Řízený server: každý zápis čeká, dokud ho test nedokončí – tak jde ověřit pořadí dokončení.
+function deferredHarness() {
+  const state = { local: null, server: JSON.parse(GOALS), writes: [], pending: [] };
+  const write = (value) =>
+    new Promise((resolve) => {
+      state.pending.push(() => {
+        state.server = value;
+        state.writes.push(value === null ? "DELETE" : JSON.stringify(value));
+        resolve();
+      });
+    });
+  const sync = createMenuSync({
+    readRaw: () => state.local,
+    writeRaw: (raw) => {
+      state.local = raw;
+    },
+    fetchRemote: async () => state.server,
+    putRemote: (value) => write(value),
+    deleteRemote: () => write(null),
+    normalize: (value) => (value ? JSON.stringify(value) : null),
+    onError: () => {},
+    schedule: () => null,
+    cancel: () => {},
+  });
+  const settle = async () => {
+    for (let i = 0; i < 20; i += 1) {
+      const next = state.pending.shift();
+      if (next) next();
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  return { sync, state, settle };
+}
+
+test("regrese: překrývající se zápisy – starší PUT nesmí doběhnout až po novějším", async () => {
+  const { sync, state, settle } = deferredHarness();
+  await sync.pull();
+  sync.save(GOALS);
+  const a = sync.pushNow(); // PUT A běží
+  sync.save(FINANCE);
+  const b = sync.pushNow(); // jen se připojí – druhý požadavek se nesmí odeslat souběžně
+  assert.equal(state.pending.length, 1, "v jednu chvíli běží jen jeden zápis");
+  await settle();
+  await Promise.all([a, b]);
+  assert.deepEqual(state.writes, [GOALS, FINANCE]);
+  assert.equal(JSON.stringify(state.server), FINANCE);
+  assert.equal(state.local, FINANCE);
+  assert.equal(sync.hasUnsent(), false);
+});
+
+test("regrese: reset (DELETE) během běžícího PUT – na serveru skončí výchozí menu", async () => {
+  const { sync, state, settle } = deferredHarness();
+  await sync.pull();
+  sync.save(FINANCE);
+  const a = sync.pushNow();
+  sync.save(null);
+  const b = sync.pushNow();
+  await settle();
+  await Promise.all([a, b]);
+  assert.deepEqual(state.writes, [FINANCE, "DELETE"]);
+  assert.equal(state.server, null);
+  assert.equal(sync.hasUnsent(), false);
 });

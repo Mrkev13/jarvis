@@ -5,7 +5,7 @@
  * - lokální úprava se hned zapíše do lokální kopie a s krátkým zpožděním odešle (PUT, reset = DELETE);
  * - dokud server úpravu nepotvrdí, je „neodeslaná" – načtení ze serveru (i opakované po výpadku) ji nepřepíše,
  *   místo toho ji odešle znovu (Codex review #241: GET fail → PUT fail → retry GET nesmí vrátit staré menu);
- * - potvrzení platí jen pro verzi, která se odesílala (novější úprava mezitím zůstane neodeslaná).
+ * - zápisy na server jdou po jednom; úprava během běžícího zápisu se odešle hned po něm (poslední verze vyhrává).
  */
 export type MenuSyncDeps = {
   readRaw: () => string | null;
@@ -37,21 +37,37 @@ export function createMenuSync(deps: MenuSyncDeps): MenuSync {
 
   const hasUnsent = () => version !== confirmed;
 
-  async function pushNow() {
+  // Zápisy na server jdou po jednom (Codex review #241): běží-li PUT/DELETE, další volání se jen připojí a smyčka
+  // po dokončení odešle poslední lokální verzi – starší požadavek tak nikdy nedoběhne až po novějším.
+  let inFlight: Promise<void> | null = null;
+
+  async function sendLoop() {
+    while (hasUnsent()) {
+      const sending = version;
+      const raw = deps.readRaw();
+      try {
+        if (raw) await deps.putRemote(JSON.parse(raw));
+        else await deps.deleteRemote();
+        confirmed = sending;
+        deps.onError(false);
+      } catch {
+        deps.onError(true);
+        return; // neodeslané zůstane neodeslané – „Zkusit znovu“ / další úprava to zkusí znovu
+      }
+    }
+  }
+
+  function pushNow(): Promise<void> {
     if (timer !== null) {
       deps.cancel(timer);
       timer = null;
     }
-    const sending = version;
-    const raw = deps.readRaw();
-    try {
-      if (raw) await deps.putRemote(JSON.parse(raw));
-      else await deps.deleteRemote();
-      if (sending > confirmed) confirmed = sending;
-      deps.onError(false);
-    } catch {
-      deps.onError(true);
+    if (!inFlight) {
+      inFlight = sendLoop().finally(() => {
+        inFlight = null;
+      });
     }
+    return inFlight;
   }
 
   function schedulePush() {
