@@ -1373,6 +1373,15 @@ createServer(async (req, res) => {
     timetableState.entries.push(e);
     return respond(200, e, 200);
   }
+  // MRK-229: hromadný konec platnosti (všechno, nebo nic jako backend)
+  if (url.pathname === "/calendar/timetable/validity" && req.method === "POST") {
+    const picked = timetableState.entries.filter((e) => (body.entry_ids || []).includes(e.id));
+    if (!picked.length || !body.valid_until) return respond(400, { detail: "Vyber hodiny, kterým se má změnit platnost." });
+    if (picked.some((e) => e.valid_from > body.valid_until)) return respond(400, { detail: "V zadaném období není žádný takový den." });
+    const changed = picked.filter((e) => e.valid_until !== body.valid_until);
+    for (const e of changed) e.valid_until = body.valid_until;
+    return respond(200, { updated: changed.length, entries: timetableState.entries, kinds: TIMETABLE_KINDS }, 200);
+  }
   const ttEntry = /^\/calendar\/timetable\/(\d+)$/.exec(url.pathname);
   if (ttEntry) {
     const i = timetableState.entries.findIndex((e) => e.id === Number(ttEntry[1]));
