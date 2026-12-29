@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from activity_service import log_activity
 from models import Goal, GoalProgressHistory, WorkSession, MffCharacter, Assignment, Exam, WotMilestone
 from statuses import ASSIGNMENT_DONE_STATUSES, EXAM_PASSED_STATUSES, MFF_BUILT_STATUSES, norm
-from time_utils import today_local
+from time_utils import today_local, utc_now
 
 
 WOT_ACE_MASTERY_SOURCE = "wot_ace_mastery_count"
@@ -177,7 +177,7 @@ def record_goal_progress_snapshot(
         .first()
     )
     progress_int = max(0, min(100, int(progress or 0)))
-    now = recorded_at or datetime.utcnow()
+    now = recorded_at or utc_now()
 
     if last and int(last.progress or 0) == progress_int and _float_equal(last.current_value, current_value):
         return False
