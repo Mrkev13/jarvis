@@ -161,7 +161,7 @@ Regresní testy:
 
 ### 4.2 Atomická confirmace (dvojklik ochrana)
 
-`ai.py → _confirm_pending_action_atomically(action_id)`:
+`pending_actions.py → claim_pending_action(db, action_id)` (MRK-222; chyby jsou `PendingNotFound` / `PendingAlreadyProcessed`, na 404/409 je převádí `error_handlers.py`):
 
 ```python
 stmt = update(PendingAction) \
@@ -169,7 +169,7 @@ stmt = update(PendingAction) \
          .values(status="executing", executed_at=now())
 res = db.execute(stmt); db.commit()
 if res.rowcount != 1:
-    raise HTTPException(status_code=409, detail="Race: už potvrzeno / vypršelo")
+    raise PendingAlreadyProcessed()  # → HTTP 409 {"detail": "Pending already processed"}
 ```
 
 Kvůli `rowcount==1` lze záznam potvrdit **přesně jednou**, i když uživatel dvakrát klikne na Confirm.

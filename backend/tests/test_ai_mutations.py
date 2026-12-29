@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import ai  # noqa: E402
+import pending_actions  # noqa: E402
 import auth_service  # noqa: E402
 import main  # noqa: E402
 import mutation_service  # noqa: E402
@@ -166,7 +167,7 @@ class AiMutationFlowTestCase(unittest.TestCase):
         pending = self._propose_edit()
         db = self.Session()
         try:
-            ai.reject_pending(db, pending["id"])
+            pending_actions.reject_pending(db, pending["id"])
         finally:
             db.close()
         self.assertEqual(self._hours()["workshop s kolegy"], 3.5)
@@ -276,7 +277,7 @@ class AiMutationFlowTestCase(unittest.TestCase):
 
         db = self.Session()
         try:
-            ai.reject_pending(db, pending["id"])
+            pending_actions.reject_pending(db, pending["id"])
             self.assertEqual(db.query(Assignment).filter(Assignment.status == "done").count(), 0)
         finally:
             db.close()
