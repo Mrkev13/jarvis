@@ -16,7 +16,7 @@ from pending_actions import (  # MRK-222: stavový automat pending akcí
     PendingActionError, audit_entity_id, check_pending_expired, claim_pending_action, finalize_executed_with_undo,
     finalize_pending_status, get_pending_action,
 )
-from time_utils import now_local
+from time_utils import now_local, utc_now
 from text_utils import WEEKDAYS_CZ, ai_action_label, ai_action_summary
 from context_service import CurrentContext, build_current_context
 from llm_budget import estimate_fixed_overhead, estimate_tool_schema_tokens
@@ -135,7 +135,7 @@ FINANCE_WRITE_TOOLS = frozenset(s.name for s in (*WRITE_SPECS, *MANUAL_ONLY_SPEC
 
 
 def _store_pending_action(db, tool: str, arguments: dict, *, ttl_minutes: int = 10) -> str:
-    created = datetime.utcnow()
+    created = utc_now()
     expires = created + timedelta(minutes=ttl_minutes)
     pa = PendingAction(
         tool=tool,

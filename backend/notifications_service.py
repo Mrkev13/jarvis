@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, time
+from time_utils import utc_now
 import calendar
 
 from sqlalchemy import or_
@@ -22,7 +23,7 @@ NotificationCandidate = WatchAlert
 
 
 def _now() -> datetime:
-    return datetime.utcnow()
+    return utc_now()
 
 
 def _severity_for_days(days_left: int) -> str:
