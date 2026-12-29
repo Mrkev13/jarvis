@@ -5,6 +5,7 @@ import Link from "next/link";
 import PushSettings from "@/components/PushSettings";
 import { ModuleSettings } from "@/components/modules/ModuleSettings";
 import { WatchRulesCard } from "@/components/WatchRulesCard";
+import { MenuSettings } from "@/components/MenuSettings";
 import { HudSettings } from "@/components/jarvis/HudSettings";
 import { Card, CardHeader, ContentContainer, HudLabel, PageHeader } from "@/components/ui";
 import { Icon } from "@/components/ui/Icon";
@@ -38,6 +39,7 @@ export default function SettingsPage() {
             <Icon name="chevron-right" size="sm" className="shrink-0 text-ink-faint" />
           </Link>
         </Card>
+        <MenuSettings />
         <Card data-settings-history="">
           <CardHeader title="Historie, paměť a systém" description="Stránky, které nejsou v liště – najde je i Ctrl+K." />
           <ul className="mt-3 space-y-1">

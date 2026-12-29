@@ -17,6 +17,7 @@ const ACTION_DELAY_MS = 700; // akce trvají chvíli, aby byl vidět busy stav
 const materialImports = [];
 // MRK-78: uložené preference (rozložení Řídicího centra) – /__mock/preferences/reset?fail=all|write simuluje výpadek
 const preferences = new Map();
+const menuLayoutState = { value: null }; // MRK-228
 const preferenceCalls = [];
 const preferenceFail = { mode: null };
 
@@ -1116,6 +1117,14 @@ createServer(async (req, res) => {
   if (url.pathname === "/__mock/preferences/seed" && req.method === "POST") {
     preferences.set("dashboard_layout", body);
     return respond(200, { ok: true });
+  }
+  // MRK-228: vlastní menu – samostatně, ať nemíchá počty volání a výpadky kontrol rozložení (MRK-78)
+  if (url.pathname === "/__mock/menu-layout/reset") { menuLayoutState.value = null; return respond(200, { ok: true }); }
+  if (url.pathname === "/__mock/menu-layout") return respond(200, { value: menuLayoutState.value });
+  if (url.pathname === "/preferences/menu_layout") {
+    if (req.method === "PUT") menuLayoutState.value = body?.value ?? null;
+    if (req.method === "DELETE") menuLayoutState.value = null;
+    return respond(200, { key: "menu_layout", value: menuLayoutState.value, updated_at: null }, 40);
   }
   const pref = /^\/preferences\/([a-z_]+)$/.exec(url.pathname);
   if (pref) {
