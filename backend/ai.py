@@ -15,7 +15,7 @@ from activity_service import log_activity
 from finance_ai_policy import FINANCE_AREA
 from database import SessionLocal
 from models import PendingAction
-from time_utils import now_local
+from time_utils import now_local, utc_now
 from text_utils import WEEKDAYS_CZ, ai_action_label, ai_action_summary
 from context_service import CurrentContext, build_current_context
 from llm_budget import estimate_fixed_overhead, estimate_tool_schema_tokens
@@ -134,7 +134,7 @@ FINANCE_WRITE_TOOLS = frozenset(s.name for s in (*WRITE_SPECS, *MANUAL_ONLY_SPEC
 
 
 def _store_pending_action(db, tool: str, arguments: dict, *, ttl_minutes: int = 10) -> str:
-    created = datetime.utcnow()
+    created = utc_now()
     expires = created + timedelta(minutes=ttl_minutes)
     pa = PendingAction(
         tool=tool,
@@ -172,7 +172,7 @@ def _get_pending_action(db, pending_id: str) -> dict | None:
 
 
 def _check_pending_expired(db) -> int:
-    now = datetime.utcnow()
+    now = utc_now()
     stmt = (
         _sql_update(PendingAction)
         .where(PendingAction.status == "pending")

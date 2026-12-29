@@ -206,7 +206,7 @@ def _recover_pending_actions() -> None:
             print(f"[recovery] {expired_count} pending označen jako expired při startu")
         from models import PendingAction as _PA
         from sqlalchemy import update as _upd
-        cutoff = datetime.utcnow() - timedelta(minutes=15)
+        cutoff = utc_now() - timedelta(minutes=15)
         stuck = db.execute(
             _upd(_PA).where(_PA.status == "executing").where(_PA.created_at < cutoff).values(status="failed")
         )
@@ -596,7 +596,7 @@ def chat(request: ChatRequest):
                 if not current_title or current_title == "Nový chat":
                     conv.title = _derive_conversation_title(prompt)
 
-            conv.updated_at = datetime.utcnow()
+            conv.updated_at = utc_now()
             db.commit()
 
             db_messages = (
@@ -662,7 +662,7 @@ def chat(request: ChatRequest):
                             ai_trace=trace_json({"v": 1, "path": "planner", "card_type": card_type}),
                         )
                         save_db.add(saved)
-                        conv.updated_at = datetime.utcnow()
+                        conv.updated_at = utc_now()
                         save_db.commit()
                         message_id = saved.id
                 finally:
@@ -710,7 +710,7 @@ def chat(request: ChatRequest):
                         ai_trace=trace_json(trace),
                     )
                     db.add(saved)
-                    conv.updated_at = datetime.utcnow()
+                    conv.updated_at = utc_now()
                     db.commit()
                     result["message_id"] = saved.id
             finally:
@@ -861,7 +861,7 @@ def rename_conversation(conversation_id: int, request: ConversationUpdateRequest
         if not conv:
             raise HTTPException(status_code=404, detail="conversation_not_found")
         conv.title = title
-        conv.updated_at = datetime.utcnow()
+        conv.updated_at = utc_now()
         db.commit()
         return {
             "id": conv.id,
@@ -949,7 +949,7 @@ def append_message(conversation_id: int, request: AppendMessageRequest):
             content=content,
         )
         db.add(msg)
-        conv.updated_at = datetime.utcnow()
+        conv.updated_at = utc_now()
         db.commit()
         db.refresh(msg)
         return {
@@ -2240,9 +2240,9 @@ def push_test(request: PushEndpointRequest):
                    "url": "/reminders", "tag": "standa-test", "ts": None}
         result = provider.send(db, sub.id, message, f"test|{sub.id}")
         if result.ok:
-            sub.last_success_at = datetime.utcnow()
+            sub.last_success_at = utc_now()
         elif result.target_gone:
-            sub.disabled_at = datetime.utcnow()
+            sub.disabled_at = utc_now()
         db.commit()
         delivery_service.logger.info("test push subscription=%s ok=%s error=%s", sub.id, result.ok, result.error or "-")
         return {"ok": result.ok, "error": result.error}
