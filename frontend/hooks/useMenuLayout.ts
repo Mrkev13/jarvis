@@ -6,6 +6,7 @@ import {
   MENU_LAYOUT_STORAGE_KEY, MENU_PREFERENCE_PATH, normalizeMenuLayout, parseStoredMenuLayout, serializeMenuLayout,
   type MenuLayout,
 } from "@/lib/menuLayout";
+import { createMenuSync } from "@/lib/menuLayoutSync";
 
 /**
  * MRK-228: vlastní pořadí a skupiny menu. Zdroj pravdy = server (`/preferences/menu_layout`, sdílené PC ↔ mobil),
@@ -14,13 +15,9 @@ import {
  * nedostupný → platí lokální kopie a editor ukáže hlášku. Před hydratací (SSR) = výchozí menu.
  */
 const CHANGE_EVENT = "standa-hub:menu-layout";
-const PUSH_DELAY_MS = 300;
 
 let cache: { raw: string | null; layout: MenuLayout | null } | null = null;
 let memoryRaw: string | null = null;
-let pullState: "idle" | "running" | "done" | "failed" = "idle";
-let dirtyDuringPull = false;
-let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let syncError = false;
 
 function readRaw(): string | null {
@@ -65,57 +62,28 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-async function pushNow() {
-  const raw = readRaw();
-  try {
-    if (raw) await apiJson(MENU_PREFERENCE_PATH, jsonBody("PUT", { value: JSON.parse(raw) }));
-    else await apiJson(MENU_PREFERENCE_PATH, { method: "DELETE" });
-    setError(false);
-  } catch {
-    setError(true);
-  }
-}
-
-function schedulePush() {
-  if (pushTimer) clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    pushTimer = null;
-    void pushNow();
-  }, PUSH_DELAY_MS);
-}
-
-async function pull() {
-  if (pullState === "running" || pullState === "done") return;
-  pullState = "running";
-  dirtyDuringPull = false;
-  try {
-    const res = await apiJson<{ value: unknown }>(MENU_PREFERENCE_PATH);
-    pullState = "done";
-    if (dirtyDuringPull) {
-      schedulePush();
-    } else {
-      const layout = normalizeMenuLayout(res?.value);
-      const raw = layout ? serializeMenuLayout(layout) : null;
-      if (raw !== readRaw()) writeLocal(raw); // server nic nemá = výchozí menu i na tomhle zařízení
-    }
-    setError(false);
-  } catch {
-    pullState = "failed";
-    setError(true);
-  }
-}
+// Neodeslaná lokální úprava přežije výpadek i „Zkusit znovu“ (logika a testy: lib/menuLayoutSync.ts).
+const sync = createMenuSync({
+  readRaw,
+  writeRaw: writeLocal,
+  fetchRemote: async () => (await apiJson<{ value: unknown }>(MENU_PREFERENCE_PATH))?.value,
+  putRemote: (value) => apiJson(MENU_PREFERENCE_PATH, jsonBody("PUT", { value })),
+  deleteRemote: () => apiJson(MENU_PREFERENCE_PATH, { method: "DELETE" }),
+  normalize: (value) => {
+    const layout = normalizeMenuLayout(value);
+    return layout ? serializeMenuLayout(layout) : null;
+  },
+  onError: setError,
+  schedule: (fn, ms) => setTimeout(fn, ms),
+  cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
 
 function save(layout: MenuLayout | null) {
-  writeLocal(layout ? serializeMenuLayout(layout) : null);
-  if (pullState === "running") dirtyDuringPull = true;
-  else schedulePush();
+  sync.save(layout ? serializeMenuLayout(layout) : null);
 }
 
 function retry() {
-  if (pullState === "failed") {
-    pullState = "idle";
-    void pull();
-  } else void pushNow();
+  void sync.retry();
 }
 
 const getError = () => syncError;
@@ -124,7 +92,7 @@ export function useMenuLayout() {
   const layout = useSyncExternalStore<MenuLayout | null>(subscribe, snapshot, () => null);
   const error = useSyncExternalStore<boolean>(subscribe, getError, () => false);
   useEffect(() => {
-    void pull();
+    void sync.pull();
   }, []);
   const reset = useCallback(() => save(null), []);
   return { layout, save, reset, syncError: error, retry };
