@@ -143,3 +143,12 @@ export function advanceQueue(queue: Card[], answered: Card, grade: Grade, update
   if (grade !== "again") return rest;
   return [...rest, { ...answered, reviews_total: updated?.reviews_total ?? answered.reviews_total + 1, state: "due", days_until: 0 }];
 }
+
+/** Sada z cílového odkazu na kartičku (`?card=`) platí jen pro ten odkaz – po návratu na seznam (bez `card`)
+ *  nebo při jiné kartičce se zahodí. Explicitní `?deck=` má přednost. */
+export interface ResolvedCardDeck { card: string; deck: number }
+
+export function activeDeckId(deckParam: string | null, cardParam: string | null, resolved: ResolvedCardDeck | null): number | null {
+  if (deckParam) return Number(deckParam) || null;
+  return cardParam && resolved && resolved.card === cardParam ? resolved.deck : null;
+}

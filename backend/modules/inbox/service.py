@@ -157,7 +157,19 @@ def require_new(db: Session, item_id: int, expected_updated_at: str | None = Non
         raise InboxError(409, "Položka už je zpracovaná.")
     if item.status == INBOX_ARCHIVED:
         raise InboxError(409, "Položka je archivovaná – nejdřív ji vrať mezi nezpracované.")
+    _claim(db, item, INBOX_NEW, INBOX_PROCESSED)
     return item
+
+
+def _claim(db: Session, item: InboxItem, from_status: str, to_status: str) -> None:
+    """Podmíněná rezervace v DB (stav + verze z načtení) PŘED vytvořením výsledku. Kontrola nad ORM objektem
+    nestačí: dvě okna se stejnou verzí by obě vytvořila úkol. Prohraný souběh = 409, nic nevznikne. Při chybě
+    převodu se rezervace vrátí rollbackem celé transakce (commit dělá volající)."""
+    claimed = (db.query(InboxItem)
+               .filter(InboxItem.id == item.id, InboxItem.status == from_status, InboxItem.updated_at == item.updated_at)
+               .update({InboxItem.status: to_status}, synchronize_session=False))
+    if claimed != 1:
+        raise InboxError(409, "Položku mezitím změnilo jiné okno – načti ji znovu.")
 
 
 def mark_processed(db: Session, item: InboxItem, *, result_type: str | None = None, result_id: int | None = None,
@@ -190,6 +202,7 @@ def set_archived(db: Session, item_id: int, archived: bool, *, expected_updated_
         raise InboxError(409, "Archivovat jde jen nezpracovanou položku.")
     if not archived and item.status != INBOX_ARCHIVED:
         raise InboxError(409, "Položka není archivovaná.")
+    _claim(db, item, item.status, INBOX_ARCHIVED if archived else INBOX_NEW)
     now = now or utc_now()
     item.status = INBOX_ARCHIVED if archived else INBOX_NEW
     item.archived_at = now if archived else None

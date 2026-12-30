@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Button,
   Card,
@@ -33,6 +34,7 @@ import {
   itemMeta,
   newClientKey,
   suggestionLabel,
+  targetItemId,
   TARGET_LABELS,
   VIEW_OPTIONS,
   type ConvertForm,
@@ -47,6 +49,16 @@ import {
  * Návrh zařazení počítá backend deterministicky – je to jen předvyplnění, nic se neprovede samo.
  */
 export default function InboxPage() {
+  // useSearchParams (cílový odkaz ?item=) potřebuje v Next 16 hranici Suspense
+  return (
+    <Suspense fallback={<ContentContainer><LoadingState lines={4} label="Načítám Inbox…" /></ContentContainer>}>
+      <InboxInner />
+    </Suspense>
+  );
+}
+
+function InboxInner() {
+  const target = targetItemId(useSearchParams().get("item"));
   const [view, setView] = useState<InboxView>("new");
   const res = useApiResource<InboxPayload>(`/inbox?view=${view}`);
   const { access } = useModuleAccess();
@@ -58,8 +70,17 @@ export default function InboxPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [converting, setConverting] = useState<{ item: InboxItem; form: ConvertForm } | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<InboxItem | null>(null);
-  const tasksOn = access.isAvailable("tasks");
-  const remindersOn = access.isAvailable("reminders");
+  const tasksOn = access.isAvailable("tasks"); // Připomínky jsou jádro – převod na ně jde vždy
+
+  // cílový odkaz (hledání, Změny): otevřít pohled, ve kterém položka je (i zpracovaná / archivovaná)
+  useEffect(() => {
+    if (target === null) return;
+    let alive = true;
+    apiJson<{ item: InboxItem }>(`/inbox/${target}`)
+      .then((body) => { if (alive) setView(body.item.status as InboxView); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [target]);
 
   async function capture(e: React.FormEvent) {
     e.preventDefault();
@@ -177,10 +198,10 @@ export default function InboxPage() {
               <Button
                 size="sm"
                 variant={item.suggestion?.target === "quick_add" ? "ghost" : "secondary"}
-                disabled={busy || (!tasksOn && !remindersOn)}
+                disabled={busy}
                 aria-expanded={open}
                 aria-label={`Převést: ${item.text}`}
-                onClick={() => setConverting(open ? null : { item, form: convertForm(item) })}
+                onClick={() => setConverting(open ? null : { item, form: convertForm(item, tasksOn) })}
               >
                 Převést
               </Button>
@@ -201,7 +222,7 @@ export default function InboxPage() {
                 {(p) => (
                   <select {...p} value={converting.form.target} onChange={(e) => setForm({ target: e.target.value as ConvertForm["target"] })} className={fieldClass}>
                     {tasksOn ? <option value="personal_task">{TARGET_LABELS.personal_task}</option> : null}
-                    {remindersOn ? <option value="reminder">{TARGET_LABELS.reminder}</option> : null}
+                    <option value="reminder">{TARGET_LABELS.reminder}</option>
                   </select>
                 )}
               </FormField>

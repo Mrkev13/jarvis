@@ -110,6 +110,42 @@ class QuizServiceTestCase(unittest.TestCase):
             service.finish_attempt(self.db, a.id, [])
         self.assertEqual(err.exception.status, 409, "dokončený test nejde přepsat")
 
+    def test_concurrent_finish_keeps_first_result(self):
+        """Review #282: dvě session načtou in_progress – dokončí jen první, druhá dostane 409 a nic nepřepíše."""
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        engine = create_engine(f"sqlite+pysqlite:///{tmp.name}/qz.db")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(bind=engine)
+        S = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+        with S() as setup:
+            service.save_question(setup, None, kind="choice", prompt="2+2?", choices=["3", "4"], correct_choice=1)
+            attempt_id = service.start_attempt(setup).id
+            setup.flush()
+            item_id = setup.query(QuizAttemptItem).filter(QuizAttemptItem.attempt_id == attempt_id).one().id
+            setup.commit()
+        a, b = S(), S()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        real_items = service._items
+
+        def interleave(db, aid):
+            # b už prošel kontrolou in_progress; než zapíše, a dokončí stejný pokus špatně a commitne
+            with patch.object(service, "_items", real_items):
+                service.finish_attempt(a, attempt_id, [{"item_id": item_id, "choice": 0}])
+                a.commit()
+            return real_items(db, aid)
+
+        with patch.object(service, "_items", side_effect=interleave), self.assertRaises(QuizError) as err:
+            service.finish_attempt(b, attempt_id, [{"item_id": item_id, "choice": 1}])
+        self.assertEqual(err.exception.status, 409)
+        b.rollback()
+        with S() as check:
+            detail = service.attempt_detail(check, attempt_id)
+            self.assertEqual((detail["score_pct"], detail["items"][0]["given_choice"]), (0, 0), "první výsledek zůstal")
+            self.assertEqual(check.query(DomainEvent).filter(DomainEvent.event_type == "quizzes.attempt.finished").count(), 1)
+
     def test_unanswered_counts_as_wrong_and_self_correct_ignored_for_choice(self):
         c, o = self.choice(), self.open_q()
         a = self.run_test({c.id: {"choice": 1, "self_correct": True}})
