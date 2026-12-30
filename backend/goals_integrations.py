@@ -6,6 +6,7 @@ from datetime import date
 
 from context_format import MAX_ITEMS, PRIORITY_RANK, fmt_num, list_or_none, short
 from finance_ai_policy import is_finance_goal
+from export_datasets import GOALS_EXPORTS
 from goal_history_service import compute_goal_progress_and_value, ensure_goal_progress_snapshot_for_all_active_automatic_goals
 from models import Goal
 import notifications_service as ns
@@ -108,6 +109,7 @@ def context_goals(req: ContextRequest) -> list[str]:
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=GOALS_EXPORTS,  # MRK-241
     # MRK-135: splnění cíle = doménová událost (goals.goal.completed), ostatní změny z Aktivity
     changes=(ChangeSource("goals", areas=frozenset({"goals"}),
                           from_event=event_changes({"goal": "/goals?goal={id}"}, {"goals.goal.completed": "Cíl splněn"}),

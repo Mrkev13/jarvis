@@ -11,6 +11,7 @@ from module_contracts import (
     ContextRequest, ContextSection, DashboardSection, EntityRef, ModuleIntegrations, SearchSource, TodaySource,
 )
 from modules.habits import service
+from modules.habits.exports import EXPORTS
 from modules.habits.models import Habit, HabitEntry
 from modules.habits.router import router
 from text_utils import format_num_cz, join_parts
@@ -81,6 +82,7 @@ def habit_names(db):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=EXPORTS,  # MRK-241
     changes=(ChangeSource(
         "habits", areas=frozenset({"habits"}),
         from_event=event_changes({"entry": "/habits"}, {"habits.entry.done": "Návyk splněn",
