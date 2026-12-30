@@ -13,6 +13,7 @@ from module_contracts import (
     ContextRequest, ContextSection, DashboardSection, EntityRef, ModuleIntegrations, ScheduledStep, SearchSource,
 )
 from modules.wow import collections, service
+from modules.wow.connector import CONNECTOR
 from modules.wow.router import router
 from text_utils import join_parts
 
@@ -85,6 +86,7 @@ def hourly_sync(db):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    connectors=(CONNECTOR,),  # MRK-247: stav Battle.net API
     changes=(ChangeSource(
         "wow", areas=frozenset({"wow"}),
         from_event=event_changes({"character": "/wow?wowchar={id}", "wish": "/wow?wowwish={id}"},

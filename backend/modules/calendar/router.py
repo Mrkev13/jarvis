@@ -74,17 +74,36 @@ def calendar_free_blocks(start: dt.date, end: dt.date,
         db.close()
 
 
+def _category(exc: HTTPException) -> str:
+    return exc.detail.get('category', 'feed_unavailable') if isinstance(exc.detail, dict) else 'feed_unavailable'
+
+
 @router.post('/sync')
 def calendar_sync():
-    """MRK-77: all configured sources; one failing feed does not stop or undo the others."""
-    return _run(service.sync_all)
+    """MRK-77: all configured sources; one failing feed does not stop or undo the others. MRK-247: the outcome per
+    source goes to the integration status (own short transaction, after this one)."""
+    from modules.calendar.connectors import record_sync
+    try:
+        result = _run(service.sync_all)
+    except HTTPException as exc:
+        record_sync(None, _category(exc))
+        raise
+    record_sync(result)
+    return result
 
 
 @router.post('/sync/{key}')
 def calendar_sync_source(key: str):
     if key not in service.SOURCES:
         raise HTTPException(status_code=404, detail={'category': 'unknown_source'})
-    return _run(lambda db: service.sync_source(db, key))
+    from modules.calendar.connectors import record_sync
+    try:
+        result = _run(lambda db: service.sync_source(db, key))
+    except HTTPException as exc:
+        record_sync({'sources': {key: {'error': _category(exc)}}} if _category(exc) != 'feed_not_configured' else None)
+        raise
+    record_sync({'sources': {key: result}})
+    return result
 
 
 # ---------- MRK-41: ruční rozvrh školy (opakované události zdroje „Rozvrh“) ----------

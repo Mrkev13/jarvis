@@ -366,6 +366,7 @@ function devicesInitial() {
 }
 let devicesState = devicesInitial();
 let opsDeliveriesRetried = false; // MRK-249: mock Provozní chyby
+let opsCalendarRefreshed = false; // MRK-247: mock Integrace
 
 // MRK-164: čas v aplikacích z PC – 7 dní, dnes = poslední den, týden se počítá jen z ukázkových hodnot
 function mockAppTime() {
@@ -1701,12 +1702,35 @@ createServer(async (req, res) => {
       groups, recovered: [{ key: "watchdog:net:1", source: "server", label: "Výpadek sítě serveru", at: ago(26), minutes: null }],
       retry_actions: { watch_rules: "Znovu vyhodnotit hlídání", deliveries: "Znovu odeslat nedoručená upozornění" } }, 100);
   }
+  // MRK-247: Systém → Integrace (tvar backend/integration_status.py); obnovení kalendáře ho udělá čerstvým
+  if (url.pathname === "/system/integrations" && req.method === "GET") {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    const row = (o) => ({ module: null, max_age_seconds: 604800, last_success_at: null, last_attempt_at: null, next_run_at: null,
+      age_seconds: null, error: null, consecutive_failures: 0, href: null, retry: null, ...o });
+    const cal = opsCalendarRefreshed
+      ? row({ key: "calendar:moodle", module: "calendar", label: "Kalendář – Moodle", schedule: "manual", state: "fresh",
+          last_success_at: ago(0), last_attempt_at: ago(0), age_seconds: 5, href: "/calendar" })
+      : row({ key: "calendar:moodle", module: "calendar", label: "Kalendář – Moodle", schedule: "manual", state: "failing",
+          last_success_at: ago(30), last_attempt_at: ago(1), age_seconds: 108000, error: "feed_unavailable", consecutive_failures: 2,
+          href: "/calendar", retry: "connector:calendar:moodle" });
+    return respond(200, { checked_at: new Date().toISOString(), counts: {}, integrations: [cal,
+      row({ key: "wot", module: "wot", label: "World of Tanks – hlavní účet", schedule: "hourly", state: "fresh", max_age_seconds: 10800,
+        last_success_at: ago(0.5), last_attempt_at: ago(0.5), next_run_at: new Date(Date.now() + 1800e3).toISOString(), age_seconds: 1800, href: "/wot" }),
+      row({ key: "trading", module: "trading", label: "Trading (standa-trading)", schedule: "on_view", state: "stale", max_age_seconds: 172800,
+        last_success_at: ago(80), last_attempt_at: ago(80), age_seconds: 288000, href: "/trading" }),
+      row({ key: "wow", module: "wow", label: "World of Warcraft – postavy", schedule: "hourly", state: "not_configured", href: "/wow" }),
+    ] }, 100);
+  }
   if (url.pathname === "/system/errors/retry" && req.method === "POST") {
-    if (opsDeliveriesRetried) return respond(409, { detail: "Není co opakovat – chyba už zmizela.", code: "nothing_to_retry" });
+    if (body?.action === "connector:calendar:moodle" && !opsCalendarRefreshed) {
+      opsCalendarRefreshed = true;
+      return respond(200, { ok: true, action: body.action, affected: 3 });
+    }
+    if (body?.action !== "deliveries" || opsDeliveriesRetried) return respond(409, { detail: "Není co opakovat – chyba už zmizela.", code: "nothing_to_retry" });
     opsDeliveriesRetried = true;
     return respond(200, { ok: true, action: "deliveries", affected: 2 });
   }
-  if (url.pathname === "/__mock/ops/reset") { opsDeliveriesRetried = false; return respond(200, { ok: true }); }
+  if (url.pathname === "/__mock/ops/reset") { opsDeliveriesRetried = false; opsCalendarRefreshed = false; return respond(200, { ok: true }); }
   // MRK-85: Systém → Diagnostika (tvar backend/diagnostics.py – jen čísla)
   if (url.pathname === "/system/diagnostics" && req.method === "GET") {
     const monday = (i) => { const d = new Date(Date.UTC(2026, 11, 14) - i * 7 * 86400e3); return d.toISOString().slice(0, 10); };

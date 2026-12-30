@@ -56,6 +56,19 @@ RETRY_ACTIONS = {a.id: a for a in (
 )}
 
 
+def _connector_action(action_id: str, access=None) -> RetryAction | None:
+    """MRK-247: `connector:<key>` = bezpečné read-only obnovení zdroje, jen když ho konektor nabízí."""
+    if not isinstance(action_id, str) or not action_id.startswith("connector:"):
+        return None
+    from integration_status import connector, run_retry
+    key = action_id.split(":", 1)[1]
+    found = connector(key, access)
+    if found is None or found[1].retry is None:
+        return None
+    return RetryAction(action_id, f"Znovu načíst: {found[1].label}",
+                       lambda db, now, acc=None: run_retry(db, key, now, access))
+
+
 # ---------- sběr ----------
 
 
@@ -98,14 +111,16 @@ def overview(db: Session, now=None, scheduler: dict | None = None, sources=CORE_
     status = "critical" if any(i.severity == "critical" for i in issues) else "warning" if issues else "ok"
     return {
         "checked_at": iso(now), "status": status, "total": len(issues), "groups": groups, "recovered": recovered,
-        "retry_actions": {a.id: a.label for a in RETRY_ACTIONS.values()},
+        "retry_actions": {**{a.id: a.label for a in RETRY_ACTIONS.values()},
+                          **{i.retry: f"Znovu načíst: {i.label}" for i in issues
+                             if i.retry and i.retry.startswith("connector:")}},
     }
 
 
 def retry(db: Session, action_id: str, now=None, scheduler: dict | None = None, sources=CORE_SOURCES,
           access=None) -> dict:
     """Spustí povolenou akci, pokud k ní existuje aktivní chyba. Jeden commit se záznamem v Aktivitě."""
-    action = RETRY_ACTIONS.get(action_id)
+    action = RETRY_ACTIONS.get(action_id) or _connector_action(action_id, access)
     if action is None:
         raise RetryError("Tuhle operaci nejde opakovat.", 404, "not_allowed")
     now = now or utc_now()
@@ -113,7 +128,7 @@ def retry(db: Session, action_id: str, now=None, scheduler: dict | None = None, 
         raise RetryError("Není co opakovat – chyba už zmizela.", 409, "nothing_to_retry")
     try:
         affected = action.run(db, now, access)
-        log_activity(db, "system", "update", f"Provozní chyby: {action.label} ({affected})",
+        log_activity(db, "system", "update", f"Provozní chyby: {action.label} ({affected})"[:250],
                      entity_type="OpsRetry", delta={"action": action.id, "affected": affected})
         db.commit()
     except Exception:
