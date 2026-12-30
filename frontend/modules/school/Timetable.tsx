@@ -7,8 +7,8 @@ import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { pragueDayKey } from "@/lib/format";
 import { cx } from "@/lib/ui";
 import {
-  KIND_OPTIONS, RHYTHM_OPTIONS, WEEKDAYS, byWeekday, draftFrom, draftPayload, emptyDraft, exceptionLabel, nextWeekday, validateDraft,
-  type TimetableDraft, type TimetableEntry, type TimetableResponse,
+  BULK_KIND_OPTIONS, KIND_OPTIONS, RHYTHM_OPTIONS, WEEKDAYS, bulkConflicts, bulkTargets, byWeekday, draftFrom, draftPayload, emptyDraft, exceptionLabel, nextWeekday, validateDraft,
+  type BulkKind, type TimetableDraft, type TimetableEntry, type TimetableResponse,
 } from "./timetableLib";
 
 type SubjectOption = { id: number; name: string };
@@ -97,6 +97,7 @@ export function Timetable({ subjects }: { subjects: SubjectOption[] }) {
                         <p className="text-xs text-ink-muted">
                           {[e.kind_label, e.room, e.every === 2 ? "ob týden" : null].filter(Boolean).join(" · ")}
                           {e.every === 2 && e.next_date ? <span data-timetable-next=""> · příště {shortDate(e.next_date)}</span> : null}
+                          <span data-timetable-until=""> · do {shortDate(e.valid_until)}</span>
                         </p>
                       </div>
                       <div className="flex shrink-0 gap-1">
@@ -140,6 +141,15 @@ export function Timetable({ subjects }: { subjects: SubjectOption[] }) {
             });
             if (ok) setExceptionFor(null);
           }} />
+      ) : null}
+
+      {entries.length ? (
+        <BulkValidity entries={entries} subjects={subjects} busy={busy === "validity"}
+          onSubmit={(ids, until) => act("validity", async () => {
+            const out = await apiJson<{ updated: number }>("/calendar/timetable/validity", jsonBody("POST", { entry_ids: ids, valid_until: until }));
+            return out.updated ? `Platnost změněna u ${out.updated} ${hodin(out.updated)} – po ${shortDate(until)} už nepřijdou ani upozornění.`
+              : "Nic se neměnilo – vybrané hodiny už končí v tomhle dni.";
+          })} />
       ) : null}
 
       <Card as="section" aria-labelledby="timetable-form-title" data-timetable-form="">
@@ -211,6 +221,64 @@ export function Timetable({ subjects }: { subjects: SubjectOption[] }) {
         )}
       </Card>
     </div>
+  );
+}
+
+const hodin = (n: number) => (n === 1 ? "hodiny" : "hodin");
+
+/**
+ * MRK-229: konec platnosti pro víc hodin najednou (např. cvičení jen do prosince, přednášky do konce ledna). Po novém
+ * konci zmizí výskyty z Kalendáře i Dnes a nepřijde „Byl jsi?“. Backend mění všechno, nebo nic.
+ */
+function BulkValidity({ entries, subjects, busy, onSubmit }: {
+  entries: TimetableEntry[]; subjects: SubjectOption[]; busy: boolean;
+  onSubmit: (ids: number[], validUntil: string) => Promise<boolean>;
+}) {
+  const [kind, setKind] = useState<BulkKind>("attendance");
+  const [subjectId, setSubjectId] = useState("");
+  const [until, setUntil] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const targets = bulkTargets(entries, kind, subjectId);
+  const conflicts = bulkConflicts(targets, until);
+  return (
+    <Card as="section" aria-labelledby="timetable-validity-title" data-timetable-validity="">
+      <CardHeader as="h3" title={<span id="timetable-validity-title">Konec výuky</span>}
+        description="Nastav, do kdy platí víc hodin najednou – třeba cvičení končí v prosinci, přednášky až v lednu." />
+      <form className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" noValidate onSubmit={(e) => {
+        e.preventDefault();
+        if (!until) return setError("Vyber, do kdy hodiny platí.");
+        if (!targets.length) return setError("Výběru neodpovídá žádná hodina.");
+        if (conflicts.length) return setError("Některé hodiny začínají až po tomhle dni – uprav je zvlášť, nebo vyber jiné datum.");
+        setError(null);
+        void onSubmit(targets.map((t) => t.id), until);
+      }}>
+        <FormField label="Které hodiny">
+          {(p) => (
+            <select {...p} value={kind} onChange={(e) => setKind(e.target.value as BulkKind)} className={fieldClass}>
+              {BULK_KIND_OPTIONS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+            </select>
+          )}
+        </FormField>
+        <FormField label="Předmět">
+          {(p) => (
+            <select {...p} value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className={fieldClass}>
+              <option value="">Všechny předměty</option>
+              {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+        </FormField>
+        <FormField label="Platí do">
+          {(p) => <input {...p} type="date" value={until} onChange={(e) => setUntil(e.target.value)} className={fieldClass} />}
+        </FormField>
+        <p className="self-end pb-2 text-sm text-ink-muted" data-timetable-validity-count="" aria-live="polite">
+          Vybráno hodin: {targets.length}{conflicts.length ? ` (začíná později: ${conflicts.length})` : ""}
+        </p>
+        {error ? <p role="alert" className="text-sm text-danger sm:col-span-2 lg:col-span-4">{error}</p> : null}
+        <div className="sm:col-span-2 lg:col-span-4">
+          <Button type="submit" variant="primary" busy={busy} busyLabel="Ukládám…">Nastavit konec</Button>
+        </div>
+      </form>
+    </Card>
   );
 }
 

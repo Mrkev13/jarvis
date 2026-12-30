@@ -182,8 +182,8 @@ def test_listed_but_absent_file_becomes_metadata_only_and_counts_as_missing_from
 def test_export_identities_never_merge_with_web_services_rows(db):
     snap = CourseSnapshot(files=[RemoteFile('900011:/lecture.pdf', '900011', 'WS lecture', None, 'lecture.pdf', 'pdf', None,
                                             None, None, None)])
-    stats = service._new_stats()
-    service._sync_course(db, '900001', 'WS course', None, snap, client=None, limit=1, now=NOW, stats=stats)
+    stats = service.new_sync_stats()
+    service.sync_course(db, '900001', 'WS course', None, snap, client=None, limit=1, now=NOW, stats=stats)
     db.commit()
     run_import(db, build_export())
     assert sorted(c.source for c in db.query(StudyCourse).all()) == ['moodle', 'moodle_export']
@@ -441,7 +441,7 @@ def test_not_a_course_export(db):
 
 
 def test_failed_import_rolls_back_everything(db):
-    with patch.object(zip_import, '_sync_course', side_effect=RuntimeError('boom /secret/path')):
+    with patch.object(zip_import, 'sync_course', side_effect=RuntimeError('boom /secret/path')):
         with pytest.raises(zip_import.ZipImportError) as error:
             run_import(db, build_export())
     assert error.value.category == 'import_failed' and 'secret' not in str(error.value)

@@ -17,6 +17,7 @@ const ACTION_DELAY_MS = 700; // akce trvají chvíli, aby byl vidět busy stav
 const materialImports = [];
 // MRK-78: uložené preference (rozložení Řídicího centra) – /__mock/preferences/reset?fail=all|write simuluje výpadek
 const preferences = new Map();
+const menuLayoutState = { value: null }; // MRK-228
 const preferenceCalls = [];
 const preferenceFail = { mode: null };
 
@@ -1117,6 +1118,14 @@ createServer(async (req, res) => {
     preferences.set("dashboard_layout", body);
     return respond(200, { ok: true });
   }
+  // MRK-228: vlastní menu – samostatně, ať nemíchá počty volání a výpadky kontrol rozložení (MRK-78)
+  if (url.pathname === "/__mock/menu-layout/reset") { menuLayoutState.value = null; return respond(200, { ok: true }); }
+  if (url.pathname === "/__mock/menu-layout") return respond(200, { value: menuLayoutState.value });
+  if (url.pathname === "/preferences/menu_layout") {
+    if (req.method === "PUT") menuLayoutState.value = body?.value ?? null;
+    if (req.method === "DELETE") menuLayoutState.value = null;
+    return respond(200, { key: "menu_layout", value: menuLayoutState.value, updated_at: null }, 40);
+  }
   const pref = /^\/preferences\/([a-z_]+)$/.exec(url.pathname);
   if (pref) {
     if (pref[1] !== "dashboard_layout") return respond(404, { detail: { category: "unknown_preference" } });
@@ -1372,6 +1381,15 @@ createServer(async (req, res) => {
     const e = timetableEntry(++timetableState.seq, body);
     timetableState.entries.push(e);
     return respond(200, e, 200);
+  }
+  // MRK-229: hromadný konec platnosti (všechno, nebo nic jako backend)
+  if (url.pathname === "/calendar/timetable/validity" && req.method === "POST") {
+    const picked = timetableState.entries.filter((e) => (body.entry_ids || []).includes(e.id));
+    if (!picked.length || !body.valid_until) return respond(400, { detail: "Vyber hodiny, kterým se má změnit platnost." });
+    if (picked.some((e) => e.valid_from > body.valid_until)) return respond(400, { detail: "V zadaném období není žádný takový den." });
+    const changed = picked.filter((e) => e.valid_until !== body.valid_until);
+    for (const e of changed) e.valid_until = body.valid_until;
+    return respond(200, { updated: changed.length, entries: timetableState.entries, kinds: TIMETABLE_KINDS }, 200);
   }
   const ttEntry = /^\/calendar\/timetable\/(\d+)$/.exec(url.pathname);
   if (ttEntry) {

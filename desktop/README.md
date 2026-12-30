@@ -219,7 +219,8 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 
 - Zavření okna aplikaci neukončí, dál běží v oznamovací oblasti. Ukončí se přes ikonu → **Ukončit**.
 - **Pozastavit** zastaví komunikaci s Hubem a v Hubu bude PC offline.
-- **Spouštět s Windows** zapne automatický start na pozadí, bez okna.
+- **Spouštět s Windows** zapne automatický start na pozadí, bez okna. Po prvním spárování se zapne samo
+  (MRK-230) – drak pak po restartu PC naskočí bez klikání. Ruční vypnutí platí i po novém spárování.
 - Nastavení je v `%APPDATA%\StandaHub\jarvis-agent.json`, bez tokenu.
 
 ## Vývoj

@@ -294,6 +294,12 @@ Every migrated page follows the same skeleton:
   Co se změnilo, Aktivita and Paměť are not in the menu (`menu: false`): the „Historie a paměť“ card on Nastavení
   and Ctrl+K lead to them, and on them Nastavení is the active item (as Řídicí centrum on Dnes / Týdenní přehled).
   A disabled module disappears from every group and an empty group is not rendered.
+- Custom menu (MRK-228): Nastavení → **Menu** moves any page between the main menu and „Další“ and reorders it
+  (↑ / ↓ buttons, no drag-only interaction). Řídicí centrum stays first and Nastavení last. Stored on the server as UI
+  preference `menu_layout` (`ui_preferences.py`, `[{href, group}]`), so it is the same on PC and phone;
+  `localStorage` is only the first-paint copy (`hooks/useMenuLayout.ts`). Pure logic in `lib/menuLayout.ts`: unknown
+  stored pages are ignored, a new page lands at the end of its default group, a disabled module keeps its stored
+  place. „Obnovit výchozí menu“ deletes the preference. ui-check section 46.
 - Desktop sidebar (MRK-122): sticky, the full window height, scrolls by itself when the window is too low – the page
   scrolls under it. Motion (`app/motion.css`, off under reduced motion): one active-item indicator that glides
   between items (`transform`, `normal` + `emphasized`; placed without transition on first paint), items and the

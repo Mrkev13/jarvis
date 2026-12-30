@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
 import ai  # noqa: E402
+import pending_actions  # noqa: E402
 from database import Base  # noqa: E402
 from models import PendingAction  # noqa: E402
 
@@ -36,21 +37,21 @@ class PendingClaimTestCase(unittest.TestCase):
     def test_claim_is_committed_before_execution(self):
         db = self.Session()
         action_id = ai._store_pending_action(db, "add_finance_transaction", {"amount": 1}, ttl_minutes=30)
-        stored = ai._confirm_pending_action_atomically(db, action_id)
+        stored = pending_actions.claim_pending_action(db, action_id)
         self.assertEqual(stored["status"], "executing")
         other = self.Session()  # např. executor nebo druhé potvrzení
         try:
             self.assertEqual(other.get(PendingAction, int(action_id)).status, "executing")
             with self.assertRaises(Exception):  # druhé potvrzení téže akce = 409
-                ai._confirm_pending_action_atomically(other, action_id)
+                pending_actions.claim_pending_action(other, action_id)
         finally:
             other.close()
             db.close()
 
     def test_audit_entity_id_is_stable(self):
-        self.assertEqual(ai._audit_entity_id("42"), 42)
-        self.assertEqual(ai._audit_entity_id("abc"), ai._audit_entity_id("abc"))
-        self.assertLess(ai._audit_entity_id("abc"), 10**8)
+        self.assertEqual(pending_actions.audit_entity_id("42"), 42)
+        self.assertEqual(pending_actions.audit_entity_id("abc"), pending_actions.audit_entity_id("abc"))
+        self.assertLess(pending_actions.audit_entity_id("abc"), 10**8)
 
 
 if __name__ == "__main__":

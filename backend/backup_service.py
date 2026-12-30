@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 
 from database import SessionLocal
 from models import BackupLog
-from time_utils import local_day_bounds_utc, now_local
+from time_utils import local_day_bounds_utc, now_local, utc_now
 from env_config import env_bool, env_int
 
 logger = logging.getLogger("standa_hub.backup")
@@ -353,7 +353,7 @@ def run_backup(db_session=None) -> int:
         return -1
     db = db_session or SessionLocal()
     try:
-        started = datetime.utcnow()
+        started = utc_now()
         backup_ts = started.strftime("%Y%m%d_%H%M%S_%f")
         ext = "sqlite.gz" if _is_sqlite() else "pgdump.gz"
         filename = f"standa_hub_{backup_ts}.{ext}"
@@ -406,7 +406,7 @@ def run_backup(db_session=None) -> int:
                 ok = False
                 err = "media backup failed"
 
-        finished = datetime.utcnow()
+        finished = utc_now()
         duration = (finished - started).total_seconds()
         metadata = {
             "schema_version": 1,
@@ -454,7 +454,7 @@ def run_backup(db_session=None) -> int:
             db.close()
 
 def _apply_retention(db) -> int:
-    cutoff = datetime.utcnow() - timedelta(days=BACKUP_RETENTION_DAYS)
+    cutoff = utc_now() - timedelta(days=BACKUP_RETENTION_DAYS)
     old_logs = db.query(BackupLog).filter(BackupLog.started_at < cutoff).all()
     deleted = 0
     for log in old_logs:
@@ -521,7 +521,7 @@ def list_backups(db_session=None, limit=20) -> list[dict]:
 
 def should_run_backup_daily(hour_of_day: int = BACKUP_HOUR_OF_DAY, now_utc: datetime | None = None) -> bool:
     """hour_of_day (BACKUP_HOUR_OF_DAY) je hodina v Europe/Prague; „dnes" = pražský den."""
-    now_utc = now_utc if now_utc is not None else datetime.utcnow()
+    now_utc = now_utc if now_utc is not None else utc_now()
     local_now = now_local(now_utc)
     if local_now.hour < hour_of_day:
         return False

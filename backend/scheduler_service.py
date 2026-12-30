@@ -1,4 +1,4 @@
-from datetime import datetime
+from time_utils import utc_now
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
@@ -30,7 +30,7 @@ SINGLE_WORKER_ASSUMPTION_DOC = (
 
 @tracker.tracked("standa_hub_hourly")
 def _run_hourly_job() -> None:
-    print(f"[scheduler] hourly job started at {datetime.utcnow().isoformat()}")
+    print(f"[scheduler] hourly job started at {utc_now().isoformat()}")
     db = SessionLocal()
     try:
         # MRK-20: kroky, které patří modulům (např. snímky automatických cílů), z `ModuleIntegrations.hourly`
@@ -112,7 +112,7 @@ def _run_hourly_job() -> None:
             pass
     finally:
         db.close()
-    print(f"[scheduler] hourly job finished at {datetime.utcnow().isoformat()}")
+    print(f"[scheduler] hourly job finished at {utc_now().isoformat()}")
 
 
 @tracker.tracked("standa_hub_reminders")
@@ -214,7 +214,7 @@ def _run_weekly_review_job() -> None:
 
 def run_job_now() -> dict:
     _run_hourly_job()
-    return {"ok": True, "ran_at": datetime.utcnow().isoformat(), "doc": SINGLE_WORKER_ASSUMPTION_DOC}
+    return {"ok": True, "ran_at": utc_now().isoformat(), "doc": SINGLE_WORKER_ASSUMPTION_DOC}
 
 
 def start_scheduler() -> BackgroundScheduler | None:
@@ -236,7 +236,7 @@ def start_scheduler() -> BackgroundScheduler | None:
             replace_existing=True,
             coalesce=True,
             max_instances=1,
-            next_run_time=datetime.utcnow(),
+            next_run_time=utc_now(),
         )
     if REMINDERS_CHECK_ENABLED:
         sched.add_job(
@@ -247,7 +247,7 @@ def start_scheduler() -> BackgroundScheduler | None:
             replace_existing=True,
             coalesce=True,
             max_instances=1,
-            next_run_time=datetime.utcnow(),
+            next_run_time=utc_now(),
         )
     if DAILY_BRIEFING_ENABLED:
         sched.add_job(
@@ -258,7 +258,7 @@ def start_scheduler() -> BackgroundScheduler | None:
             replace_existing=True,
             coalesce=True,
             max_instances=1,
-            next_run_time=datetime.utcnow(),  # po startu hned dohnat chybějící dnešní přehled
+            next_run_time=utc_now(),  # po startu hned dohnat chybějící dnešní přehled
         )
     if WEEKLY_REVIEW_ENABLED:
         sched.add_job(
@@ -269,7 +269,7 @@ def start_scheduler() -> BackgroundScheduler | None:
             replace_existing=True,
             coalesce=True,
             max_instances=1,
-            next_run_time=datetime.utcnow(),  # po startu dohnat chybějící přehled (nejvýš minulého týdne)
+            next_run_time=utc_now(),  # po startu dohnat chybějící přehled (nejvýš minulého týdne)
         )
     sched.start()
     print(f"[scheduler] started! hourly={'on' if SCHEDULER_ENABLED else 'off'} ({SCHEDULER_INTERVAL_SECONDS}s), "

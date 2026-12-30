@@ -17,6 +17,10 @@ GOAL_INACTIVE_STATUSES = frozenset({"completed", "cancelled", "paused"})
 GOAL_OPEN_EXCLUDED = frozenset({"completed", "cancelled"})
 # Připomínka čeká nebo zazněla a není vyřízená.
 REMINDER_ACTIVE_STATUSES = ("scheduled", "fired")
+# MRK-221: WoT grind – jen „active“ se počítá do AI kontextu; uzavřený grind se nikde neukazuje jako rozjetý.
+GRIND_ACTIVE = "active"
+GRIND_COMPLETED = "completed"
+GRIND_CLOSED_STATUSES = frozenset({"completed", "done", "cancelled"})
 # MFF postava je postavená (automatické cíle).
 MFF_BUILT_STATUSES = frozenset({"built", "hotovo", "done", "completed"})
 
@@ -35,6 +39,10 @@ def is_exam_open(status) -> bool:
 
 def is_goal_inactive(status) -> bool:
     return norm(status) in GOAL_INACTIVE_STATUSES
+
+
+def is_grind_closed(status) -> bool:
+    return norm(status) in GRIND_CLOSED_STATUSES
 
 # MRK-84: druh vzpomínky (Memory.kind). temporary = s datem platnosti (expires_at), po něm se nepoužije.
 MEMORY_KINDS = ("fact", "temporary", "decision")

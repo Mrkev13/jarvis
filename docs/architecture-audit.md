@@ -16,8 +16,8 @@ odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: 
 | Pravidlo | Princip | Stav 2026-12 | Splácí |
 |---|---|---|---|
 | `naive-time` – `datetime.now()` / `utcnow()` / `date.today()` bez zóny | P12 | 24 v 7 souborech (main 8, scheduler 7, backup 4) | MRK-220 |
-| `private-import` – `from modul import _x` mezi moduly aplikace | P4 | 18 v 8 souborech (vč. L13) | MRK-221 |
-| `http-in-service` – `HTTPException` mimo routy | P4 | 8 ve 2 souborech (`ai.py` 7, `upload_limits`) | MRK-222 |
+| `private-import` – `from modul import _x` mezi moduly aplikace | P4 | ~~18 v 8 souborech (vč. L13)~~ 0 – splaceno | MRK-221 |
+| `http-in-service` – `HTTPException` mimo routy | P4 | ~~8 ve 2 souborech~~ 0 – `pending_actions.py` + `UploadTooLarge`, převod na HTTP v `error_handlers.py` | MRK-222 |
 | `env-outside-config` – `os.environ` / `os.getenv` mimo `env_config` | P6 | 43 v 15 souborech (vč. L12 `DATABASE_URL`) | MRK-223 |
 | `fetch()` mimo `lib/api.ts` – hlídá ESLint (`no-restricted-syntax` v `frontend/eslint.config.mjs`) | P6 | 3 zdůvodněné výjimky (`eslint-disable-next-line`: login 2×, herní manifest) | MRK-223 |
 | `file-size` – soubor nad 600 řádků nesmí růst | P16 | 19 souborů; největší `main.py` 3152, `roam.rs` 2645, `desktop main.rs` 1436, `tools.py` 1338 | MRK-224, MRK-225, MRK-226 |
@@ -27,14 +27,14 @@ odebrat (`--update`), takže baseline je vždy přesný seznam dluhu. Přehled: 
 | Princip | Stav | Poznámka |
 |---|---|---|
 | P1 KISS, P2 YAGNI | ✅ | Scheduler zůstal u malých funkcí, Proactive Engine (MRK-170) má jedno pravidlo = jedna funkce. |
-| P3 DRY | ⚠️ | Stavové literály v `finance_integrations`, `work_integrations`, `wot_integrations` (dřív L14 v `main.py`) → MRK-221. |
+| P3 DRY | ✅ | Stavové literály v `finance_integrations`, `work_integrations`, `wot_integrations` (a `wot_service`) přešly na `statuses.py` (`is_goal_inactive`, `is_grind_closed`, `GRIND_*`) – MRK-221. |
 | P5 Separation of concerns | ⚠️ | Doménová logika v handlerech `main.py` (dashboard, `/chat`, `/work/session`) – L1 → MRK-224. |
 | P7 Deterministicky před AI, P8 AI není databáze | ✅ | Snapshoty, planner, finance mimo AI (MRK-60, `finance_ai_policy.py`). |
 | P9 Bezpečné zápisy | ✅ | Všechny AI zápisy přes pending action; `tools.py` zápisy duplikují REST (L7) → MRK-225. |
 | P10 Graceful degradation, P11 Idempotence, P13 Limity | ✅ | Izolované joby, `dedupe_key`, outbox událostí; bez nálezu. |
 | P14 Logy bez secrets | ✅ | Off-site/finance výstupy jen počty a stavy (MRK-68, MRK-217). |
 | P15 Aditivní migrace | ✅ | Alembic round-trip + drift v CI. |
-| P17 Stabilní rozhraní | ⚠️ | Nepoužívané `GET /ai/confirm/{id}` a `POST /ai/execute` (L10) → MRK-222. |
+| P17 Stabilní rozhraní | ✅ | Nepoužívané `GET /ai/confirm/{id}` a `POST /ai/execute` (L10) smazané v MRK-222. |
 | P18 Testy | ⚠️ | Pytest + pytest-socket, fake hodiny; in-memory DB setup kopírovaný v 59 souborech (L8, nízká priorita). |
 | P19 Historie | ✅ | MRK-29 audit, `domain_events` + `activity_logs`. |
 
@@ -141,7 +141,7 @@ alembic: 12 revisions (0001–0012), additive since 0007
 | R9 | `/ai` page 2150 lines (formatters, markdown, local `WeeklyPlanCard` name clash) | ROADMAP 4 | med | split components |
 | R10 | `middleware.ts` deprecated in Next 16 (`proxy.ts`); `API_URL` defined 3× | ROADMAP 4 | low | rename + one constant |
 | L1 | `main.py` 2.9k lines, 83 routes, domain logic in handlers (`/chat`, `/work/session`, dashboard) | LATER | med | APIRouter per module when touched |
-| L2 | `ai.py` mixes client/retry, chat loop, pending state machine (raises `HTTPException`), audit | LATER | med | `llm_client.py` + `pending_actions.py` |
+| L2 | `ai.py` mixes client/retry, chat loop, audit – pending state machine moved to `pending_actions.py` (no `HTTPException`) in MRK-222 | PARTIAL | med | `llm_client.py` remains |
 | L3 | Background jobs import the whole chat stack (`structured_llm` → `ai`) | LATER | low | solved by L2 |
 | L4 | Briefing/weekly near-duplicate claim/generate/notify/run_scheduled | LATER | med | extract at third instance |
 | L5 | 4 notification creation sites without a shared create-once helper | LATER | low | helper with next new type |
@@ -149,10 +149,10 @@ alembic: 12 revisions (0001–0012), additive since 0007
 | L7 | `tools.py` write functions duplicate REST handlers (finance, work, goals…) | LATER | med | domain service per module (Roadmap 5) |
 | L8 | In-memory DB setup copied in 33 test files | LATER | low | helper for new tests, migrate when touched |
 | L9 | `datetime.utcnow()` (deprecated in 3.12) ~30 uses | LATER | low | mechanical swap to `utc_now()` |
-| L10 | Unused endpoints `GET /ai/confirm/{id}`, `POST /ai/execute` | LATER (delete) | low | remove after confirming no external client |
+| L10 | ~~Unused endpoints `GET /ai/confirm/{id}`, `POST /ai/execute`~~ – deleted in MRK-222 (no caller in frontend, desktop or mock API) | DONE | – | – |
 | L11 | `classify_areas` matches "test" as school (follow-up #1) | LATER | low | heuristic tuning + test |
 | L12 | `DATABASE_URL` default differs (database.py none vs backup/alembic sqlite) | LATER | low | one default in env_config |
-| L13 | Two older private cross-module imports remain: `main.py` ← `ai._get_pending_action` / `ai._check_pending_expired`; `reminder_actions.py` ← `mutation_service._find_targets` / `_snapshot` | LATER | low | public names when L2 / reminders are touched |
+| L13 | ~~Two older private cross-module imports~~ – done in MRK-221: all cross-module private imports now use public names (`get_pending_action`, `check_pending_expired`, `find_targets`, `entity_snapshot`, …) | DONE | – | – |
 | L14 | Hard-coded status literals in `main.py`: goal lists `("completed", "cancelled", "paused")` (~l. 2057, 2107, duplicate `GOAL_INACTIVE_STATUSES`) and WoT grind `("completed", "done", "cancelled")` (~l. 2205) | LATER | low | use `statuses.py` (consistency follow-up) |
 | D1 | Single `ZoneInfo` in `time_utils`, tool registry/router, mutation plan/stale/undo design, delivery layering, structured_llm core | LEAVE | – | coherent, well tested |
 | D2 | Scheduler boilerplate (4 small jobs) | LEAVE | – | no job framework (YAGNI) |

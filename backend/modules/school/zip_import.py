@@ -2,7 +2,7 @@
 
 Input = the official Moodle feature „Stáhnout obsah kurzu" (one ZIP per course); no token, no scraping, no login
 automation. One shared core: the export is parsed into the MRK-42 `CourseSnapshot`/`RemoteFile` model and applied by
-`service._sync_course` – same tables, identity scheme, storage, extraction, domain events, Search and What Changed.
+`service.sync_course` – same tables, identity scheme, storage, extraction, domain events, Search and What Changed.
 The UI upload and the folder wrapper (`scripts/import_moodle_zips.py`) both call `import_course_export`.
 
 Identity: the export's own folder numbers under the separate source `moodle_export`. They are NOT Moodle API ids
@@ -32,7 +32,7 @@ from urllib.parse import unquote
 from env_config import env_int
 from modules.school.moodle import MoodleSyncError, max_file_bytes
 from modules.school.service import (
-    STORABLE, CourseSnapshot, MaterialError, RemoteFile, _identity, _new_stats, _sync_course, _text, material_type_for,
+    STORABLE, CourseSnapshot, MaterialError, RemoteFile, material_identity, new_sync_stats, sync_course, clip_text, material_type_for,
 )
 from time_utils import utc_now
 
@@ -287,7 +287,7 @@ def parse_export(zf: zipfile.ZipFile, limit: int) -> CourseExport:
         activity_id = match.group(1)
         events = _outline(zf, pages.get(folder), html_budget)
         headings = [text for tag, text in events if tag in ('h1', 'h2', 'h3', 'h4') and text and text != course_name]
-        title = (_text(headings[0], 300) if headings else None) or _fallback_name(folder)
+        title = (clip_text(headings[0], 300) if headings else None) or _fallback_name(folder)
         present = {'/'.join(i.filename.split('/')[3:]): i for i in contents.get(folder, [])}
         listed: dict[str, None] = {}  # ordered set
         for tag, value in events:
@@ -302,12 +302,12 @@ def parse_export(zf: zipfile.ZipFile, limit: int) -> CourseExport:
         listed_missing += len(missing)
         for rel, info in entries:
             segments = rel.split('/')
-            file_name = _text(segments[-1], 255)
+            file_name = clip_text(segments[-1], 255)
             if file_name is None or any(not s or s in ('.', '..') for s in segments):
                 snap.errors += 1
                 continue
             path = '/' + '/'.join(segments[:-1]) + '/' if len(segments) > 1 else '/'
-            identity = _identity(activity_id, path, file_name)
+            identity = material_identity(activity_id, path, file_name)
             if identity in seen:
                 snap.duplicates += 1
                 continue
@@ -321,14 +321,14 @@ def parse_export(zf: zipfile.ZipFile, limit: int) -> CourseExport:
             label = title if len(entries) == 1 else f'{title} – {file_name}'
             snap.files.append(RemoteFile(
                 external_id=identity, module_external_id=activity_id, title=label[:300],
-                section_name=_text(sections.get(folder), 300), file_name=file_name, material_type=material_type,
+                section_name=clip_text(sections.get(folder), 300), file_name=file_name, material_type=material_type,
                 mime_type=None, size_bytes=info.file_size if info is not None else None, source_modified_at=None,
                 file_url=info.filename if info is not None else None, content_sha256=digest))
 
     codes = list(dict.fromkeys(_COURSE_CODE.findall(root)))
     return CourseExport(
-        external_id=export_id, name=_text(course_name, 300) or _fallback_name(root),
-        short_name=_text(', '.join(codes), 100) if codes else None, snapshot=snap, files=files,
+        external_id=export_id, name=clip_text(course_name, 300) or _fallback_name(root),
+        short_name=clip_text(', '.join(codes), 100) if codes else None, snapshot=snap, files=files,
         activities=activities, listed_missing=listed_missing, archives_ignored=archives_ignored)
 
 
@@ -344,10 +344,10 @@ def import_course_export(db, fileobj, *, now=None) -> dict:
         limit = max_file_bytes()
         export = parse_export(zf, limit)
         now = now or utc_now()
-        stats = _new_stats()
+        stats = new_sync_stats()
         failed = False
         try:
-            course = _sync_course(db, export.external_id, export.name, export.short_name, export.snapshot,
+            course = sync_course(db, export.external_id, export.name, export.short_name, export.snapshot,
                                   _ZipClient(zf, export.files), limit, now, stats, source=SOURCE, context=CONTEXT)
             db.commit()
         except Exception:  # noqa: BLE001 - nothing half-imported; no upstream text leaks to the client
