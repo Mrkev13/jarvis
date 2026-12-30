@@ -1074,11 +1074,99 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
 test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #230)", async () => {
   const { readFile } = await import("node:fs/promises");
   const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
-  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season"\] \}\)/);
+  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season", "data-accessory"\] \}\)/);
   assert.match(rt, /setInterval\(seasonStill, 60000\)/);
   const body = rt.slice(rt.indexOf("const seasonStill"), rt.indexOf("new MutationObserver(seasonStill)"));
   assert.match(body, /reduceMotion\.matches/);
   assert.match(body, /seasonTarget\(\) === seasonKey/);
   assert.match(body, /seasonCheckedAt = -Infinity/);
   assert.match(body, /still\(\)/);
+});
+
+// MRK-243: inventář doplňků a bidýlko (ui/dragon-wardrobe.js)
+const wardrobe = await import("../../ui/dragon-wardrobe.js");
+
+const meshStats = (group) => {
+  let tris = 0;
+  let meshes = 0;
+  group.traverse((o) => {
+    if (o.isMesh) {
+      meshes += 1;
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+  });
+  return { tris, meshes };
+};
+
+test("inventář: volba doplňku – auto = sezóna, none = základní model, předmět přebíjí sezónu (MRK-243)", () => {
+  assert.equal(wardrobe.accessoryWanted("auto", "on", "2026-12-24"), "hat");
+  assert.equal(wardrobe.accessoryWanted("auto", "off", "2026-12-24"), null, "sezóna vypnutá");
+  assert.equal(wardrobe.accessoryWanted("none", "on", "2026-12-24"), null, "vypnutí vrátí základní model");
+  assert.equal(wardrobe.accessoryWanted("crown", "on", "2026-12-24"), "crown");
+  assert.equal(wardrobe.accessoryWanted("headset", "off", "2026-07-01"), "headset", "předmět nezávisí na sezóně");
+  assert.equal(wardrobe.accessoryWanted("fireworks", "on", "2026-07-01"), null, "ohňostroj jen sezónně");
+  assert.equal(wardrobe.accessoryWanted("bogus", "on", "2026-10-30"), "pumpkin", "neznámé = auto");
+  assert.equal(wardrobe.accessoryWanted(undefined, "on", "2026-07-01"), null);
+});
+
+test("bidýlko: jen známé vzhledy, vidět jen doma v klidu (MRK-243)", () => {
+  assert.equal(wardrobe.perchKind("ring"), "ring");
+  assert.equal(wardrobe.perchKind("none"), null);
+  assert.equal(wardrobe.perchKind("throne"), null);
+  assert.equal(wardrobe.perchKind(undefined), null);
+  assert.equal(wardrobe.perchVisible(undefined, undefined), true, "po startu sedí doma");
+  assert.equal(wardrobe.perchVisible("rest", undefined), true);
+  assert.equal(wardrobe.perchVisible("rest", "curious"), false, "odpočinek na výletě");
+  for (const phase of ["walk", "fly", "glide", "take_off", "land"]) assert.equal(wardrobe.perchVisible(phase, undefined), false, phase);
+});
+
+test("inventář: předměty a bidýlka jsou malé modely v mezích a jdou uvolnit (MRK-243)", () => {
+  for (const kind of wardrobe.HEAD_ITEMS) {
+    const acc = wardrobe.buildWearable(THREE, kind, 0.4);
+    assert.equal(acc.kind, kind);
+    const { tris, meshes } = meshStats(acc.group);
+    assert.ok(meshes > 0 && tris < 3000, `${kind}: ${tris} trojúhelníků`);
+    const box = new THREE.Box3().setFromObject(acc.group);
+    assert.ok(box.getSize(new THREE.Vector3()).x < 0.4 * 1.2, `${kind}: není širší než hlava`);
+    season.disposeAccessory(acc);
+  }
+  for (const kind of wardrobe.PERCHES.filter((k) => k !== "none")) {
+    const perch = wardrobe.buildPerch(THREE, kind, 1);
+    const { tris, meshes } = meshStats(perch.group);
+    assert.ok(meshes > 0 && tris < 3000, `${kind}: ${tris} trojúhelníků`);
+    const box = new THREE.Box3().setFromObject(perch.group);
+    assert.ok(box.max.y <= 0.25 && box.min.y >= -0.2, `${kind}: leží pod nohama (y ${box.min.y.toFixed(2)}…${box.max.y.toFixed(2)})`);
+    assert.ok(box.getSize(new THREE.Vector3()).x <= 1.25, `${kind}: nepřesahuje šířku draka`);
+    perch.update(1.3);
+    wardrobe.disposePerch(perch);
+  }
+  assert.throws(() => wardrobe.buildPerch(THREE, "throne", 1));
+  assert.throws(() => wardrobe.buildHeadItem(THREE, "lootbox", 1));
+});
+
+test("inventář je napojený: seznamy sedí s agentem, kosmetika mimo masku kliknutí, omezený pohyb (MRK-243)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rs = await read("../../agent-core/src/wardrobe.rs");
+  const list = (name) => JSON.parse(rs.match(new RegExp(`${name}: \\[&str; \\d+\\] =\\s*(\\[[^\\]]*\\])`))[1]);
+  assert.deepEqual(list("ACCESSORY_CHOICES"), wardrobe.ACCESSORY_CHOICES);
+  assert.deepEqual(list("PERCHES"), wardrobe.PERCHES);
+  const html = await read("../../ui/index.html");
+  for (const p of wardrobe.PERCHES) assert.match(html, new RegExp(`<option value="${p}"`), `bidýlko ${p} v nastavení`);
+  assert.match(html, /id="dragon-accessory"/);
+  const ui = await read("../../ui/main.js");
+  assert.match(ui, /invoke\("set_dragon_wardrobe"/);
+  assert.match(await read("../../src-tauri/src/main.rs"), /set_dragon_wardrobe,/);
+  const m = await read("../../ui/mascot.js");
+  assert.match(m, /jarvis\.dataset\.accessory = accessory/);
+  assert.match(m, /jarvis\.dataset\.perch = perch/);
+  const rt = await read("../../ui/mascot3d.js");
+  const alpha = rt.slice(rt.indexOf("const sendAlpha"), rt.indexOf("let alphaRaf"));
+  assert.match(alpha, /const hidden = cosmetics\(\);/, "maska kliknutí bez kosmetiky (hitbox se nemění)");
+  assert.ok(alpha.indexOf("g.visible = false") < alpha.indexOf("gl.readPixels"), "skrýt před čtením masky");
+  assert.ok(alpha.indexOf("g.visible = true") > alpha.indexOf("gl.readPixels"), "po čtení vrátit");
+  assert.match(rt, /const cosmetics = \(\) => \[accessory\?\.group, perch\?\.group, \.\.\.badges\.values\(\)\]/);
+  assert.match(rt, /attributeFilter: \["data-perch", "data-roam", "data-roam-reason"\]/);
+  assert.match(rt, /updatePerch\(t\);\n    renderer\.render/);
 });

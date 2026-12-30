@@ -39,7 +39,8 @@ import {
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
-import { buildAccessory, disposeAccessory, pragueDate, seasonWanted } from "./dragon-season.js";
+import { buildAccessory, disposeAccessory, pragueDate } from "./dragon-season.js";
+import { accessoryWanted, buildPerch, buildWearable, disposePerch, perchKind, perchVisible } from "./dragon-wardrobe.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
 const MOOD_COLORS = {
@@ -289,6 +290,10 @@ async function build(renderer) {
     upright: headQinv.clone(),
     facing: headQinv.clone().multiply(camYaw),
     skyAt: idleHead.clone().add(new THREE.Vector3(0.32, 0.42, 0)),
+    // MRK-243: bidýlko pod nohama – pod hlavou sedícího draka (střed obálky je posunutý dlouhým ocasem),
+    // velikost podle hloubky těla, ať se vejde do okna
+    perchAt: new THREE.Vector3(idleHead.x, box.min.y, center.z),
+    perchUnit: size.z * 0.75,
   };
 
   return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, season, reactor: node("Reactor"), rest: { headQ: head.quaternion.clone() } };
@@ -335,7 +340,13 @@ async function start() {
     const width = gl.drawingBufferWidth;
     const height = gl.drawingBufferHeight;
     if (!alphaBuf || alphaBuf.length !== width * height * 4) alphaBuf = new Uint8Array(width * height * 4);
+    // MRK-243: maska jen z draka – kosmetiku na jeden snímek skrýt, přečíst a hned vykreslit zpátky s ní
+    const hidden = cosmetics();
+    for (const g of hidden) g.visible = false;
+    if (hidden.length) renderer.render(s.scene, s.camera);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, alphaBuf);
+    for (const g of hidden) g.visible = true;
+    if (hidden.length) renderer.render(s.scene, s.camera);
     jarvis.dispatchEvent(new CustomEvent("jarvis-alpha", { detail: { data: alphaBuf, width, height } }));
   };
   let alphaRaf = 0;
@@ -378,15 +389,15 @@ async function start() {
   let accessory = null;
   let seasonKey = "";
   let seasonCheckedAt = -Infinity;
-  const seasonTarget = () => {
-    const setting = jarvis.dataset.season || "on";
-    return `${setting}:${seasonWanted(setting, pragueDate())}`;
-  };
+  // MRK-243: doplněk z inventáře (data-accessory) – `auto` = sezónní jako dosud
+  const wearSetting = () => `${jarvis.dataset.season || "on"}/${jarvis.dataset.accessory || "auto"}`;
+  const wearWanted = () => accessoryWanted(jarvis.dataset.accessory || "auto", jarvis.dataset.season || "on", pragueDate());
+  const seasonTarget = () => `${wearSetting()}:${wearWanted()}`;
   const updateSeason = (now, t) => {
-    const setting = jarvis.dataset.season || "on";
+    const setting = wearSetting();
     if (now - seasonCheckedAt >= 60000 || !seasonKey.startsWith(`${setting}:`)) {
       seasonCheckedAt = now;
-      const want = seasonWanted(setting, pragueDate());
+      const want = wearWanted();
       const key = `${setting}:${want}`;
       if (key !== seasonKey) {
         seasonKey = key;
@@ -402,7 +413,7 @@ async function start() {
             accessory.group.position.copy(a.skyAt);
             s.scene.add(accessory.group);
           } else {
-            accessory = buildAccessory(THREE, want, a.unit);
+            accessory = buildWearable(THREE, want, a.unit);
             accessory.group.position.copy(a.crownAt);
             accessory.group.quaternion.copy(want === "pumpkin" ? a.facing : a.upright);
             s.head.add(accessory.group);
@@ -412,6 +423,29 @@ async function start() {
     }
     accessory?.update(t);
   };
+
+  // MRK-243: bidýlko pod drakem – jen doma v klidu (data-roam bez důvodu cesty); vzhled z data-perch
+  let perch = null;
+  const updatePerch = (t) => {
+    const kind = perchKind(jarvis.dataset.perch);
+    if ((perch?.kind || null) !== kind) {
+      if (perch) {
+        perch.group.removeFromParent();
+        disposePerch(perch);
+        perch = null;
+      }
+      if (kind) {
+        perch = buildPerch(THREE, kind, s.season.perchUnit);
+        perch.group.position.copy(s.season.perchAt);
+        s.scene.add(perch.group);
+      }
+    }
+    if (!perch) return;
+    perch.group.visible = perchVisible(jarvis.dataset.roam, jarvis.dataset.roamReason);
+    if (perch.group.visible) perch.update(t);
+  };
+  // kosmetika (doplněk, bidýlko, odznaky) nemění hitbox: maska průchozího kliknutí se kreslí bez ní
+  const cosmetics = () => [accessory?.group, perch?.group, ...badges.values()].filter((g) => g?.visible);
 
   const color = new THREE.Color(MOOD_COLORS.idle);
   const target = new THREE.Color(MOOD_COLORS.idle);
@@ -729,6 +763,7 @@ async function start() {
 
     updateBadges();
     updateSeason(now, t);
+    updatePerch(t);
     renderer.render(s.scene, s.camera);
     if (alphaWanted) sendAlpha();
   };
@@ -791,8 +826,17 @@ async function start() {
     seasonCheckedAt = -Infinity;
     still();
   };
-  new MutationObserver(seasonStill).observe(jarvis, { attributes: true, attributeFilter: ["data-season"] });
+  new MutationObserver(seasonStill).observe(jarvis, { attributes: true, attributeFilter: ["data-season", "data-accessory"] });
   setInterval(seasonStill, 60000);
+  // MRK-243: omezený pohyb – jiné bidýlko nebo návrat domů / odlet si vyžádá jeden statický snímek
+  const perchStill = () => {
+    if (!reduceMotion.matches || document.hidden) return;
+    const kind = perchKind(jarvis.dataset.perch);
+    const visible = perchVisible(jarvis.dataset.roam, jarvis.dataset.roamReason);
+    if ((perch?.kind || null) === kind && (!perch || perch.group.visible === visible)) return;
+    still();
+  };
+  new MutationObserver(perchStill).observe(jarvis, { attributes: true, attributeFilter: ["data-perch", "data-roam", "data-roam-reason"] });
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
   // hned nový snímek (i při omezeném pohybu)

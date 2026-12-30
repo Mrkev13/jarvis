@@ -35,6 +35,7 @@ use agent_core::replays::{self, ReplayState, ReplayWatcher, ScanOutcome};
 use agent_core::roam::Roamer;
 use agent_core::shortcuts;
 use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
+use agent_core::wardrobe;
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -261,15 +262,24 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
         .unwrap_or(0);
     if tracker.poll(hub, now).is_ok() {
         // MRK-203: vyřízeno jinde (telefon, Hub) → bublina s tlačítky u draka zmizí
-        let mut st = lock(&shared.state);
-        // MRK-215: odznaky za minulý týden (platnost hlídá datum, ne bublina)
-        st.rewards = tracker.rewards(&system::local_date());
-        if st
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.fresh(now) && tracker.resolved_elsewhere(n))
-        {
-            st.notice = None;
+        let rewards = {
+            let mut st = lock(&shared.state);
+            // MRK-215: odznaky za minulý týden (platnost hlídá datum, ne bublina)
+            st.rewards = tracker.rewards(&system::local_date());
+            if st
+                .notice
+                .as_ref()
+                .is_some_and(|n| n.fresh(now) && tracker.resolved_elsewhere(n))
+            {
+                st.notice = None;
+            }
+            st.rewards.clone()
+        };
+        // MRK-243: odznak odemyká předmět v inventáři natrvalo (config se uloží jen při novém odemčení;
+        // zámek stavu už je uvolněný)
+        let fresh = wardrobe::newly_unlocked(&lock(&shared.config).mascot_unlocked, &rewards);
+        if !fresh.is_empty() {
+            let _ = shared.update_config(|c| c.mascot_unlocked.extend(fresh));
         }
     }
     let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
@@ -643,6 +653,10 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
+    /// MRK-243
+    mascot_accessory: String,
+    mascot_perch: String,
+    mascot_inventory: Vec<wardrobe::InventoryEntry>,
 }
 
 #[tauri::command]
@@ -679,6 +693,12 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
+        mascot_accessory: wardrobe::effective_accessory(
+            &cfg.mascot_accessory,
+            &cfg.mascot_unlocked,
+        ),
+        mascot_perch: wardrobe::effective_perch(&cfg.mascot_perch),
+        mascot_inventory: wardrobe::inventory(&cfg.mascot_unlocked),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -762,7 +782,7 @@ fn set_replays(shared: State<'_, Arc<Shared>>, enabled: bool, dir: String) -> Re
 /// MRK-17: co má postavička ukázat (výraz, bublina, popisek).
 #[tauri::command]
 fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
-    let (paused, reactor, power, sound, rewards_on, season) = {
+    let (paused, reactor, power, sound, rewards_on, season, wear) = {
         let c = lock(&shared.config);
         (
             c.paused,
@@ -771,6 +791,10 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
             (c.mascot_sound, c.mascot_volume, c.mascot_sound_quiet),
             c.mascot_rewards,
             c.mascot_season,
+            (
+                wardrobe::effective_accessory(&c.mascot_accessory, &c.mascot_unlocked),
+                wardrobe::effective_perch(&c.mascot_perch),
+            ),
         )
     };
     let now = SystemTime::now()
@@ -789,6 +813,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         view.rewards.clear();
     }
     view.season = season;
+    (view.accessory, view.perch) = wear;
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
@@ -989,6 +1014,24 @@ fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), St
 fn set_dragon_season(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
     shared.update_config(|c| c.mascot_season = on)?;
     Ok(())
+}
+
+/// MRK-243: doplněk z inventáře a vzhled bidýlka. Neznámý nebo zamčený předmět je chyba (nic se neuloží).
+#[tauri::command]
+fn set_dragon_wardrobe(
+    shared: State<'_, Arc<Shared>>,
+    accessory: String,
+    perch: String,
+) -> Result<(), String> {
+    let unlocked = lock(&shared.config).mascot_unlocked.clone();
+    let accessory = wardrobe::validate_accessory(&accessory, &unlocked)?;
+    let perch = wardrobe::validate_perch(&perch)?;
+    shared
+        .update_config(|c| {
+            c.mascot_accessory = accessory;
+            c.mascot_perch = perch;
+        })
+        .map(|_| ())
 }
 
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
@@ -1343,6 +1386,7 @@ fn main() {
             set_dragon_sound,
             set_dragon_rewards,
             set_dragon_season,
+            set_dragon_wardrobe,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,

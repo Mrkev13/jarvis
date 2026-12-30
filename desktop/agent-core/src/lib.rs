@@ -21,3 +21,4 @@ pub mod replays;
 pub mod roam;
 pub mod shortcuts;
 pub mod update;
+pub mod wardrobe;
