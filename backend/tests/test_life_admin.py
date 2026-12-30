@@ -29,6 +29,8 @@ from database import Base  # noqa: E402
 from models import ActivityLog, DomainEvent, LifeDocument, LifeSubscription  # noqa: E402
 from module_registry import ModuleAccess  # noqa: E402
 from modules.life_admin import service  # noqa: E402
+from modules.life_admin import integrations as life_admin_integrations  # noqa: E402
+from module_contracts import BriefingRequest  # noqa: E402
 
 TODAY = date(2027, 1, 10)
 NOW_UTC = datetime(2027, 1, 10, 8, 0)  # 9:00 Praha
@@ -235,10 +237,14 @@ class LifeAdminIntegrationTestCase(unittest.TestCase):
                                     access=ModuleAccess({}))
         self.assertNotIn("life_admin", ctx.sections)
         self.assertNotIn("199", ctx.text)
-        line = service.subscription_line(self.due, TODAY)
-        self.assertEqual(line, "Spotify – platba dnes (10. 1. 2027)")
-        self.assertEqual(service.document_line(self.expired, TODAY),
-                         "Pas (Cestovní pas) – platnost skončila před 8 dny (2. 1. 2027)")
+        items = {i.ref: i for i in life_admin_integrations.briefing_items(
+            BriefingRequest(db=self.db, today=TODAY, now=NOW_UTC))}
+        due = items[f"life_subscription:{self.due.id}"]
+        self.assertEqual((due.section, due.label, due.when), ("today", "Předplatné Spotify", "platba dnes (10. 1. 2027)"))
+        expired = items[f"life_document:{self.expired.id}"]
+        self.assertEqual((expired.section, expired.label, expired.when),
+                         ("overdue", "Pas (Cestovní pas)", "platnost skončila před 8 dny (2. 1. 2027)"))
+        self.assertNotIn("199", " ".join(f"{i.label} {i.when} {i.detail}" for i in items.values()))
 
     def test_registered_only_through_the_registry(self):
         m = mr.ModuleAccess({}).get("life_admin")

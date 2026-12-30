@@ -345,6 +345,45 @@ class TimelineSource:
     free_blocks: Callable[[TimelineRequest, int], Any] | None = None
 
 
+# ---------- Denní přehled (briefing_snapshot, MRK-232) ----------
+
+BRIEFING_SECTIONS = ("today", "overdue", "soon")
+
+
+@dataclass(frozen=True)
+class BriefingRequest:
+    """Vstup zdroje: `today` = pražský den přehledu, `now` = naive UTC."""
+    db: Any
+    today: date
+    now: datetime
+
+
+@dataclass(frozen=True)
+class BriefingItem:
+    """Jedna položka modulu ve snímku Denního přehledu – krátký deterministický text, žádné částky (MRK-60).
+
+    `section` = „today" | „overdue" | „soon"; `ref` = „<typ>:<id>" (typ musí být v `BriefingSource.kinds`);
+    `when` = lidský popis termínu („platba zítra"), `date` = den pro řazení."""
+    section: str
+    ref: str
+    label: str
+    when: str = ""
+    date: date | None = None
+    url: str = "/"
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BriefingSource:
+    """Položky modulu pro Denní přehled. `kinds` = typy refů, které zdroj vrací (staticky – grounding a čištění
+    refů z textu LLM je musí znát předem). Řazení, stropy sekcí, rozpočet tokenů, „NOVÉ" a izolaci chyb drží
+    briefing_snapshot."""
+    name: str
+    order: int
+    kinds: tuple[str, ...]
+    build: Callable[[BriefingRequest], list[BriefingItem]]
+
+
 # ---------- souhrn příspěvků modulu ----------
 
 
@@ -361,6 +400,7 @@ class ModuleIntegrations:
     watch_rules: tuple[WatchRule, ...] = ()  # MRK-170: Proactive Engine
     changes: tuple[ChangeSource, ...] = ()
     timeline: tuple[TimelineSource, ...] = ()
+    briefing: tuple[BriefingSource, ...] = ()  # MRK-232: Denní přehled
     # REST modulu (fastapi.APIRouter). main.py připojí routery VŠECH modulů; vypnutý modul hlídá
     # main.require_module_available (404 podle `api_prefixes`) a auth platí stejně jako pro ostatní cesty.
     routers: tuple[Any, ...] = ()
@@ -383,5 +423,6 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "watch_rules": None,
     "changes": None,
     "timeline": "today",
+    "briefing": "today",
     "routers": None,
 }
