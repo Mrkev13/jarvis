@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { AiBudgetSettings } from "@/components/jarvis/AiBudgetSettings";
 import { FeedbackReports } from "@/components/jarvis/FeedbackReports";
 import { PersonalitySettings } from "@/components/jarvis/PersonalitySettings";
 import { VisionSettings } from "@/components/jarvis/VisionSettings";
@@ -9,7 +10,7 @@ import { Card, ContentContainer, EmptyState, HudLabel, PageHeader, Tabs } from "
 
 // MRK-184: nastavení Jarvise jako asistenta (ne jen desktopové aplikace). Funkční je zatím Osobnost; Vzhled,
 // Chování a Hlas jsou připravené sekce pro navazující issues.
-type Section = "personality" | "feedback" | "vision" | "appearance" | "behavior" | "voice";
+type Section = "personality" | "feedback" | "vision" | "budget" | "appearance" | "behavior" | "voice";
 
 const SECTIONS: { value: Section; label: string; soon?: string }[] = [
   { value: "personality", label: "Osobnost" },
@@ -17,6 +18,8 @@ const SECTIONS: { value: Section; label: string; soon?: string }[] = [
   { value: "feedback", label: "Nahlášené odpovědi" },
   // MRK-207: snímek obrazovky z PC → vision model (výchozí vypnuto)
   { value: "vision", label: "Obrazovka z PC" },
+  // MRK-258: tvrdé limity volání/tokenů a povolené modely (pojistka proti nechtěným nákladům)
+  { value: "budget", label: "Limity AI" },
   { value: "appearance", label: "Vzhled", soon: "Vzhled draka a rozhraní Jarvise." },
   { value: "behavior", label: "Chování", soon: "Kdy a jak Jarvis sám reaguje na tvůj den." },
   { value: "voice", label: "Hlas", soon: "Hlasová komunikace s Jarvisem." },
@@ -40,6 +43,8 @@ export default function JarvisSettingsPage() {
           <FeedbackReports />
         ) : section === "vision" ? (
           <VisionSettings />
+        ) : section === "budget" ? (
+          <AiBudgetSettings />
         ) : (
           <Card data-testid={`jarvis-section-${section}`}>
             <EmptyState>

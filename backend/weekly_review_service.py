@@ -26,7 +26,7 @@ from llm_budget import estimate_tokens
 from models import Notification, WeeklyReview
 from planner_guard import build_evidence, strict_text_problems
 from structured_llm import StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object
-from structured_llm import request_params as _structured_params
+from structured_llm import BUDGET_TEXT, request_params as _structured_params
 from time_utils import local_to_utc, to_local, utc_now
 from text_utils import WEEKDAYS_CZ
 from weekly_snapshot import (
@@ -52,7 +52,7 @@ STALE_GENERATING = timedelta(minutes=10)
 ON_TIME_WINDOW = timedelta(hours=1)  # později = trigger „catchup"
 MAX_DROP_RATIO = 0.5  # víc než polovina položek s neplatným odkazem → odpověď se odmítne
 RETRY_DELAYS = {
-    "daily_limit": timedelta(hours=3),
+    "budget": timedelta(hours=3), "daily_limit": timedelta(hours=3),  # budget = limity AI v Hubu (MRK-258)
     "rate_limit": timedelta(minutes=15),
     "provider": timedelta(minutes=15),
     "invalid_response": timedelta(minutes=30),
@@ -64,7 +64,7 @@ RETRY_DELAYS = {
     "request_rejected": timedelta(hours=6),
 }
 ERROR_TEXT = {
-    "daily_limit": "AI má vyčerpaný denní limit – zkusím to později (nebo ručně).",
+    "budget": BUDGET_TEXT, "daily_limit": "AI má vyčerpaný denní limit – zkusím to později (nebo ručně).",
     "rate_limit": "AI je teď přetížená – zkusím to za chvíli.",
     "provider": "AI služba neodpověděla – zkusím to později.",
     "invalid_response": "AI vrátila neplatnou odpověď – zkusím to znovu.",

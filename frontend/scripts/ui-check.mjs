@@ -3561,6 +3561,37 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28a1) MRK-258 – Jarvis → Limity AI: využití (odhad, ne faktura), nepovolený Vision model, validace, uložení
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  await fetch(`${MOCK}/__mock/budget/reset`);
+  const { ctx, page, errors } = await open("/jarvis/settings", { width, height: 900 });
+  await page.getByRole("tab", { name: "Limity AI" }).click();
+  const card = page.getByTestId("jarvis-budget");
+  await card.getByTestId("jarvis-budget-usage").waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`limity AI ${label}: čtyři ukazatele využití`, (await card.getByTestId("jarvis-budget-usage").locator("li").count()) === 4);
+  check(`limity AI ${label}: využití je odhad, ne faktura`, (await card.getByTestId("jarvis-budget-disclaimer").textContent()).includes("ne faktura"));
+  check(`limity AI ${label}: dnešní volání 412 z 500`, (await card.getByTestId("jarvis-budget-usage").textContent()).includes("412 z 500"));
+  check(`limity AI ${label}: upozornění na nepovolený Vision model`, (await card.getByTestId("jarvis-budget-blocked").textContent()).includes("meta-llama/vision-demo"));
+  const save = card.getByRole("button", { name: "Uložit limity" });
+  check(`limity AI ${label}: beze změny nic k uložení`, await save.isDisabled());
+  await card.getByTestId("jarvis-budget-daily_calls").fill("-5");
+  check(`limity AI ${label}: neplatný limit zablokuje uložení`, await save.isDisabled() && (await card.textContent()).includes("Celé číslo 0–"));
+  await card.getByTestId("jarvis-budget-daily_calls").fill("200");
+  await card.getByTestId("jarvis-budget-models").fill("openai/gpt-oss-120b\nmeta-llama/vision-demo");
+  await save.click();
+  const calls = async () => (await (await fetch(`${MOCK}/__mock/budget`)).json()).calls;
+  check(`limity AI ${label}: uložení pošle limity i modely`, await eventually(async () => {
+    const c = await calls();
+    return c.length === 1 && c[0].daily_calls === 200 && c[0].allowed_models.length === 2 && c[0].monthly_tokens === 6000000;
+  }, 4000), JSON.stringify(await calls()));
+  check(`limity AI ${label}: po uložení Uloženo a bez upozornění`, await eventually(async () =>
+    (await card.textContent()).includes("Uloženo") && (await card.getByTestId("jarvis-budget-blocked").count()) === 0, 4000));
+  check(`limity AI ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await page.screenshot({ path: `${OUT}jarvis-budget-${label === "desktop" ? "desktop" : "mobile"}.png`, fullPage: true });
+  check(`limity AI ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 28a2) MRK-168 – „Špatná odpověď“ v chatu (desktop i mobil) → Nastavení → Jarvis → Nahlášené odpovědi → test + scénář
 for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });

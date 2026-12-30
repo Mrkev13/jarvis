@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import time
 
+import llm_guard
 import llm_usage
 from llm_usage import LLMCallRecord
 
@@ -18,6 +19,7 @@ MAX_TOKENS = 800
 TIMEOUT_S = 30.0
 MAX_ATTEMPTS = 2  # 1 retry jen na 429 / 5xx / výpadek spojení
 RETRY_MAX_WAIT_S = 5.0
+IMAGE_TOKENS = 1600  # MRK-258: konzervativní odhad za jeden snímek ≤ 1568 px (do rezervace v počítadle limitů)
 
 SYSTEM_PROMPT = (
     "Jsi Jarvis, osobní asistent. Uživatel ti poslal snímek své obrazovky a otázku k němu. "
@@ -72,12 +74,21 @@ def describe(question: str, image: bytes, mime: str = "image/jpeg", *, model: st
         ]},
     ]
     records: list = []
+    # MRK-258: odhad bez base64 dat (obrázek ≤ 1568 px ≈ IMAGE_TOKENS), každý pokus se rezervuje zvlášť.
+    estimated = llm_guard.estimate_request({"messages": [SYSTEM_PROMPT, question], "max_tokens": MAX_TOKENS},
+                                           extra_tokens=IMAGE_TOKENS)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         started = time.monotonic()
+        try:
+            ticket = llm_guard.reserve(model, estimated)
+        except llm_guard.BudgetBlocked as blocked:
+            raise VisionModelError(429 if blocked.code == "limit_reached" else 403, blocked.message,
+                                   f"budget_{blocked.code}", records) from None
         try:
             resp = client.chat.completions.create(model=model, messages=messages, max_tokens=MAX_TOKENS,
                                                   temperature=0.2)
         except Exception as exc:  # noqa: BLE001 - každá chyba SDK → česká hláška, nikdy obsah
+            llm_guard.settle(ticket, 0)
             status = _status_of(exc)
             rec = LLMCallRecord(attempt=attempt, latency_ms=int((time.monotonic() - started) * 1000),
                                 rate_limited=status == 429, error_status=None if status == 429 else (status or 0),
@@ -92,6 +103,7 @@ def describe(question: str, image: bytes, mime: str = "image/jpeg", *, model: st
                                             "to za chvíli.", "model_unavailable", records) from None
             raise VisionModelError(502, "Model snímek nezpracoval.", "model_error", records) from None
         usage = getattr(resp, "usage", None)
+        llm_guard.settle(ticket, getattr(usage, "total_tokens", None) or estimated)
         rec = LLMCallRecord(attempt=attempt, latency_ms=int((time.monotonic() - started) * 1000),
                             prompt_tokens=getattr(usage, "prompt_tokens", None),
                             completion_tokens=getattr(usage, "completion_tokens", None),
