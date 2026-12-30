@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from activity_service import log_activity
@@ -375,10 +376,19 @@ def review_card(db: Session, card_id: int, *, grade: str, expected_reviews: int 
     before_interval, before_ease = int(c.interval_days), int(c.ease_permille)
     interval, ease, reps = schedule(before_interval, before_ease, int(c.repetitions), grade)
     now = utc_now()
-    c.interval_days, c.ease_permille, c.repetitions = interval, ease, reps
-    c.due_on = today + timedelta(days=interval)
-    c.reviews_total = int(c.reviews_total or 0) + 1
-    c.last_reviewed_at = now
+    due_on = today + timedelta(days=interval)
+    # Atomický podmíněný zápis: souběžné ohodnocení téže verze (dvě session / dva requesty) projde jen jednou.
+    # reviews_total roste při každém opakování, takže podmínka chrání i plán spočítaný z načtených hodnot.
+    res = db.execute(
+        update(Flashcard)
+        .where(Flashcard.id == c.id, Flashcard.active.is_(True), Flashcard.reviews_total == int(expected_reviews))
+        .values(interval_days=interval, ease_permille=ease, repetitions=reps, due_on=due_on,
+                reviews_total=int(expected_reviews) + 1, last_reviewed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if res.rowcount != 1:
+        raise FlashcardError(409, "Kartička se mezitím změnila – načti ji znovu.")
+    db.refresh(c)
     db.add(FlashcardReview(card_id=c.id, reviewed_at=now, reviewed_on=today, grade=grade,
                            interval_before=before_interval, interval_after=interval, ease_before=before_ease,
                            ease_after=ease, due_after=c.due_on))

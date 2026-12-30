@@ -81,7 +81,15 @@ const deck = (await api("/flashcards")).decks[0];
 {
   const hits = await api("/search?q=determinant");
   check("vyhledávání najde kartičku", (hits.results || []).some((r) => r.type === "flashcard"));
-  const { ctx, page, errors } = await open(`/flashcards?deck=${deck.id}`, 390);
+  const hit = (hits.results || []).find((r) => r.type === "flashcard");
+  const cardId = String(hit.entity_id ?? hit.id).split(":").pop();
+  const { ctx, page, errors } = await open(`/flashcards?card=${cardId}`, 390);
+  await page.getByTestId("deck-title").waitFor();
+  check("odkaz na kartičku otevře její sadu", true);
+  await page.getByRole("button", { name: "← Všechny sady" }).click();
+  await page.getByRole("button", { name: "Archivovat sadu: Lineární algebra" }).waitFor();
+  check("z odkazu na kartičku zpět na seznam sad (review #281)", (await page.getByTestId("deck-title").count()) === 0);
+  await page.goto(BASE + `/flashcards?deck=${deck.id}`, { waitUntil: "networkidle" });
   await page.getByTestId("deck-title").waitFor();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   check("mobil 390 px bez vodorovného posunu", !overflow);

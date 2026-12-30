@@ -25,6 +25,7 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { staggerStyle } from "@/lib/motion";
 import {
+  activeDeckId,
   advanceQueue,
   cardBody,
   cardForm,
@@ -44,6 +45,7 @@ import {
   type DeckForm,
   type FlashcardsPayload,
   type Grade,
+  type ResolvedCardDeck,
   type SessionPayload,
 } from "./lib";
 
@@ -323,18 +325,18 @@ function FlashcardsInner() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [archive, setArchive] = useState<ArchiveTarget | null>(null);
-  const [cardDeck, setCardDeck] = useState<number | null>(null);
+  const [cardDeck, setCardDeck] = useState<ResolvedCardDeck | null>(null);
 
   const cardParam = params.get("card");
   useEffect(() => {
     // odkaz na kartičku (vyhledávání, Změny) → otevře její sadu
     if (!cardParam || params.get("deck")) return;
     let alive = true;
-    apiJson<{ deck_id: number }>(`/flashcards/cards/${cardParam}/reviews`).then((r) => { if (alive) setCardDeck(r.deck_id); }).catch(() => {});
+    apiJson<{ deck_id: number }>(`/flashcards/cards/${cardParam}/reviews`).then((r) => { if (alive) setCardDeck({ card: cardParam, deck: r.deck_id }); }).catch(() => {});
     return () => { alive = false; };
   }, [cardParam, params]);
 
-  const deckParam = Number(params.get("deck") || cardDeck || 0) || null;
+  const deckParam = activeDeckId(params.get("deck"), cardParam, cardDeck);
   const openDeck = (id: number | null, study = false) =>
     router.push(id ? `${pathname}?deck=${id}${study ? "&study=1" : ""}` : pathname);
 
