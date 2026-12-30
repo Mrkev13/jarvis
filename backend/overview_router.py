@@ -19,7 +19,9 @@ from models import ActivityLog
 from module_registry import all_contributions, current_access
 from notifications_service import list_notifications, notifications_summary
 from planner_service import generate_plan
+from time_utils import today_local
 from timeline_service import get_day_timeline
+import load_map_service
 
 router = APIRouter()
 
@@ -126,6 +128,18 @@ def timeline_day(day: date = Query(alias="date"), free_blocks: bool = True,
     db = database.SessionLocal()
     try:
         return get_day_timeline(db, current_access(), day=day, include_free_blocks=free_blocks, min_minutes=min_minutes)
+    finally:
+        db.close()
+
+
+@router.get("/timeline/load-map")
+def timeline_load_map(start: date | None = None, days: int = Query(default=load_map_service.DEFAULT_DAYS, ge=1,
+                                                                   le=load_map_service.MAX_DAYS)):
+    """MRK-264: mapa vytíženosti – obsazeno, volno, termíny a odhad práce po dnech (bez LLM, nic neukládá).
+    Výchozí start = dnes (Praha). Kontrakt: docs/calendar.md (Load map)."""
+    db = database.SessionLocal()
+    try:
+        return load_map_service.build_load_map(db, current_access(), start=start or today_local(), days=days)
     finally:
         db.close()
 

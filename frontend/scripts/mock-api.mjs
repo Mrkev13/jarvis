@@ -1317,6 +1317,28 @@ createServer(async (req, res) => {
     if (req.method === "DELETE") preferences.delete(pref[1]);
     return respond(200, { key: pref[1], value: preferences.get(pref[1]) ?? null, updated_at: null }, 40);
   }
+  // MRK-264: mapa vytíženosti – 14 dní od 11. 10. 2026, den 2 plný, den 3 s termíny a odhadem
+  if (url.pathname === "/timeline/load-map" && req.method === "GET") {
+    const start = new Date(`${url.searchParams.get("start") || "2026-10-11"}T00:00:00Z`);
+    const days = Array.from({ length: Number(url.searchParams.get("days") || 14) }, (_, i) => {
+      const d = new Date(start); d.setUTCDate(d.getUTCDate() + i);
+      const date = d.toISOString().slice(0, 10);
+      const busy = i === 1 ? 780 : i === 2 ? 180 : 0;
+      const level = i === 1 ? ["full", "plno"] : i === 2 ? ["light", "lehce"] : ["free", "volno"];
+      return { date, window_minutes: 900, busy_known: true, busy_minutes: busy, free_minutes: 900 - busy, longest_free_minutes: i === 1 ? 120 : 900 - busy,
+        free_blocks: [{ starts_at: `${date}T05:00:00+00:00`, ends_at: `${date}T07:00:00+00:00`, local_date: date, local_start: "07:00", local_end: "09:00", duration_minutes: 120 }],
+        events: busy ? [{ id: `calendar:${i}`, title: i === 1 ? "Blok přednášek" : "Laborka", kind: "calendar_event", href: "/calendar?event=41", local_start: "09:00", local_end: i === 1 ? "22:00" : "12:00" }] : [],
+        all_day: i === 2 ? [{ id: "calendar:trip", title: "Exkurze", kind: "calendar_event", href: "/calendar?event=42" }] : [],
+        deadlines: i === 2 ? [
+          { id: "exam:1", kind: "exam", title: "Písemka z matiky", href: "/school?exam=1", estimate_minutes: null, estimable: false },
+          { id: "task:5", kind: "task", title: "Napsat esej", href: "/tasks?task=5", estimate_minutes: 90, estimable: true },
+          { id: "task:6", kind: "task", title: "Zavolat", href: "/tasks?task=6", estimate_minutes: null, estimable: true },
+        ] : [],
+        estimate_minutes: i === 2 ? 90 : 0, unestimated: i === 2 ? 1 : 0, level: level[0], level_label: level[1], truncated: false };
+    });
+    return respond(200, { start: days[0].date, end: "", days, window: { start: "07:00", end: "22:00" }, min_free_minutes: 30,
+      busy_known: true, workload_complete: true, truncated: false }, 40);
+  }
   // MRK-78: denní osa (jen volno pro „Můj den"; obsazenost z Kalendáře, 11. 10. 2026)
   if (url.pathname === "/timeline/day" && req.method === "GET") {
     return respond(200, { date: url.searchParams.get("date"), all_day_items: [], timed_items: [], truncated: false, free_blocks_from: ["calendar"],

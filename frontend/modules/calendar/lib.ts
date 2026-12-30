@@ -212,3 +212,84 @@ export function timelineTime(item: TimelineItem): string {
   if (!item.local_start) return '';
   return item.local_end && item.local_end !== item.local_start ? `${item.local_start}–${item.local_end}` : item.local_start;
 }
+
+// ---------- MRK-264: mapa vytíženosti 14 dní (GET /timeline/load-map; projekce, nic se neukládá) ----------
+
+export type LoadLevel = 'free' | 'light' | 'medium' | 'full' | 'unknown';
+export interface LoadMapEntry { id: string; title: string; kind: string; href: string | null; local_start?: string | null; local_end?: string | null }
+export interface LoadMapDeadline { id: string; kind: string; title: string; href: string | null; estimate_minutes: number | null; estimable: boolean }
+export interface LoadMapDay {
+  date: string;
+  window_minutes: number;
+  busy_known: boolean;
+  busy_minutes: number | null;
+  free_minutes: number | null;
+  longest_free_minutes: number | null;
+  free_blocks: FreeBlock[];
+  events: LoadMapEntry[];
+  all_day: LoadMapEntry[];
+  deadlines: LoadMapDeadline[];
+  estimate_minutes: number;
+  unestimated: number;
+  level: LoadLevel;
+  level_label: string;
+  truncated: boolean;
+}
+export interface LoadMapPayload {
+  start: string;
+  end: string;
+  days: LoadMapDay[];
+  window: { start: string; end: string };
+  min_free_minutes: number;
+  busy_known: boolean;
+  workload_complete: boolean;
+  truncated: boolean;
+}
+
+export const LOAD_MAP_DAYS = 14;
+
+export function loadMapPath(start: string, days = LOAD_MAP_DAYS): string | null {
+  return /^\d{4}-\d{2}-\d{2}$/.test(start) ? `/timeline/load-map?start=${start}&days=${days}` : null;
+}
+
+export const LOAD_TONE: Record<LoadLevel, 'success' | 'info' | 'warning' | 'danger' | 'neutral'> = {
+  free: 'success', light: 'info', medium: 'warning', full: 'danger', unknown: 'neutral',
+};
+
+const WEEKDAYS = ['ne', 'po', 'út', 'st', 'čt', 'pá', 'so'];
+
+/** „po 19. 10." (datum je pražské ISO z backendu – počítá se v UTC, aby nezáleželo na zóně prohlížeče). */
+export function loadDayLabel(iso: string): string {
+  const d = new Date(iso + 'T00:00:00Z');
+  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}. ${d.getUTCMonth() + 1}.`;
+}
+
+/** Podíl obsazeného okna v % (neznámá obsazenost = 0, číslo vedle říká „neznámé"). */
+export const busyPercent = (d: LoadMapDay): number =>
+  d.busy_known && d.window_minutes ? Math.round(((d.busy_minutes ?? 0) / d.window_minutes) * 100) : 0;
+
+/** „obsazeno 2 h · volno 13 h (nejdelší 10 h)" nebo „obsazenost neznámá". */
+export function loadDayText(d: LoadMapDay): string {
+  if (!d.busy_known) return 'obsazenost neznámá';
+  const busy = `obsazeno ${formatDuration(d.busy_minutes ?? 0)}`;
+  if (!d.free_minutes) return `${busy} · bez volného bloku`;
+  const longest = d.longest_free_minutes && d.longest_free_minutes < d.free_minutes ? ` (nejdelší ${formatDuration(d.longest_free_minutes)})` : '';
+  return `${busy} · volno ${formatDuration(d.free_minutes)}${longest}`;
+}
+
+/** Odhad zbývající práce – zvlášť, nikdy jako obsazený čas. null = žádný termín s odhadem ani bez něj. */
+export function estimateText(d: LoadMapDay): string | null {
+  const parts: string[] = [];
+  if (d.estimate_minutes) parts.push(`odhad práce ${formatDuration(d.estimate_minutes)}`);
+  if (d.unestimated) parts.push(`${d.unestimated} bez odhadu`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+/** Upozornění na chybějící nebo neúplné údaje celé mapy. */
+export function loadMapNotes(p: LoadMapPayload): string[] {
+  const notes: string[] = [];
+  if (!p.busy_known) notes.push('Obsazenost neznámá – Kalendář je vypnutý nebo nedostupný. Termíny se ukazují dál.');
+  if (!p.workload_complete) notes.push('Některé termíny se nepodařilo načíst.');
+  if (p.truncated) notes.push('Údaje můžou být neúplné (narazily na limit).');
+  return notes;
+}
