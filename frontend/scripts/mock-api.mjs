@@ -21,6 +21,48 @@ const menuLayoutState = { value: null }; // MRK-228
 const preferenceCalls = [];
 const preferenceFail = { mode: null };
 
+// MRK-248: tvar `GET /push/history` (delivery_history.history) – jedno zařízení, tři doručení: otevřené, předané po
+// automatickém opakování a nedoručené (vyčerpané pokusy). Žádný obsah upozornění.
+const DELIVERY_HISTORY = {
+  checked_at: "2027-01-10T09:00:00Z", days: 14, retention_days: 30,
+  devices: [{
+    id: 1, label: "Chrome · Android", created_at: "2027-01-01T08:00:00Z", last_success_at: "2027-01-10T07:00:00Z",
+    disabled: false, failure_count: 0,
+    deliveries: [
+      { id: 3, notification_type: "reminder", area: "reminders", raised_at: "2027-01-10T07:00:00Z", queued_at: "2027-01-10T07:00:00Z",
+        status: "sent", stage: "opened", attempts: 1, handed_at: "2027-01-10T07:00:02Z", received_at: "2027-01-10T07:00:03Z",
+        opened_at: "2027-01-10T07:01:00Z", read_in_app: true, error: null, retries: 0,
+        events: [{ kind: "attempt", at: "2027-01-10T07:00:02Z", attempt: 1, trigger: "first", outcome: "sent", error: null },
+          { kind: "shown", at: "2027-01-10T07:00:03Z", attempt: null, trigger: null, outcome: null, error: null },
+          { kind: "clicked", at: "2027-01-10T07:01:00Z", attempt: null, trigger: null, outcome: null, error: null }] },
+      { id: 2, notification_type: "attendance_prompt", area: "school", raised_at: "2027-01-09T12:00:00Z", queued_at: "2027-01-09T12:00:00Z",
+        status: "sent", stage: "handed", attempts: 2, handed_at: "2027-01-09T12:01:05Z", received_at: null, opened_at: null,
+        read_in_app: false, error: null, retries: 1,
+        events: [{ kind: "attempt", at: "2027-01-09T12:00:05Z", attempt: 1, trigger: "first", outcome: "retry", error: "http_503" },
+          { kind: "attempt", at: "2027-01-09T12:01:05Z", attempt: 2, trigger: "auto_retry", outcome: "sent", error: null }] },
+      { id: 1, notification_type: "reminder", area: "reminders", raised_at: "2027-01-08T06:00:00Z", queued_at: "2027-01-08T06:00:00Z",
+        status: "failed", stage: "failed", attempts: 5, handed_at: null, received_at: null, opened_at: null, read_in_app: false,
+        error: "exhausted:network:Timeout", retries: 4,
+        events: [1, 2, 3, 4, 5].map((n) => ({ kind: "attempt", at: "2027-01-08T06:00:00Z", attempt: n, trigger: n === 1 ? "first" : "auto_retry",
+          outcome: n === 5 ? "failed" : "retry", error: n === 5 ? "exhausted:network:Timeout" : "network:Timeout" })) },
+    ],
+  }],
+};
+// MRK-241: Export dat – katalog tvaru `GET /exports` (export_service.catalog_view)
+const EXPORT_CATALOG = {
+  schema_version: 1, formats: ["json", "csv"], limits: { max_rows: 50000, max_seconds: 30, max_period_days: 3700 },
+  modules: [
+    { id: "core", label: "Připomínky a paměť", datasets: [{ key: "reminders", label: "Připomínky", period_field: "due_at", columns: ["id", "title"] },
+      { key: "memories", label: "Paměť", period_field: "created_at", columns: ["id", "content"] }] },
+    { id: "school", label: "Škola", datasets: [{ key: "subjects", label: "Předměty", period_field: null, columns: ["id", "name"] },
+      { key: "assignments", label: "Úkoly", period_field: "due_date", columns: ["id", "title"] },
+      { key: "exams", label: "Zkoušky a testy", period_field: "exam_date", columns: ["id", "title"] }] },
+    { id: "habits", label: "Návyky", datasets: [{ key: "habits", label: "Návyky", period_field: null, columns: ["id", "name"] }] },
+  ],
+  finance: { id: "finance", label: "Finance", datasets: [{ key: "transactions", label: "Transakce", period_field: "booked_on", columns: ["id"] }] },
+};
+const exportState = { calls: [] };
+
 // MRK-170: Proactive Engine – stavová pravidla tvaru `GET /watch/rules` (proactive_engine.rules_overview);
 // PATCH mění zapnutí / push / parametry, POST /notifications/{id}/snooze se zapíše do watchState.snoozed.
 const WATCH_RULES = () => [
@@ -1194,6 +1236,27 @@ createServer(async (req, res) => {
     personalityState.calls.push({ method: "DELETE" });
     Object.assign(personalityState, { traits: null, updated_at: null });
     return respond(200, personalityPayload(), ACTION_DELAY_MS);
+  }
+  // MRK-248: Historie doručení podle zařízení (Nastavení → Upozornění)
+  if (url.pathname === "/push/history" && req.method === "GET") return respond(200, DELIVERY_HISTORY, 60);
+  // MRK-241: Export dat (Nastavení) – katalog, obecný export a Finance jen s PINem (mock PIN 4821)
+  if (url.pathname === "/__mock/exports") return respond(200, { calls: exportState.calls });
+  if (url.pathname === "/__mock/exports/reset") {
+    exportState.calls = [];
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/exports" && req.method === "GET") return respond(200, EXPORT_CATALOG, 60);
+  const exportRoute = /^\/exports\/([a-z_]+)(\/authorized)?$/.exec(url.pathname);
+  if (exportRoute && req.method === "POST") {
+    const [, moduleId, authorized] = exportRoute;
+    exportState.calls.push({ module: moduleId, authorized: Boolean(authorized), body: { ...body, pin: body?.pin ? "***" : undefined } });
+    if (moduleId === "finance" && !authorized) return respond(403, { ok: false, error: "finance_separate", message: "Finance má samostatný autorizovaný export." });
+    if (authorized && body?.pin !== "4821") return respond(403, { ok: false, error: "invalid_pin", message: "Nesprávný PIN." });
+    if (body?.date_from && body?.date_to && body.date_from > body.date_to) return respond(400, { ok: false, error: "invalid_period", message: "Začátek období je po jeho konci." });
+    const name = `standa-hub-${moduleId}-20270110-090000.${body?.format === "csv" ? "zip" : "json"}`;
+    return respond(200, { schema: "standa-hub.export", schema_version: 1, module: moduleId, datasets: [] }, ACTION_DELAY_MS,
+      { "Content-Disposition": `attachment; filename="${name}"`, "X-Export-Rows": "12",
+        "Access-Control-Expose-Headers": "Content-Disposition, X-Export-Rows" });
   }
   // MRK-170: Hlídání (Proactive Engine)
   if (url.pathname === "/__mock/watch/reset") {

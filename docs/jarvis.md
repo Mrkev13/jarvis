@@ -121,6 +121,39 @@ který hlídá, aby se chyba nevrátila. Logika: `backend/ai_feedback.py`, testy
 - Ukázka: `feedback-1` – „co jsem dneska udělal?“ nedostalo `get_recent_activity`. Oprava: nové výrazy oblasti
   Aktivita v `tool_router._INTENT_WORDS`.
 
+## Zdroje a stáří dat v odpovědích (MRK-257)
+
+Pod odpovědí Jarvise se ukážou **ověřené zdroje**: klikatelné záznamy Hubu, ze kterých odpověď vychází. Zdroje
+dohledává server (`backend/answer_sources.py`) až po dokončení odpovědi. LLM je nevybírá a odkazy neskládá.
+
+- **Kandidáti:** záznamy z registru globálního vyhledávání (`SearchSource` modulů), takže zdroje mají stejné bezpečné
+  odkazy jako hledání (`/school?exam=12`, `/reminders?reminder=3`, `/goals?goal=5`…). Vypnutý modul ani oblast mimo
+  AI kontext nic nedodá.
+- **Ověření:** záznam se ukáže, jen když se jeho název (aspoň 4 znaky, celé slovo, bez ohledu na diakritiku)
+  objeví v textu odpovědi **a** zároveň v datech, která model v tomto požadavku opravdu dostal. Těmi daty je
+  CURRENT STATE, výsledky read toolů a otázka. Systémový prompt a dřívější odpovědi se nepočítají. Neexistující
+  záznam nemá kandidáta, takže se nezobrazí. Odkaz napsaný modelem v textu se ignoruje.
+- **Finance nikdy** (MRK-60): vynechá se oblast `finance` i cíle počítané z Financí (`finance_goal_ids`). Paměť se
+  jako zdroj nenabízí, protože má vlastní původ a štítky (MRK-111).
+- **Stáří dat:** poslední změna záznamu podle Aktivity (`ActivityLog`). Když v Aktivitě nic není, UI napíše „stáří
+  neznámé“. Záznam beze změny déle než `STALE_DAYS` (60 dní) se označí jako „možná zastaralé“.
+- **Fakt, výpočet, chybějící data:**
+  - Uložené záznamy mají `basis: "record"`.
+  - Cíle mají `basis: "computed"`, protože jejich progres počítá Hub. UI k nim napíše „výpočet“.
+  - Read tool, který vrátil prázdný výsledek nebo chybu, se ohlásí v `missing`. UI pak ukáže „V Hubu se nenašla
+    data: …“.
+- **API:** `/chat` vrací navíc `sources[]` (`kind, id, title, subtitle, href, kind_label, basis, updated_at, stale`)
+  a `missing[]`. U návrhu změny (pending akce) se zdroje nepočítají. Chyba při dohledání odpověď nikdy neshodí,
+  zdroje jsou pak prázdné.
+- **Frontend:** `lib/answerSources.ts` jako pojistka tvaru propustí jen interní cesty (`/…`, ne `//`, schéma ani
+  mezery). Komponenta je `components/ai/AnswerSourcesList.tsx`.
+- **Omezení:** zdroje se neukládají do historie konverzace, ukazují se jen u čerstvé odpovědi (bez migrace).
+  Záznam, který odpověď popíše jinými slovy, než je jeho název, se nenajde. Nikdy se tak neukáže špatný zdroj,
+  nanejvýš žádný.
+- **Stejné názvy:** má-li víc záznamů stejný název (dvě zkoušky „Zápočtový test“), odkáže se jen ten jediný,
+  který model v tomto požadavku dostal z read toolu i s ID (a druhem podle toolu). Když identitu data neurčí
+  (jen text kontextu, víc kandidátů), neodkáže se žádný z nich.
+
 ## Limity AI a povolené modely (MRK-258)
 
 Pojistka proti nechtěným nákladům: Hub kontroluje **každý pokus** o volání modelu dřív, než odejde požadavek. To platí pro chat, shrnutí konverzace, Denní a Týdenní přehled i Obrazovku z PC. Kód: `backend/llm_guard.py`, tabulka `ai_usage_counters` (migrace `0048_ai_usage_counters`), API `GET/PUT /ai/budget`, UI **Nastavení Jarvise → Limity AI**.

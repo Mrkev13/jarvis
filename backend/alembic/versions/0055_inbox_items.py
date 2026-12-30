@@ -4,14 +4,14 @@ MRK-235: Inbox – rychlý sběr a třídění. Jen nová tabulka `inbox_items` 
 new/processed/archived, idempotentní `client_key`, odkaz na výsledný záznam). Nic existujícího se nemění;
 downgrade tabulku zahodí.
 
-Revision ID: 0051_inbox_items
-Revises: 0050_personal_tasks
+Revision ID: 0055_inbox_items
+Revises: 0054_calendar_google_links
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0051_inbox_items"
-down_revision = "0050_personal_tasks"
+revision = "0055_inbox_items"
+down_revision = "0054_calendar_google_links"
 branch_labels = None
 depends_on = None
 

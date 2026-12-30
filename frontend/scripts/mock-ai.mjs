@@ -55,6 +55,26 @@ function withFailOnce(action) {
 
 const SCENARIOS = [
   {
+    // MRK-257: odpověď s ověřenými zdroji (jeden možná zastaralý), výpočtem a chybějícími daty; jeden „cizí“
+    // odkaz, který frontend musí zahodit (backend by ho nikdy neposlal – pojistka tvaru).
+    match: /kdy mám zápočet/i,
+    status: 200,
+    body: () => ({
+      answer: "Zápočtový test z mechaniky máš **14. 1. 2027**. Laboratorní protokol odevzdej do 8. 1.; cíl Přečíst dvanáct knih je na 40 %.",
+      pending_actions: [],
+      sources: [
+        { kind: "exam", id: 1, title: "Zápočtový test z mechaniky", subtitle: "Test · Fyzika · 14. 1. 2027", href: "/school?exam=1",
+          kind_label: "Zkouška", basis: "record", updated_at: "2026-12-28T10:00:00+01:00", stale: false },
+        { kind: "assignment", id: 2, title: "Laboratorní protokol", subtitle: "Úkol · Fyzika", href: "/school?assignment=2",
+          kind_label: "Úkol", basis: "record", updated_at: "2026-09-01T11:00:00+02:00", stale: true },
+        { kind: "goal", id: 3, title: "Přečíst dvanáct knih", subtitle: "Cíl · 40 %", href: "/goals?goal=3",
+          kind_label: "Cíl", basis: "computed", updated_at: null, stale: false },
+        { kind: "exam", id: 9, title: "Cizí odkaz", href: "https://evil.example/x", kind_label: "Zkouška", basis: "record" },
+      ],
+      missing: ["připomínky"],
+    }),
+  },
+  {
     match: /denní limit/i,
     status: 429,
     body: () => ({

@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 
 import quick_add_text as qt
 import school_moodle
+import export_datasets
 from context_format import MAX_ITEMS, WINDOW_DAYS, list_or_none, short
 from models import Assignment, Exam, Goal, Subject
 from modules.school import integrations as materials
@@ -420,6 +421,7 @@ def timeline_school(req) -> list[TimelineItem]:
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=export_datasets.SCHOOL_EXPORTS,  # MRK-241
     # MRK-149: po cvičení / semináři / laborce z rozvrhu push „Byl jsi?“ (Byl / Nebyl rovnou z oznámení)
     hourly=(ScheduledStep("school attendance prompt", prompt_attendance),),
     # MRK-170 Proactive Engine: termíny a po termínu, limit absencí, kolize termínů

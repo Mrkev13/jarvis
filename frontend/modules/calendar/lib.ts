@@ -29,6 +29,78 @@ export interface CalendarPayload {
   available_sources?: { key: string; name: string; configured: boolean }[];
   /** At least one source is set up (older backends: only `moodle_configured`). */
   configured?: boolean;
+  /** MRK-143: stav zápisu do kalendáře „Standa Hub“ v Googlu (nikdy token ani ID kalendáře). */
+  google_write?: GoogleWriteStatus;
+}
+
+export interface GoogleWriteStatus {
+  configured: boolean;
+  connected: boolean;
+  calendar_ready: boolean;
+  calendar_name: string;
+  last_sync_at: string | null;
+  last_check_at: string | null;
+  error: string | null;
+  error_text: string | null;
+  /** MRK-144: projekce rozvrhu (starší backend pole nemá). */
+  projection?: TimetableProjection;
+}
+
+export interface TimetableProjection {
+  enabled: boolean;
+  linked: number;
+  pending: number;
+  last_sync_at: string | null;
+  last_full_at: string | null;
+  error: string | null;
+  error_text: string | null;
+  next_attempt_at: string | null;
+}
+
+/** MRK-144: řádek stavu projekce rozvrhu (bez falešného úspěchu – chyba má přednost). */
+export function projectionView(p: TimetableProjection, now: Date = new Date()): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral'; detail: string } {
+  if (p.error) {
+    const when = p.next_attempt_at ? ` Další pokus ${new Date(p.next_attempt_at).toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}.` : '';
+    return { label: p.error === 'unavailable' || p.error === 'rate_limited' ? 'Google nedostupný' : 'chyba synchronizace', tone: 'warning', detail: `${p.error_text ?? 'Synchronizace se nepovedla.'}${when}` };
+  }
+  if (!p.enabled) {
+    return p.linked
+      ? { label: 'mažu z Googlu', tone: 'warning', detail: `Zbývá smazat ${p.linked} ${eventsWord(p.linked)} rozvrhu – dokončí to další synchronizace.` }
+      : { label: 'vypnuto', tone: 'neutral', detail: 'Rozvrh se do Googlu nezapisuje.' };
+  }
+  const ago = p.last_sync_at ? minutesAgo(p.last_sync_at, now) : null;
+  const pending = p.pending ? ` Čeká ${p.pending} ${p.pending === 1 ? 'změna' : p.pending < 5 ? 'změny' : 'změn'}.` : '';
+  return {
+    label: 'zapnuto', tone: 'success',
+    detail: `V Googlu ${p.linked} ${eventsWord(p.linked)} rozvrhu${ago === null ? '' : `, synchronizováno ${ago}`}.${pending}`,
+  };
+}
+
+function eventsWord(n: number): string {
+  return n === 1 ? 'událost' : n >= 2 && n <= 4 ? 'události' : 'událostí';
+}
+
+function minutesAgo(iso: string, now: Date): string {
+  const min = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000));
+  if (min < 1) return 'právě teď';
+  if (min < 60) return `před ${min} min`;
+  const h = Math.round(min / 60);
+  return h < 24 ? `před ${h} h` : `před ${Math.round(h / 24)} d`;
+}
+
+/** MRK-143: stav připojení pro kartu „Zápis do Google Kalendáře“. */
+export function googleWriteView(s: GoogleWriteStatus): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral'; detail: string } {
+  if (!s.configured) return { label: 'nenastaveno', tone: 'neutral', detail: 'Na serveru chybí OAuth klient nebo soubor pro token (GOOGLE_* v env).' };
+  if (!s.connected) {
+    return s.error === 'invalid_grant'
+      ? { label: 'odpojeno', tone: 'danger', detail: s.error_text ?? 'Google přístup odvolal – připoj účet znovu.' }
+      : { label: 'nepřipojeno', tone: 'neutral', detail: `Hub si v Googlu vytvoří vlastní kalendář „${s.calendar_name}“ a do jiných nezasahuje.` };
+  }
+  if (s.error) return { label: 'Google nedostupný', tone: 'warning', detail: s.error_text ?? 'Poslední ověření se nepovedlo.' };
+  return {
+    label: 'připojeno', tone: 'success',
+    detail: s.calendar_ready ? `Kalendář „${s.calendar_name}“ je připravený.` : 'Kalendář se připravuje.',
+  };
 }
 
 type SyncCounts = { created: number; updated: number; cancelled: number; errors: number };

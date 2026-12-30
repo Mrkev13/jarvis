@@ -4,7 +4,7 @@ import json
 import os
 import sys
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
@@ -379,6 +379,15 @@ class TasksApiTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/tasks?view=nope").status_code, 422)
         self.assertEqual(self.client.post("/tasks/999/archive").status_code, 404)
         self.assertEqual(self.client.get("/tasks/goals").status_code, 200)
+
+    def test_target_link_resolves_view(self):
+        # regrese (review #274): /tasks?task={id} musí jít otevřít i pro úkol mimo výchozí pohled Dnes
+        later = (service.today_local() + timedelta(days=3)).isoformat()
+        task = self.client.post("/tasks", json={"title": "Koupit lístky", "due_on": later}).json()["task"]
+        self.assertEqual(self.client.get(f"/tasks/{task['id']}").json()["task"]["bucket"], "upcoming")
+        self.client.post(f"/tasks/{task['id']}/archive")
+        self.assertEqual(self.client.get(f"/tasks/{task['id']}").json()["task"]["bucket"], "archived")
+        self.assertEqual(self.client.get("/tasks/999").status_code, 404)
 
     def test_disable_keeps_data(self):
         self.client.post("/tasks", json={"title": "Něco"})

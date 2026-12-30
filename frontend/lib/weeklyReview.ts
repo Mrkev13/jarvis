@@ -52,6 +52,8 @@ export type WeeklyContent = {
   focus: WeeklyItem[];
   quiet?: boolean;
   partial?: boolean;
+  /** MRK-260: AI text neprošel kontrolou faktů → uložený přehled je jen z dat (bez AI). */
+  ai_fallback?: string;
 };
 
 export type WeeklyPayload = {
@@ -119,7 +121,7 @@ export function metaCaption(p: WeeklyPayload): string | null {
 
 /** Zobrazitelný obsah: AI přehled, jinak deterministický náhled z dat (označený). */
 export function displayContent(p: WeeklyPayload): { content: WeeklyContent | null; isFallback: boolean } {
-  if (p.review) return { content: p.review, isFallback: false };
+  if (p.review) return { content: p.review, isFallback: Boolean(p.review.ai_fallback) };
   return { content: p.fallback, isFallback: Boolean(p.fallback) };
 }
 
