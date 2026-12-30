@@ -51,5 +51,35 @@ class EnvConfigTestCase(unittest.TestCase):
                               "wot_weekly_report"))
 
 
+
+class EnvSourcesTestCase(unittest.TestCase):
+    """MRK-223: env se čte jen přes env_config – hodnoty i jediný default adresy DB a médií."""
+
+    def test_database_url_and_media_dir_defaults(self):
+        import env_config
+        with patch.dict(os.environ, {"DATABASE_URL": "  ", "MEDIA_DIR": ""}):
+            self.assertEqual(env_config.database_url(), env_config.DEFAULT_DATABASE_URL)
+            self.assertEqual(env_config.media_dir(), "./media")
+        with patch.dict(os.environ, {"DATABASE_URL": " postgresql://h/db ", "MEDIA_DIR": "/data/media"}):
+            self.assertEqual(env_config.database_url(), "postgresql://h/db")
+            self.assertEqual(env_config.media_dir(), "/data/media")
+
+    def test_process_env_is_the_live_environment(self):
+        import env_config
+        with patch.dict(os.environ, {"X_LIVE": "1"}):
+            self.assertEqual(env_config.process_env().get("X_LIVE"), "1")
+
+    def test_schedule_times_read_through_env_config(self):
+        with patch.dict(os.environ, {"DAILY_BRIEFING_TIME": " 06:30 ", "WEEKLY_REVIEW_TIME": "",
+                                     "WEEKLY_REVIEW_DAY": " mon "}):
+            self.assertEqual((briefing_service.briefing_time().hour, briefing_service.briefing_time().minute), (6, 30))
+            self.assertEqual(weekly_review_service.review_time().hour, 19)
+            self.assertEqual(weekly_review_service.review_day(), 0)
+
+    def test_web_push_hosts_from_env(self):
+        with patch.dict(os.environ, {"WEB_PUSH_EXTRA_HOSTS": " Push.Example.org , "}):
+            self.assertIn("push.example.org", delivery_service._allowed_hosts())
+
+
 if __name__ == "__main__":
     unittest.main()

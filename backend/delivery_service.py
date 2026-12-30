@@ -18,7 +18,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -32,7 +31,7 @@ from sqlalchemy.orm import Session
 import webpush
 from models import Delivery, Notification, PushSubscription
 from time_utils import utc_now
-from env_config import env_bool
+from env_config import env_bool, env_str
 
 logger = logging.getLogger("standa_hub.delivery")
 if not logger.handlers:
@@ -119,9 +118,9 @@ class WebPushProvider:
 
     def __init__(self, private_key: str | None = None, public_key: str | None = None, contact: str | None = None,
                  http_post=None):
-        self.private_key = (private_key if private_key is not None else os.environ.get("WEB_PUSH_VAPID_PRIVATE_KEY", "")).strip()
-        self.public_key = (public_key if public_key is not None else os.environ.get("WEB_PUSH_VAPID_PUBLIC_KEY", "")).strip()
-        self.contact = (contact if contact is not None else os.environ.get("WEB_PUSH_CONTACT", "")).strip() \
+        self.private_key = (private_key if private_key is not None else env_str("WEB_PUSH_VAPID_PRIVATE_KEY")).strip()
+        self.public_key = (public_key if public_key is not None else env_str("WEB_PUSH_VAPID_PUBLIC_KEY")).strip()
+        self.contact = (contact if contact is not None else env_str("WEB_PUSH_CONTACT")).strip() \
             or "mailto:admin@localhost"
         self.http_post = http_post
 
@@ -184,7 +183,7 @@ def configured_providers() -> list[DeliveryProvider]:
 # ===== odběry =====
 
 def _allowed_hosts() -> tuple[str, ...]:
-    extra = tuple(h.strip().lower() for h in os.environ.get("WEB_PUSH_EXTRA_HOSTS", "").split(",") if h.strip())
+    extra = tuple(h.strip().lower() for h in env_str("WEB_PUSH_EXTRA_HOSTS").split(",") if h.strip())
     return DEFAULT_PUSH_HOSTS + extra
 
 
