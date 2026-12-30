@@ -87,6 +87,42 @@ so search terms, filters and tokens never reach the container log.
 Not in the app: file logs with rotation – in Docker that is the log driver configuration on the production branch
 (`deploy/`), not backend code.
 
+## Operational errors and safe retry (MRK-249)
+
+`GET /system/errors` (`backend/ops_center.py`, behind login) feeds the **Provozní chyby** card on `/server#chyby`.
+It is an aggregator over the diagnostics that already exist – no new log, table or migration. Each adapter in
+`backend/ops_sources.py` reads stored state and returns only **active** failures as `OpsIssue`
+(`backend/ops_contracts.py`, a leaf module); after recovery the item disappears by itself:
+
+| Source (group) | Reads | Active while | Recovered when |
+|---|---|---|---|
+| `server` | open `ops_alert` notifications per `source_type` (disk, server backup, blocked deploy, off-site, other) | alert open | alert resolved |
+| `backup` | `backup_logs`, `offsite_backup_runs` | latest finished run failed (streak = count) / no success > 26 h with `BACKUP_ENABLED` | next success |
+| `scheduler` | `scheduler_snapshot()` (process memory) | enabled job's last run failed | next successful run |
+| `delivery` | `deliveries` per channel, 7 days | failed and no later `sent` on the channel, or pending after a failed attempt | later successful delivery |
+| `watch` | `watch_rule_settings.last_error` of available rules | last evaluation failed | next successful evaluation |
+| `ai` | today's `daily_briefings`, this/last week's `weekly_reviews`, `ai_call_metrics` (24 h) | status `failed` / the latest chat request failed | regenerated / next successful request |
+
+Output per issue: fixed Czech `label` and `impact`, `severity` (`warning`/`critical`), `detail` = category code only
+(`safe_code`: short identifier, anything else → `null`), `first_seen_at` (start of the current failure streak, `null`
+when unknown), `last_seen_at`, `last_ok_at`, `next_attempt_at`, `count`, in-app `href`, `retry`. Never exception
+text, record content, URLs, paths, hostnames or secrets. A failing adapter is isolated (`ops:<name>` item, no detail).
+`recovered` lists network / Hub outages the server watchdog already fixed (7 days).
+
+`POST /system/errors/retry {"action": id}` runs only actions from the explicit allowlist `RETRY_ACTIONS`, and only
+while an active issue offers that action (otherwise 409 `nothing_to_retry`, unknown action 404):
+
+- `watch_rules` – one forced Proactive Engine run (idempotent: dedupe keys, cooldown);
+- `deliveries` – `delivery_service.requeue_failed`: failed deliveries with an exhausted **transient** error
+  (`exhausted:*`) of an unresolved, unexpired and still fresh notification go back to `pending` on the **same row**
+  (unique `dedupe_key`, conditional UPDATE) – exactly one more attempt, no new delivery, no duplicate push.
+
+The action and its Activity row (`system`, `OpsRetry`) commit in one transaction. Everything else (backups, jobs,
+briefings, alerts) is diagnostics with a link only – no automatic destructive repair.
+
+Follow-ups build on the same contract: MRK-247 adds integration freshness sources (`source="integration"`), MRK-248
+the per-device delivery history next to `delivery_service`.
+
 ## Deferred integration and System panel contract
 
 After MRK-23/MRK-25 stabilize, add an authenticated read-only status endpoint:

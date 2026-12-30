@@ -350,6 +350,14 @@ v pražském čase (den = pražská půlnoc → půlnoc převedená do UTC), nez
 - `POST /auth/login { pin }` → `{ ok, auth_disabled, until }` (HttpOnly cookie).
 - `POST /auth/logout` → smaže AuthSession z DB + vymaže cookie.
 - `GET /auth/session/validate` → `{ valid, auth_disabled, until, user_context_hint }`.
+- MRK-250 (`auth_sessions.py`, UI Nastavení → Bezpečnost):
+  - `GET /auth/sessions` → `{ auth_disabled, sessions: [{ id, device, ip_address, created_at, last_seen_at, expires_at, current }] }`
+    (jen platné relace; token ani hash se nevrací, `device` se odvodí z User-Agentu).
+  - `POST /auth/sessions/{id}/revoke { confirm_current }`: CAS `revoked=false → true` a `log_activity` v jedné transakci.
+    Aktuální relace bez `confirm_current: true` → 409 `confirm_current`; s ním se smaže i cookie.
+  - `POST /auth/sessions/revoke-others` → `{ revoked: N }`, aktuální relace zůstane.
+  - Spárované PC (tokeny zařízení) se odvolávají přes modul Počítač (`POST /devices/{id}/revoke`, viz docs/computer.md);
+    karta Bezpečnost je jen zobrazí, když je modul zapnutý.
 
 ### 8.5 Nastavení PINu (první inicializace)
 

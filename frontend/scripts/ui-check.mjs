@@ -3585,6 +3585,37 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28a1) MRK-258 – Jarvis → Limity AI: využití (odhad, ne faktura), nepovolený Vision model, validace, uložení
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  await fetch(`${MOCK}/__mock/budget/reset`);
+  const { ctx, page, errors } = await open("/jarvis/settings", { width, height: 900 });
+  await page.getByRole("tab", { name: "Limity AI" }).click();
+  const card = page.getByTestId("jarvis-budget");
+  await card.getByTestId("jarvis-budget-usage").waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`limity AI ${label}: čtyři ukazatele využití`, (await card.getByTestId("jarvis-budget-usage").locator("li").count()) === 4);
+  check(`limity AI ${label}: využití je odhad, ne faktura`, (await card.getByTestId("jarvis-budget-disclaimer").textContent()).includes("ne faktura"));
+  check(`limity AI ${label}: dnešní volání 412 z 500`, (await card.getByTestId("jarvis-budget-usage").textContent()).includes("412 z 500"));
+  check(`limity AI ${label}: upozornění na nepovolený Vision model`, (await card.getByTestId("jarvis-budget-blocked").textContent()).includes("meta-llama/vision-demo"));
+  const save = card.getByRole("button", { name: "Uložit limity" });
+  check(`limity AI ${label}: beze změny nic k uložení`, await save.isDisabled());
+  await card.getByTestId("jarvis-budget-daily_calls").fill("-5");
+  check(`limity AI ${label}: neplatný limit zablokuje uložení`, await save.isDisabled() && (await card.textContent()).includes("Celé číslo 0–"));
+  await card.getByTestId("jarvis-budget-daily_calls").fill("200");
+  await card.getByTestId("jarvis-budget-models").fill("openai/gpt-oss-120b\nmeta-llama/vision-demo");
+  await save.click();
+  const calls = async () => (await (await fetch(`${MOCK}/__mock/budget`)).json()).calls;
+  check(`limity AI ${label}: uložení pošle limity i modely`, await eventually(async () => {
+    const c = await calls();
+    return c.length === 1 && c[0].daily_calls === 200 && c[0].allowed_models.length === 2 && c[0].monthly_tokens === 6000000;
+  }, 4000), JSON.stringify(await calls()));
+  check(`limity AI ${label}: po uložení Uloženo a bez upozornění`, await eventually(async () =>
+    (await card.textContent()).includes("Uloženo") && (await card.getByTestId("jarvis-budget-blocked").count()) === 0, 4000));
+  check(`limity AI ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await page.screenshot({ path: `${OUT}jarvis-budget-${label === "desktop" ? "desktop" : "mobile"}.png`, fullPage: true });
+  check(`limity AI ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 28a2) MRK-168 – „Špatná odpověď“ v chatu (desktop i mobil) → Nastavení → Jarvis → Nahlášené odpovědi → test + scénář
 for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });
@@ -4023,6 +4054,48 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   const { ctx, page } = await open("/", { width: 1366, height: 900 });
   check("postavička: arc reaktor na hrudi", await eventually(async () => (await page.locator(".jarvis-chest-reactor [data-arc-reactor]").count()) >= 1, 4000));
   await ctx.close();
+}
+
+// 32b) MRK-250 – Nastavení → Bezpečnost: přihlášené relace a spárované PC, odhlášení s potvrzením
+{
+  await fetch(`${MOCK_API}/__mock/sessions/reset`).catch(() => undefined);
+  for (const [label, width] of [["mobile", 390], ["desktop", 1366]]) {
+    const { ctx, page, errors } = await open("/settings", { width, height: 900 });
+    const card = page.locator("[data-settings-security]");
+    await card.waitFor({ timeout: 5000 }).catch(() => undefined);
+    const list = card.locator("[data-security-sessions] li");
+    check(`bezpečnost ${label}: tři relace`, await eventually(async () => (await list.count()) === 3, 4000), String(await list.count()));
+    check(`bezpečnost ${label}: aktuální relace první a označená`, (await list.first().innerText()).includes("toto zařízení"));
+    check(`bezpečnost ${label}: spárované PC je vidět`, await eventually(async () => (await card.locator("[data-security-devices] li").count()) >= 1, 4000));
+    const text = await card.innerText();
+    check(`bezpečnost ${label}: žádný token ani hash`, !/token_hash|[0-9a-f]{32}/i.test(text));
+    if (label === "mobile") {
+      check("bezpečnost mobil: karta se vejde na šířku", await page.evaluate(() => document.documentElement.scrollWidth <= 391));
+      await card.screenshot({ path: `${OUT}security-settings-mobile.png` });
+    } else {
+      await card.screenshot({ path: `${OUT}security-settings-desktop.png` });
+      // odhlášení cizí relace přes potvrzovací dialog
+      await list.nth(1).getByRole("button", { name: "Odhlásit" }).click();
+      const dialog = page.getByRole("dialog");
+      check("bezpečnost: potvrzení před odhlášením", await eventually(async () => (await dialog.count()) === 1, 2000));
+      await dialog.getByRole("button", { name: "Odhlásit" }).click();
+      check("bezpečnost: relace zmizela", await eventually(async () => (await list.count()) === 2, 4000));
+      check("bezpečnost: oznámení o odhlášení", (await card.locator("[data-security-notice]").innerText()).includes("odhlášená"));
+      // aktuální relace má výslovné varování; Zrušit nic nezmění
+      await list.first().getByRole("button", { name: "Odhlásit se" }).click();
+      check("bezpečnost: varování u aktuální relace", await eventually(async () => (await dialog.innerText()).includes("znovu zadat PIN"), 2000));
+      await dialog.getByRole("button", { name: "Zrušit" }).click();
+      check("bezpečnost: zrušení nechá přihlášeno", await eventually(async () => (await dialog.count()) === 0, 2000) && new URL(page.url()).pathname === "/settings");
+      // odhlásit všechny ostatní
+      await card.getByRole("button", { name: /Odhlásit všechny ostatní/ }).click();
+      await dialog.getByRole("button", { name: "Odhlásit" }).click();
+      check("bezpečnost: zůstala jen aktuální relace", await eventually(async () => (await list.count()) === 1, 4000));
+      check("bezpečnost: tlačítko „ostatní“ zmizelo", (await card.getByRole("button", { name: /Odhlásit všechny ostatní/ }).count()) === 0);
+    }
+    check(`bezpečnost ${label}: bez chyb v konzoli`, errors.length === 0, errors.join(" | "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK_API}/__mock/sessions/reset`).catch(() => undefined);
 }
 
 // 33) MRK-133 – Jarvis HUD vlna 3: nastavení zvuků a hlasu, denní doba, „Mise splněna"
@@ -4719,6 +4792,21 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
       && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
     check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
+    // MRK-249: Provozní chyby – skupiny podle zdroje, výskyty, opakování jen povolené akce (doručení), pak zmizí
+    const ops = page.locator("[data-ops-errors]");
+    await ops.locator("[data-ops-issue]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const opsText = await ops.innerText().catch(() => "");
+    check(`provozní chyby ${label}: 2 zdroje, výskyty, vyřešený výpadek`,
+      (await ops.locator("[data-ops-group]").count()) === 2 && /Místní záloha/.test(opsText) && /2× · poprvé/.test(opsText)
+      && /odpověď služby 503/.test(opsText) && /Výpadek sítě serveru/.test(opsText), opsText.slice(0, 400));
+    check(`provozní chyby ${label}: jediné tlačítko opakování`, (await ops.locator("[data-ops-retry]").count()) === 1
+      && (await ops.locator('[data-ops-retry="deliveries"]').count()) === 1);
+    await ops.screenshot({ path: `${OUT}ops-errors-${label}.png` });
+    await ops.locator('[data-ops-retry="deliveries"]').click();
+    check(`provozní chyby ${label}: po opakování doručení chyba zmizí`, await eventually(async () =>
+      (await ops.locator('[data-ops-issue="delivery:webpush"]').count()) === 0
+      && /hotovo \(2\)/.test(await ops.innerText().catch(() => "")), 6000), await ops.innerText().catch(() => ""));
+    await fetch(`${MOCK}/__mock/ops/reset`).catch(() => undefined);
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
     await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });
     check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));

@@ -21,6 +21,7 @@ from context_service import CurrentContext, build_current_context
 from llm_budget import estimate_fixed_overhead, estimate_tool_schema_tokens
 from env_config import env_str
 from llm_config import LLM_SETTINGS
+import llm_guard  # MRK-258: limity AI a povolené modely/poskytovatel před každým pokusem
 from ai_metrics import record as record_ai_metric
 from jarvis_chat_style import chat_style_block
 from llm_usage import (
@@ -419,8 +420,9 @@ def _llm_create_with_retry(
     last_exc: Exception | None = None
     for attempt in range(1, attempts + 1):
         started = time.monotonic()
+        ticket = llm_guard.reserve_or_raise(request_kwargs, DailyLimitError)  # mimo try: blokace ≠ chyba volání
         try:
-            raw = client.chat.completions.with_raw_response.create(**request_kwargs)
+            raw = llm_guard.guarded_create(ticket, client, request_kwargs)  # SDK bez vlastních retry
             response = raw.parse()
         except _openai.RateLimitError as exc:
             last_exc = exc

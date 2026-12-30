@@ -22,12 +22,15 @@ from sqlalchemy.orm import Session
 import access_log
 import ai_metrics
 import database
+import ops_center
 from models import ActivityLog, BackupLog, Notification
 from time_utils import local_week_bounds_utc, to_local, today_local, utc_now
 
 access_log.install()
 
 router = APIRouter()
+# MRK-249: Provozní chyby (`ops_center.py`) – stejná sekce Systém, připojené tady, ať main.py neroste.
+router.include_router(ops_center.router)
 
 WEEKS = 8
 BACKUP_ROWS = 7
@@ -93,3 +96,9 @@ def system_diagnostics():
         return JSONResponse(collect(db, health), headers={"Cache-Control": "no-store"})
     finally:
         db.close()
+
+
+# MRK-258: Nastavení → Limity AI (`/ai/budget`) – počítadla AI patří k diagnostice; main.py se nemění.
+from ai_budget_router import router as _ai_budget_router  # noqa: E402
+
+router.include_router(_ai_budget_router)
