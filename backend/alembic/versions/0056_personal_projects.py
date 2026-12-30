@@ -4,14 +4,14 @@ MRK-234: Osobní projekty – milníky a úkoly. Jen nové tabulky `personal_pro
 `project_task_links` (odkaz na existující osobní úkol; úkol patří nejvýš jednomu projektu) + indexy. Nic
 existujícího se nemění; downgrade tabulky zahodí.
 
-Revision ID: 0051_personal_projects
-Revises: 0050_personal_tasks
+Revision ID: 0056_personal_projects
+Revises: 0055_inbox_items
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0051_personal_projects"
-down_revision = "0050_personal_tasks"
+revision = "0056_personal_projects"
+down_revision = "0055_inbox_items"
 branch_labels = None
 depends_on = None
 

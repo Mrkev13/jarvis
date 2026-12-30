@@ -369,6 +369,21 @@ class GenerateTestCase(BriefingTestBase):
         self.assertEqual(self.row().status, "ready")
 
 
+class InterruptedTestCase(BriefingTestBase):
+    def test_interrupted_generating_is_shown_as_retryable(self):
+        """MRK-260: `generating` po pádu uprostřed se po 10 min hlásí jako přerušený (jde vytvořit znovu)."""
+        from time_utils import to_local
+        self.q(lambda db: (db.add(DailyBriefing(briefing_date=to_local(SEVEN).date(), status="generating",
+                                                trigger="manual", attempts=1, grounding_removed=0,
+                                                regenerated_count=0, created_at=SEVEN, updated_at=SEVEN)),
+                           db.commit()))
+        self.assertEqual(self.q(lambda db: bs.payload(db, SEVEN + timedelta(minutes=5)))["status"], "generating")
+        p = self.q(lambda db: bs.payload(db, SEVEN + timedelta(minutes=30)))
+        self.assertEqual((p["status"], p["error_category"]), ("failed", "interrupted"))
+        self.assertIn("přerušilo", p["error_text"])
+        self.assertIsNotNone(p["fallback"], "deterministický náhled dál k dispozici")
+
+
 class SchedulerTimingTestCase(BriefingTestBase):
     def run_at(self, now, llm):
         return self.q(lambda db: bs.run_scheduled(db, now=now, llm=llm))

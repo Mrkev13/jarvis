@@ -10,6 +10,7 @@ from module_contracts import (
     EntityRef, ModuleIntegrations, SearchSource, TodaySource,
 )
 from modules.life_admin import service
+from modules.life_admin.exports import EXPORTS
 from modules.life_admin.models import LifeDocument, LifeSubscription
 from modules.life_admin.router import router
 from text_utils import format_date_cz, join_parts
@@ -107,6 +108,7 @@ def briefing_items(req) -> list[BriefingItem]:
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=EXPORTS,  # MRK-241
     briefing=(BriefingSource("life_admin", order=50, kinds=("life_subscription", "life_document"),
                              build=briefing_items),),
     changes=(ChangeSource(

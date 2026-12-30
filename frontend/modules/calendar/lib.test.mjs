@@ -218,3 +218,33 @@ test('anySourceConfigured, connectedSources a syncNotice', () => {
     'Přidáno 3, změněno 1, zrušeno 0. Nepodařilo se načíst: Google Kalendář (uložené události zůstaly).');
   assert.ok(!calendar.syncNotice(partial, available).includes('feed_unavailable'));
 });
+
+// MRK-143: stav karty „Zápis do Google Kalendáře“
+test('googleWriteView: nenastaveno, nepřipojeno, odpojeno po invalid_grant, výpadek, připojeno', async () => {
+  const { googleWriteView } = await import('./lib.ts');
+  const base = { configured: true, connected: false, calendar_ready: false, calendar_name: 'Standa Hub', last_sync_at: null, last_check_at: null, error: null, error_text: null };
+  assert.equal(googleWriteView({ ...base, configured: false }).label, 'nenastaveno');
+  assert.equal(googleWriteView(base).label, 'nepřipojeno');
+  const revoked = googleWriteView({ ...base, error: 'invalid_grant', error_text: 'Google přístup odvolal nebo vypršel – připoj účet znovu.' });
+  assert.deepEqual([revoked.label, revoked.tone], ['odpojeno', 'danger']);
+  const down = googleWriteView({ ...base, connected: true, calendar_ready: true, error: 'unavailable', error_text: 'Google nedostupný – zkus to později.' });
+  assert.deepEqual([down.label, down.tone], ['Google nedostupný', 'warning']);
+  const ok = googleWriteView({ ...base, connected: true, calendar_ready: true });
+  assert.equal(ok.label, 'připojeno');
+  assert.match(ok.detail, /je připravený/);
+});
+
+// MRK-144: stav projekce rozvrhu
+test('projectionView: vypnuto, dosmazání, zapnuto s čekajícími změnami, Google nedostupný bez falešného úspěchu', async () => {
+  const { projectionView } = await import('./lib.ts');
+  const base = { enabled: false, linked: 0, pending: 0, last_sync_at: null, last_full_at: null, error: null, error_text: null, next_attempt_at: null };
+  assert.equal(projectionView(base).label, 'vypnuto');
+  assert.match(projectionView({ ...base, linked: 3 }).detail, /Zbývá smazat 3 události/);
+  const now = new Date('2027-02-15T10:00:00Z');
+  const on = projectionView({ ...base, enabled: true, linked: 5, pending: 2, last_sync_at: '2027-02-15T09:55:00+00:00' }, now);
+  assert.deepEqual([on.label, on.tone], ['zapnuto', 'success']);
+  assert.match(on.detail, /5 událostí rozvrhu, synchronizováno před 5 min\. Čeká 2 změny\./);
+  const down = projectionView({ ...base, enabled: true, linked: 5, last_sync_at: '2027-02-15T09:55:00+00:00', error: 'unavailable', error_text: 'Google nedostupný – zkus to později.', next_attempt_at: '2027-02-15T10:05:00+00:00' }, now);
+  assert.deepEqual([down.label, down.tone], ['Google nedostupný', 'warning']);
+  assert.match(down.detail, /Další pokus 11:05/);
+});

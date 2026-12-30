@@ -4,7 +4,7 @@ import datetime as dt
 from fastapi import APIRouter, Body, HTTPException, Query
 
 import database
-from modules.calendar import free_blocks, service, timetable
+from modules.calendar import free_blocks, google_projection, google_write, service, timetable
 
 router = APIRouter(prefix='/calendar', tags=['calendar'])
 
@@ -30,7 +30,83 @@ def _run(fn):
 
 @router.get('')
 def calendar_list(event: int | None = Query(default=None, ge=1)):
-    return _run(lambda db: service.list_calendar(db, event_id=event))
+    # MRK-143: jen stav zápisu do Googlu (nikdy token ani ID kalendáře)
+    return _run(lambda db: {**service.list_calendar(db, event_id=event), 'google_write': _google_status(db)})
+
+
+def _google_status(db):
+    projection = google_projection.status(db)
+    return {**google_write.status(db), 'last_sync_at': projection['last_sync_at'], 'projection': projection}
+
+
+def _run_google(fn):
+    """MRK-143: chyba Google = stav a záznam v Aktivitě (odpojení po invalid_grant) se uloží, pak HTTP chyba."""
+    db = database.SessionLocal()
+    try:
+        result = fn(db)
+        db.commit()
+        return result
+    except google_write.GoogleWriteError as error:
+        db.commit()
+        raise HTTPException(status_code=error.status,
+                            detail={'category': error.category, 'message': error.message}) from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail={'category': 'calendar_operation_failed'}) from None
+    finally:
+        db.close()
+
+
+@router.post('/google/authorize')
+def google_authorize():
+    return _run_google(lambda db: google_write.authorize_url())
+
+
+@router.post('/google/connect')
+def google_connect(response: str = Body(..., embed=True, max_length=4096)):
+    return _run_google(lambda db: google_write.connect(db, response))
+
+
+@router.post('/google/check')
+def google_check():
+    return _run_google(lambda db: google_write.check(db))
+
+
+@router.post('/google/disconnect')
+def google_disconnect():
+    return _run_google(lambda db: google_write.disconnect(db))
+
+
+# ---------- MRK-144: projekce rozvrhu do kalendáře „Standa Hub“ ----------
+
+
+def _then_sync():
+    """Po zapnutí / vypnutí hned jeden běh (vlastní transakce): výpadek Googlu přepnutí nevrátí, jen se ukáže chyba."""
+    try:
+        _run_google(lambda db: google_projection.sync(db, manual=True))
+    except HTTPException:
+        pass
+    return _run(_google_status)
+
+
+@router.post('/google/timetable/enable')
+def google_timetable_enable():
+    _run_google(lambda db: google_projection.enable(db))
+    return _then_sync()
+
+
+@router.post('/google/timetable/disable')
+def google_timetable_disable():
+    _run_google(lambda db: google_projection.disable(db))
+    return _then_sync()
+
+
+@router.post('/google/sync')
+def google_sync():
+    def go(db):
+        result = google_projection.sync(db, manual=True)
+        return {**_google_status(db), 'result': {k: result.get(k, 0) for k in ('created', 'updated', 'deleted', 'overwritten')}}
+    return _run_google(go)
 
 
 @router.get('/occurrences')

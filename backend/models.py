@@ -997,29 +997,30 @@ class JarvisSetting(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-# ---------- modely modulů v balíčcích modules/<id>/ (Platform 2.0) ----------
-# Jeden řádek na modul: registrace tabulek do Base pro Alembic, create_all v testech a kontrolu driftu schématu.
+# ---------- modely modulů modules/<id>/ (Platform 2.0): řádek na modul – Base pro Alembic, create_all v testech, drift ----------
 from modules.habits.models import Habit, HabitEntry  # noqa: E402
 from modules.life_admin.models import LifeDocument, LifeSubscription  # noqa: E402  (MRK-34)
 from modules.tasks.models import PersonalTask  # noqa: E402  (MRK-233)
-from modules.calendar.models import CalendarSource, CalendarEvent  # noqa: E402
-from modules.projects.models import PersonalProject, ProjectMilestone, ProjectTaskLink  # noqa: E402  (MRK-234)
+from modules.flashcards.models import Flashcard, FlashcardDeck, FlashcardReview  # noqa: E402  (MRK-238)
+from modules.calendar.models import CalendarSource, CalendarEvent, CalendarGoogleLink, CalendarGoogleSyncState  # noqa: E402  (MRK-144)
 from integration_models import IntegrationSyncState  # noqa: E402  (MRK-247)
+from delivery_models import DeliveryEvent  # noqa: E402  (MRK-248)
+from modules.quizzes.models import QuizAttempt, QuizAttemptItem, QuizQuestion  # noqa: E402  (MRK-239)
+from modules.inbox.models import InboxItem  # noqa: E402  (MRK-235)
+from modules.projects.models import PersonalProject, ProjectMilestone, ProjectTaskLink  # noqa: E402  (MRK-234)
 from record_link_models import RecordLink  # noqa: E402  (MRK-237)
 from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  # noqa: E402
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry  # noqa: E402
 from modules.wow.models import WowCharacter, WowCollectionSnapshot, WowWish  # noqa: E402  (MRK-127, MRK-128)
 from modules.computer.models import Device, DeviceAppSession, DeviceCommand, DevicePairingCode  # noqa: E402  (MRK-155, MRK-164)
-from modules.finance.models import (  # noqa: E402
-    FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision,
-)
+from modules.finance.models import FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision  # noqa: E402
 from modules.finance.legacy_compat import install_legacy_compat  # noqa: E402
 
 install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, PersonalProject, ProjectMilestone, ProjectTaskLink, RecordLink)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState, InboxItem, PersonalProject, ProjectMilestone, ProjectTaskLink, RecordLink)
 
 
 class DomainEvent(Base):

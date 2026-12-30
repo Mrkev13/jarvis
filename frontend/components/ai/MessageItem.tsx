@@ -5,6 +5,7 @@ import { formatTime } from "@/lib/format";
 import { plannerSpeechSummary, type SpeechLocale, type SpeechPlannerCard } from "@/lib/speech";
 import { cx } from "@/lib/ui";
 import { AnswerFeedback, type ReportAnswer } from "./AnswerFeedback";
+import { AnswerSourcesList } from "./AnswerSourcesList";
 import { Markdown } from "./Markdown";
 
 export type MessageTts = {
@@ -136,6 +137,7 @@ export const MessageItem = memo(function MessageItem({
             ) : null}
           </div>
         ) : null}
+        {m.sources ? <AnswerSourcesList data={m.sources} /> : null}
         {onReport && m.serverId != null ? (
           <AnswerFeedback serverId={m.serverId} reported={Boolean(m.reported)} onReport={onReport} />
         ) : null}

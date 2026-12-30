@@ -2,6 +2,7 @@
 from context_format import short
 from module_contracts import ChangeSource,ContextSection,EntityRef,ModuleIntegrations,SearchSource,TodaySource,event_changes
 from modules.fitness import service
+from modules.fitness.exports import EXPORTS
 from modules.fitness.models import Exercise,WorkoutSession,RehabExercise,RehabSession
 from modules.fitness.router import router
 from today_types import TodayItem
@@ -51,6 +52,7 @@ def context_fitness(req):
 
 
 INTEGRATIONS=ModuleIntegrations(
+    exports=EXPORTS,  # MRK-241
     search=(SearchSource('fitness',95,search_fitness),),
     today=(TodaySource('fitness',40,timeline=today_fitness),),
     context=(ContextSection('fitness',('fitness','cvic','trenink','workout','rehab','rehabilit'),order=90,build=context_fitness),),

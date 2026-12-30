@@ -3,14 +3,14 @@
 MRK-237: Propojování záznamů napříč moduly. Jen nová tabulka `record_links` (dvojice „typ + id" v kanonickém
 pořadí, unikátní, bez odkazu na sebe) + indexy pro obě strany. Nic existujícího se nemění; downgrade ji zahodí.
 
-Revision ID: 0052_record_links
-Revises: 0051_personal_projects
+Revision ID: 0057_record_links
+Revises: 0056_personal_projects
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0052_record_links"
-down_revision = "0051_personal_projects"
+revision = "0057_record_links"
+down_revision = "0056_personal_projects"
 branch_labels = None
 depends_on = None
 

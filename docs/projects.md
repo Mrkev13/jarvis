@@ -3,7 +3,7 @@
 Větší osobní věci (řidičák, vlastní projekt) rozdělené na milníky a existující osobní úkoly. Nenahrazuje Linear
 pro vývoj. Modul `projects` (`backend/modules/projects/`, stránka `/projects`, skupina „Další“), výchozí zapnutý.
 
-## Data (migrace `0051_personal_projects` – číslo se před PR srovná s head v main)
+## Data (migrace `0056_personal_projects` – číslo se před PR srovná s head v main)
 
 - `personal_projects` – název, stav `active`/`done` (`statuses.py`), termín, poznámka, volitelný cíl (ne finanční),
   `archived_at` (archivace ≠ stav, nic se nemaže).

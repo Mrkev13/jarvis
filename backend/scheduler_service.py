@@ -266,6 +266,11 @@ def start_scheduler() -> BackgroundScheduler | None:
             max_instances=1,
             next_run_time=utc_now(),
         )
+        # MRK-144: projekce rozvrhu do Google Kalendáře (bez připojení / vypnutá = nic; prodleva po chybě uvnitř)
+        from modules.calendar.google_projection import SYNC_INTERVAL_SECONDS, run_scheduled
+        sched.add_job(run_scheduled, trigger=IntervalTrigger(seconds=SYNC_INTERVAL_SECONDS),
+                      id="standa_hub_google_calendar", name="standa_hub_google_calendar",
+                      replace_existing=True, coalesce=True, max_instances=1)
     if REMINDERS_CHECK_ENABLED:
         sched.add_job(
             _run_reminders_job,
