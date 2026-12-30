@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { byWeekday, defaultSemester, draftFrom, draftPayload, mondayOf, emptyDraft, exceptionLabel, nextWeekday, validateDraft } from "./timetableLib.ts";
+import { bulkConflicts, bulkTargets, byWeekday, defaultSemester, draftFrom, draftPayload, mondayOf, emptyDraft, exceptionLabel, nextWeekday, validateDraft } from "./timetableLib.ts";
 
 test("default validity follows the current semester", () => {
   assert.deepEqual(defaultSemester("2026-11-26"), { valid_from: "2026-10-01", valid_until: "2027-01-31" });
@@ -52,4 +52,23 @@ test("MRK-142: rhythm every other week round-trips through the form", () => {
   assert.equal(draftFrom(entry(2, "2026-10-05"), "2026-11-26").rhythm, "next");
   assert.equal(draftFrom(entry(2, "2026-10-12"), "2026-11-26").rhythm, "this");
   assert.equal(draftFrom(entry(1, "2026-10-05"), "2026-11-26").rhythm, "weekly");
+});
+
+// MRK-229: hromadný konec výuky
+const entry = (id, kind, subject_id, valid_from = "2026-10-06") => ({ id, kind, subject_id, valid_from, valid_until: "2027-01-31" });
+const ENTRIES = [entry(1, "lecture", 1), entry(2, "exercise", 1), entry(3, "seminar", 2), entry(4, "lab", 2), entry(5, "exercise", 2, "2026-12-21")];
+
+test("bulkTargets: výchozí výběr bere cvičení, semináře a laborky, ne přednášky", () => {
+  assert.deepEqual(bulkTargets(ENTRIES, "attendance", "").map((e) => e.id), [2, 3, 4, 5]);
+  assert.deepEqual(bulkTargets(ENTRIES, "all", "").map((e) => e.id), [1, 2, 3, 4, 5]);
+  assert.deepEqual(bulkTargets(ENTRIES, "lecture", "").map((e) => e.id), [1]);
+  assert.deepEqual(bulkTargets(ENTRIES, "exercise", "2").map((e) => e.id), [5]);
+  assert.deepEqual(bulkTargets(ENTRIES, "attendance", "1").map((e) => e.id), [2]);
+});
+
+test("bulkConflicts: hodina začínající po novém konci by neměla žádný výskyt", () => {
+  const targets = bulkTargets(ENTRIES, "attendance", "");
+  assert.deepEqual(bulkConflicts(targets, "2026-12-18").map((e) => e.id), [5]);
+  assert.deepEqual(bulkConflicts(targets, "2026-12-21"), []);
+  assert.deepEqual(bulkConflicts(targets, ""), []);
 });

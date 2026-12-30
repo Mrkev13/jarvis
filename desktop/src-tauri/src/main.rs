@@ -5,6 +5,7 @@
 //! Token zařízení je jen ve Správci pověření Windows, nastavení v %APPDATA%.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod chat_window;
 mod dragon_menu;
 mod perf_monitor;
@@ -692,6 +693,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
 
 #[tauri::command]
 async fn pair(
+    app: AppHandle,
     shared: State<'_, Arc<Shared>>,
     hub_url: String,
     code: String,
@@ -718,10 +720,11 @@ async fn pair(
         c.device_id = Some(resp.device_id);
         c.paused = false;
     })?;
+    let autostart_note = autostart::after_pair(&app, &shared);
     let mut st = lock(&shared.state);
     st.unauthorized = false;
     st.last_error = None;
-    Ok(format!("Spárováno jako „{}“.", resp.name))
+    Ok(format!("Spárováno jako „{}“.{autostart_note}", resp.name))
 }
 
 #[tauri::command]
@@ -1068,17 +1071,6 @@ fn set_reduced_motion(shared: State<'_, Arc<Shared>>, reduced: bool) {
     shared.reduced_motion.store(reduced, Ordering::Relaxed);
 }
 
-#[tauri::command]
-fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let launcher = app.autolaunch();
-    let res = if enabled {
-        launcher.enable()
-    } else {
-        launcher.disable()
-    };
-    res.map_err(|e| e.to_string())
-}
-
 /// MRK-174: zapnout / vypnout automatické aktualizace
 #[tauri::command]
 fn set_auto_update(shared: State<'_, Arc<Shared>>, enabled: bool) -> Result<(), String> {
@@ -1335,7 +1327,7 @@ fn main() {
             pair,
             unpair,
             set_paused,
-            set_autostart,
+            autostart::set_autostart,
             cancel_power,
             detect_apps,
             add_app,
@@ -1389,6 +1381,7 @@ fn main() {
             if after_update {
                 let _ = shared.update_config(|c| c.resume_hidden = false);
             }
+            autostart::refresh(app.handle());
             let hidden = after_update || std::env::args().any(|a| a == "--hidden");
             if !hidden || load_token().is_none() {
                 show_window(app.handle());

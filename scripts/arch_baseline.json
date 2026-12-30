@@ -1,29 +1,9 @@
 {
   "_about": "MRK-219: současný architektonický dluh. Smí jen klesat – viz scripts/arch_check.py.",
   "rules": {
-    "naive-time": {
-      "backend/ai.py": 2,
-      "backend/backup_service.py": 4,
-      "backend/goal_history_service.py": 1,
-      "backend/main.py": 8,
-      "backend/notifications_service.py": 1,
-      "backend/planner_service.py": 1,
-      "backend/scheduler_service.py": 7
-    },
-    "private-import": {
-      "backend/change_feed.py": 2,
-      "backend/main.py": 2,
-      "backend/modules/calendar/timetable.py": 1,
-      "backend/modules/school/zip_import.py": 4,
-      "backend/offsite_restic.py": 4,
-      "backend/reminder_actions.py": 2,
-      "backend/scripts/check_moodle_ics_categories.py": 1,
-      "backend/wot_replay_service.py": 2
-    },
-    "http-in-service": {
-      "backend/ai.py": 7,
-      "backend/upload_limits.py": 1
-    },
+    "naive-time": {},
+    "private-import": {},
+    "http-in-service": {},
     "env-outside-config": {
       "backend/ai.py": 2,
       "backend/auth_service.py": 2,
@@ -43,8 +23,8 @@
     }
   },
   "file-size": {
-    "backend/ai.py": 1043,
-    "backend/main.py": 3106,
+    "backend/ai.py": 921,
+    "backend/main.py": 3068,
     "backend/models.py": 1054,
     "backend/mutation_service.py": 1097,
     "backend/offsite_backup.py": 955,
@@ -54,8 +34,8 @@
     "backend/weekly_snapshot.py": 636,
     "desktop/agent-core/src/agent.rs": 1023,
     "desktop/agent-core/src/events.rs": 767,
-    "desktop/agent-core/src/roam.rs": 2645,
-    "desktop/src-tauri/src/main.rs": 1436,
+    "desktop/agent-core/src/roam.rs": 1306,
+    "desktop/src-tauri/src/main.rs": 1429,
     "desktop/src-tauri/src/system.rs": 708,
     "desktop/ui/mascot3d.js": 978,
     "frontend/app/goals/page.tsx": 778,

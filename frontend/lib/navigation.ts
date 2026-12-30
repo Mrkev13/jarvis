@@ -6,6 +6,7 @@
  * přehled jsou za kartami Řídicího centra; MRK-122: Co se změnilo, Aktivita a Paměť jsou za kartou v Nastavení).
  * `group` (MRK-79) = skupina v menu: bez něj hlavní navigace, `more` = „Další“, `system` = „Systém“ (rozbalitelné).
  */
+import { applyMenuLayout, type MenuLayout } from "./menuLayout.ts";
 import { MODULE_UI, MODULES, type ModuleAccess, type ModuleDef, type ModuleUi, type NavGroup } from "./modules.ts";
 
 export type { NavGroup };
@@ -58,9 +59,10 @@ export const NAV_GROUPS: { id: NavGroup; label: string | null }[] = [
   { id: "system", label: "Systém" },
 ];
 
-/** MRK-79: položky menu rozdělené do skupin (prázdná skupina se vynechá). Pořadí uvnitř skupiny = pořadí NAV_PAGES. */
-export function menuGroupsFor(access: ModuleAccess, pages: NavPage[] = NAV_PAGES): { id: NavGroup; label: string | null; pages: NavPage[] }[] {
-  const menu = menuPagesFor(access, pages);
+/** MRK-79: položky menu rozdělené do skupin (prázdná skupina se vynechá). Pořadí uvnitř skupiny = pořadí NAV_PAGES,
+ *  nebo vlastní rozložení uživatele (MRK-228, lib/menuLayout.ts). */
+export function menuGroupsFor(access: ModuleAccess, pages: NavPage[] = NAV_PAGES, layout: MenuLayout | null = null): { id: NavGroup; label: string | null; pages: NavPage[] }[] {
+  const menu = applyMenuLayout(menuPagesFor(access, pages), layout);
   return NAV_GROUPS
     .map((g) => ({ ...g, pages: menu.filter((p) => (p.group ?? "main") === g.id) }))
     .filter((g) => g.pages.length > 0);

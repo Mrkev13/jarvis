@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import ai  # noqa: E402
+import pending_actions  # noqa: E402
 import auth_service  # noqa: E402
 import main  # noqa: E402
 import mutation_service as ms  # noqa: E402
@@ -283,7 +284,7 @@ class UndoFlowTestCase(UndoTestBase):
         proposal = ai.propose_undo_action(pid)
         db = self.Session()
         try:
-            ai.reject_pending(db, proposal["pending_action"]["id"])
+            pending_actions.reject_pending(db, proposal["pending_action"]["id"])
         finally:
             db.close()
         self.assertEqual(self.hours()["workshop"], 4.5)
@@ -293,7 +294,7 @@ class UndoFlowTestCase(UndoTestBase):
 
     def test_wrong_missing_or_unsuitable_original_ids(self):
         rejected_pid = self.q(lambda db: ai._store_pending_action(db, "modify_records", {"plan": {}}, ttl_minutes=30))
-        self.q(lambda db: ai.reject_pending(db, rejected_pid))
+        self.q(lambda db: pending_actions.reject_pending(db, rejected_pid))
         create_pid = self.q(lambda db: ai._store_pending_action(
             db, "add_work_session", {"date_value": "2026-10-03", "hours": 1, "project": "x", "hourly_rate": 0},
             ttl_minutes=30))

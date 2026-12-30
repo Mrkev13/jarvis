@@ -61,6 +61,10 @@ pub struct AgentConfig {
     /// MRK-174: aplikaci restartovala aktualizace → po startu zůstat na pozadí (jednorázové, po startu se smaže)
     #[serde(default)]
     pub resume_hidden: bool,
+    /// MRK-230: spouštění s Windows už bylo nastavené (po spárování samo, nebo ručně přepínačem). Dokud ne,
+    /// spárování ho zapne – drak pak po restartu PC naskočí sám. Ruční vypnutí se už nikdy nepřepíše.
+    #[serde(default)]
+    pub autostart_decided: bool,
     /// MRK-185: poslední známý profil osobnosti z Hubu – drak podle něj žije i bez spojení
     #[serde(default)]
     pub personality: Option<CachedPersonality>,
@@ -149,6 +153,7 @@ impl Default for AgentConfig {
             last_greeting_date: None,
             auto_update: true,
             resume_hidden: false,
+            autostart_decided: false,
             personality: None,
             seen_events: Vec::new(),
             dragon_history: DragonHistory::default(),
@@ -275,6 +280,12 @@ impl AgentConfig {
             .collect()
     }
 
+    /// MRK-230: po úspěšném spárování zapnout spouštění s Windows? Jen dokud o něm nebylo rozhodnuto
+    /// (ručně vypnuté zůstane vypnuté i po novém spárování).
+    pub fn autostart_after_pair(&self) -> bool {
+        !self.autostart_decided
+    }
+
     /// Sloučí nově nalezené aplikace: ručně přidané zůstávají, automaticky nalezené se nahradí aktuálními.
     pub fn merge_detected(&mut self, detected: Vec<AppEntry>) {
         let mut apps: Vec<AppEntry> = self.apps.iter().filter(|a| !a.detected).cloned().collect();
@@ -387,6 +398,25 @@ mod tests {
         assert!(
             AgentConfig::default().mascot_enabled,
             "postavička je ve výchozím stavu zapnutá"
+        );
+    }
+
+    #[test]
+    fn pairing_turns_autostart_on_only_until_decided() {
+        let fresh = AgentConfig::default();
+        assert!(
+            fresh.autostart_after_pair(),
+            "nová instalace: po spárování se zapne"
+        );
+        let old: AgentConfig = serde_json::from_str(r#"{"hub_url": "https://hub"}"#).unwrap();
+        assert!(old.autostart_after_pair(), "nastavení z verze před MRK-230");
+        let decided = AgentConfig {
+            autostart_decided: true,
+            ..Default::default()
+        };
+        assert!(
+            !decided.autostart_after_pair(),
+            "ruční volbu spárování nepřepíše"
         );
     }
 

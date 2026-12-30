@@ -147,7 +147,7 @@ def _window_days(start: datetime, end: datetime) -> tuple[date, date]:
     return start.astimezone(APP_TZ).date(), end_day
 
 
-def _instances(row, lo, hi, limit: int):
+def expand_instances(row, lo, hi, limit: int):
     """Local instance starts of a recurring master overlapping [lo, hi) (aware datetimes or dates)."""
     zone = _zone(row.timezone)
     meta = _meta(row)
@@ -247,7 +247,7 @@ def get_calendar_occurrences(db, start: datetime, end: datetime, *, limit: int =
     master_ids = {m.id for m in masters}
     out = [_occurrence(row) for row in singles if row.id not in master_ids]
     for master in masters:
-        for key, value in _instances(master, start, end, limit).items():
+        for key, value in expand_instances(master, start, end, limit).items():
             if (master.source_id, master.external_uid, key) not in overrides:
                 out.append(_occurrence(master, key=key, start=value))
     out.sort(key=lambda o: (o.starts_at, o.event_id, o.key))

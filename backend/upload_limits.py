@@ -2,14 +2,23 @@
 
 `await request.body()` načte celé tělo do paměti; limit podle `Content-Length` nestačí (chunked upload ho nemá
 nebo může lhát). Tady se tělo čte po částech a při překročení limitu se čtení hned ukončí odpovědí 413.
+Výjimku `UploadTooLarge` převádí na 413 `error_handlers` (MRK-222) – tvar odpovědi beze změny.
 """
 from __future__ import annotations
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 
-def too_large(message: str) -> HTTPException:
-    return HTTPException(status_code=413, detail={"error": "invalid_file", "message": message})
+class UploadTooLarge(Exception):
+    status_code = 413
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.detail = {"error": "invalid_file", "message": message}
+
+
+def too_large(message: str) -> UploadTooLarge:
+    return UploadTooLarge(message)
 
 
 async def read_body_limited(request: Request, max_bytes: int, message: str) -> bytes:

@@ -76,7 +76,7 @@ class CourseSnapshot:
     duplicates: int = 0
 
 
-def _text(value, limit: int) -> str | None:
+def clip_text(value, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     clean = ''.join(ch for ch in value if ch.isprintable()).strip()
@@ -102,7 +102,7 @@ def material_type_for(file_name: str) -> str:
     return EXTENSIONS.get(ext, 'other')
 
 
-def _identity(cmid: str, path: str, name: str) -> str:
+def material_identity(cmid: str, path: str, name: str) -> str:
     raw = f'{cmid}:{path}{name}'
     return raw if len(raw) <= MAX_IDENTITY else f'{cmid}:sha256:{hashlib.sha256(raw.encode()).hexdigest()}'
 
@@ -118,7 +118,7 @@ def parse_course_contents(sections) -> CourseSnapshot:
         if not isinstance(section, dict) or not isinstance(section.get('modules', []), list):
             snap.complete, snap.errors = False, snap.errors + 1
             continue
-        section_name = _text(section.get('name'), 300)
+        section_name = clip_text(section.get('name'), 300)
         for module in section.get('modules', []):
             cmid = _int(module.get('id')) if isinstance(module, dict) else None
             if cmid is None or cmid <= 0:
@@ -134,9 +134,9 @@ def parse_course_contents(sections) -> CourseSnapshot:
                 snap.errors += 1
                 continue
             files = [c for c in contents if isinstance(c, dict) and c.get('type') == 'file']
-            module_name = _text(module.get('name'), 300)
+            module_name = clip_text(module.get('name'), 300)
             for content in files:
-                name = _text(content.get('filename'), 255)
+                name = clip_text(content.get('filename'), 255)
                 path = content.get('filepath', '/')
                 size = content.get('filesize')
                 url = content.get('fileurl')
@@ -146,7 +146,7 @@ def parse_course_contents(sections) -> CourseSnapshot:
                     snap.uncertain_modules.add(str(cmid))
                     snap.errors += 1
                     continue
-                identity = _identity(str(cmid), path, name)
+                identity = material_identity(str(cmid), path, name)
                 if identity in seen:
                     snap.duplicates += 1
                     continue
@@ -156,7 +156,7 @@ def parse_course_contents(sections) -> CourseSnapshot:
                 snap.files.append(RemoteFile(
                     external_id=identity, module_external_id=str(cmid), title=title[:300], section_name=section_name,
                     file_name=name, material_type=material_type_for(name),
-                    mime_type=_text(content.get('mimetype'), 120), size_bytes=_int(size),
+                    mime_type=clip_text(content.get('mimetype'), 120), size_bytes=_int(size),
                     source_modified_at=_ts(content.get('timemodified')) or _ts(content.get('timecreated')),
                     file_url=url))
     return snap
@@ -317,7 +317,7 @@ def _reconcile(db, course: StudyCourse, snap: CourseSnapshot, now, stats):
         _event(db, row, 'source_missing', now, {'source': {'old': 'present', 'new': 'missing'}}, ['source_missing_at'])
 
 
-def _new_stats() -> dict:
+def new_sync_stats() -> dict:
     keys = ('courses', 'courses_failed', 'courses_incomplete', 'created', 'updated', 'unchanged', 'missing', 'restored',
             'downloaded', 'errors', 'duplicates', 'file_stored', 'file_metadata_only', 'file_too_large',
             'file_unsupported', 'file_rejected', 'file_failed')
@@ -329,7 +329,7 @@ def _remote_courses(raw_courses, stats) -> list[tuple[str, str, str | None]]:
     allow = _course_filter()
     for raw in raw_courses:
         cid = _int(raw.get('id')) if isinstance(raw, dict) else None
-        name = _text(raw.get('fullname'), 300) if isinstance(raw, dict) else None
+        name = clip_text(raw.get('fullname'), 300) if isinstance(raw, dict) else None
         if cid is None or cid <= 0 or name is None:
             stats['errors'] += 1
             continue
@@ -337,7 +337,7 @@ def _remote_courses(raw_courses, stats) -> list[tuple[str, str, str | None]]:
         if external in seen or (allow is not None and external not in allow):
             continue
         seen.add(external)
-        out.append((external, name, _text(raw.get('shortname'), 100)))
+        out.append((external, name, clip_text(raw.get('shortname'), 100)))
     return out
 
 
@@ -352,7 +352,7 @@ def sync_materials(db, *, client=None, now=None) -> dict:
     else:
         limit = max_file_bytes()
     now = now or utc_now()
-    stats = _new_stats()
+    stats = new_sync_stats()
     raw_courses, failure = None, None
     try:
         raw_courses = client.courses()
@@ -372,7 +372,7 @@ def sync_materials(db, *, client=None, now=None) -> dict:
             stats['courses_failed'] += 1
             continue
         try:
-            _sync_course(db, external_id, name, short_name, snap, client, limit, now, stats)
+            sync_course(db, external_id, name, short_name, snap, client, limit, now, stats)
             db.commit()
             stats['courses'] += 1
         except Exception:  # noqa: BLE001 - roll the whole course back; the next sync retries it
@@ -381,7 +381,7 @@ def sync_materials(db, *, client=None, now=None) -> dict:
     return stats
 
 
-def _sync_course(db, external_id, name, short_name, snap, client, limit, now, stats, *, source='moodle',
+def sync_course(db, external_id, name, short_name, snap, client, limit, now, stats, *, source='moodle',
                  context='moodle_sync'):
     """Shared core for one course snapshot (Web Services sync and ZIP import alike). Reconciles presence only for
     a complete snapshot; an incomplete one adds/updates and never marks anything missing."""

@@ -15,6 +15,7 @@ import { ArcReactor } from "@/components/jarvis/ArcReactor";
 import { DESKTOP_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { useModuleAccess } from "@/hooks/useModules";
 import { menuGroupsFor, menuPagesFor, type NavGroup } from "@/lib/navigation";
+import { useMenuLayout } from "@/hooks/useMenuLayout";
 import { MAIN_CONTENT_ID } from "@/lib/shell";
 import { cx } from "@/lib/ui";
 
@@ -52,7 +53,8 @@ type NavLinkItem = { href: string; label: string };
 export default function Sidebar({ onNavigate }: SidebarProps) {
   const pathname = usePathname();
   const { access } = useModuleAccess();
-  const groups = menuGroupsFor(access);
+  const { layout } = useMenuLayout(); // MRK-228: vlastní pořadí a skupiny (Nastavení → Menu)
+  const groups = menuGroupsFor(access, undefined, layout);
   const navRef = useRef<HTMLElement>(null);
   const indicator = useNavIndicator(navRef, pathname);
   return (

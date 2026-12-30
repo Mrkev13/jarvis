@@ -15,6 +15,7 @@ from module_contracts import (
 )
 from text_utils import format_czk_cz, format_date_cz, format_hours_cz, join_parts
 from time_utils import now_local, today_local
+from statuses import is_goal_inactive
 
 ROW_LIMIT = 500
 MAX_HOURS = 24
@@ -55,8 +56,7 @@ def get_work_with_goal(db, today: date | None = None):
     )
     active_goal = None
     for g in goal_row:
-        s = (g.status or "").lower()
-        if s in ("completed", "cancelled", "paused"):
+        if is_goal_inactive(g.status):  # MRK-221: kanonické stavy (statuses.py)
             continue
         progress, current_value = compute_goal_progress_and_value(db, g, today=today)
         active_goal = {

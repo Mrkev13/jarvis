@@ -125,7 +125,7 @@ def test_ask_ai_records_success_and_failure(Session):
 
 def test_ask_ai_records_metric_on_file_sqlite_with_separate_connections(tmp_path):
     """Regrese (review #196): souborová SQLite, každá session vlastní spojení. Otevřená transakce chatu (UPDATE
-    v _check_pending_expired bez commitu) nesmí zablokovat oddělený zápis metriky – dřív busy timeout → 0 řádků."""
+    v check_pending_expired bez commitu) nesmí zablokovat oddělený zápis metriky – dřív busy timeout → 0 řádků."""
     from fakes import FakeGroq, completion
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'hub.db'}",
