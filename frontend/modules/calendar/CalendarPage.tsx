@@ -7,6 +7,7 @@ import { useApiResource } from '@/hooks/useApiResource';
 import { apiJson, jsonBody } from '@/lib/api';
 import { CalendarList } from './CalendarList';
 import { DayTimelineCard } from './DayTimelineCard';
+import { GoogleWriteCard } from './GoogleWriteCard';
 import { FreeBlocksCard } from './FreeBlocksCard';
 import { WeekView } from './WeekView';
 import { anySourceConfigured, connectedSources, groupEvents, syncNotice, type CalendarPayload, type SyncResult } from './lib';
@@ -56,6 +57,7 @@ export default function CalendarPage() {
       {groups.past.length ? <Card><CardHeader title="Nedávné události" /><CalendarList events={groups.past} sources={sources} empty="" /></Card> : null}
       {selectedEvent ? <Card><CardHeader title="Vybraná událost" /><CalendarList events={[selectedEvent]} sources={sources} empty="" /></Card> : null}
       {history.length ? <Card><CardHeader title="Zrušené a zmizelé ze zdroje" /><CalendarList events={history} sources={sources} empty="" /></Card> : null}
+      {data.google_write ? <GoogleWriteCard status={data.google_write} onChanged={calendar.reload} /> : null}
     </> : null}
   </ContentContainer>;
 }

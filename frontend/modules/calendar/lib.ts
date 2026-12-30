@@ -29,6 +29,34 @@ export interface CalendarPayload {
   available_sources?: { key: string; name: string; configured: boolean }[];
   /** At least one source is set up (older backends: only `moodle_configured`). */
   configured?: boolean;
+  /** MRK-143: stav zápisu do kalendáře „Standa Hub“ v Googlu (nikdy token ani ID kalendáře). */
+  google_write?: GoogleWriteStatus;
+}
+
+export interface GoogleWriteStatus {
+  configured: boolean;
+  connected: boolean;
+  calendar_ready: boolean;
+  calendar_name: string;
+  last_sync_at: string | null;
+  last_check_at: string | null;
+  error: string | null;
+  error_text: string | null;
+}
+
+/** MRK-143: stav připojení pro kartu „Zápis do Google Kalendáře“. */
+export function googleWriteView(s: GoogleWriteStatus): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral'; detail: string } {
+  if (!s.configured) return { label: 'nenastaveno', tone: 'neutral', detail: 'Na serveru chybí OAuth klient nebo soubor pro token (GOOGLE_* v env).' };
+  if (!s.connected) {
+    return s.error === 'invalid_grant'
+      ? { label: 'odpojeno', tone: 'danger', detail: s.error_text ?? 'Google přístup odvolal – připoj účet znovu.' }
+      : { label: 'nepřipojeno', tone: 'neutral', detail: `Hub si v Googlu vytvoří vlastní kalendář „${s.calendar_name}“ a do jiných nezasahuje.` };
+  }
+  if (s.error) return { label: 'Google nedostupný', tone: 'warning', detail: s.error_text ?? 'Poslední ověření se nepovedlo.' };
+  return {
+    label: 'připojeno', tone: 'success',
+    detail: s.calendar_ready ? `Kalendář „${s.calendar_name}“ je připravený. Události se zatím nezapisují.` : 'Kalendář se připravuje.',
+  };
 }
 
 type SyncCounts = { created: number; updated: number; cancelled: number; errors: number };
