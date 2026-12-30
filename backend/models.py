@@ -997,11 +997,11 @@ class JarvisSetting(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-# ---------- modely modulů v balíčcích modules/<id>/ (Platform 2.0) ----------
-# Jeden řádek na modul: registrace tabulek do Base pro Alembic, create_all v testech a kontrolu driftu schématu.
+# ---------- modely modulů modules/<id>/ (Platform 2.0): řádek na modul – Base pro Alembic, create_all v testech, drift ----------
 from modules.habits.models import Habit, HabitEntry  # noqa: E402
 from modules.life_admin.models import LifeDocument, LifeSubscription  # noqa: E402  (MRK-34)
 from modules.tasks.models import PersonalTask  # noqa: E402  (MRK-233)
+from modules.flashcards.models import Flashcard, FlashcardDeck, FlashcardReview  # noqa: E402  (MRK-238)
 from modules.calendar.models import CalendarSource, CalendarEvent  # noqa: E402
 from integration_models import IntegrationSyncState  # noqa: E402  (MRK-247)
 from delivery_models import DeliveryEvent  # noqa: E402  (MRK-248)
@@ -1020,7 +1020,7 @@ install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview)
 
 
 class DomainEvent(Base):

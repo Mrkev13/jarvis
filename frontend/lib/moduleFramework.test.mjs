@@ -23,11 +23,11 @@ test("manifest: only implemented modules, nav for every module with the nav capa
 
 test("derived registries equal the previous hand-written lists (zero-surprise)", () => {
   assert.deepEqual(NAV_PAGES.map((p) => p.href), [
-    "/", "/today", "/review", "/planner", "/reminders", "/goals", "/tasks", "/school", "/work", "/finance", "/habits", "/calendar", "/fitness", "/life-admin", "/wot", "/wow", "/trading", "/devices", "/mff",
+    "/", "/today", "/review", "/planner", "/reminders", "/goals", "/tasks", "/school", "/flashcards", "/work", "/finance", "/habits", "/calendar", "/fitness", "/life-admin", "/wot", "/wow", "/trading", "/devices", "/mff",
     "/changes", "/activity", "/memory", "/ai", "/jarvis/settings", "/settings",
   ]);
   for (const p of NAV_PAGES.filter((x) => x.module)) assert.equal(p.area, p.module);
-  assert.deepEqual(GROUP_ORDER, ["page", "school", "reminders", "work", "finance", "tasks", "goals", "memory", "wot", "habits", "mff", "calendar", "life_admin", "fitness", "wow"]);
+  assert.deepEqual(GROUP_ORDER, ["page", "school", "flashcards", "reminders", "work", "finance", "tasks", "goals", "memory", "wot", "habits", "mff", "calendar", "life_admin", "fitness", "wow"]);
   assert.deepEqual(KIND_AREAS, { reminder: "reminders", finance: "finance", work: "work", exam: "school", assignment: "school" });
   assert.deepEqual(KIND_HREFS, { reminder: "/reminders", finance: "/finance", work: "/work", exam: "/school", assignment: "/school" });
 });
