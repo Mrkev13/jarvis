@@ -25,6 +25,15 @@ What that means in code (one rule, `backend/finance_ai_policy.py`):
 Not affected: the Finance page and REST API, Search, the dashboard widget, Quick Add, What Changed
 (all deterministic, no LLM). Any future AI access to Finance is a separate, explicit decision.
 
+**Regression sieve (MRK-276, `backend/tests/test_finance_ai_sieve.py`).** Synthetic canaries (unique counterparty,
+account name, amounts in every written form, a Finance goal, a Finance notification and Activity row) are put into
+Finance, then the existing AI paths run and none may contain them: the chat (`ai.ask_ai` with a fake LLM that calls
+every offered READ tool – system prompt, CURRENT STATE, tool schemas, tool results, answer sources of MRK-257), the
+daily briefing (snapshot and LLM messages), the weekly review, the evening review (MRK-256) and the Vision payload
+(only question + image). The user's own question is not counted as a leak. A test injects a leak on purpose and the
+sieve must catch it; removing the `finance_ai_policy` filters makes the sieve fail. The local Finance export (no AI)
+must still contain the canaries. New AI-facing paths (e.g. cross-module links, MRK-237) belong in this sieve.
+
 ## Work no longer writes Finance (MRK-60)
 
 Work sessions used to create a Finance income transaction (`sync_to_finance`, default true). With bank imports
