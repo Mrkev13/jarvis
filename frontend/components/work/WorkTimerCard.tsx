@@ -16,6 +16,7 @@ import {
   isCorrection,
   isTimerEvent,
   liveElapsedSeconds,
+  previewStillValid,
   statusLabel,
   type WorkTimerView,
 } from "@/lib/workTimer";
@@ -27,7 +28,8 @@ export function WorkTimerCard({ onSaved }: { onSaved: () => void | Promise<void>
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [previewOpen, setPreview] = useState(false);
+  // id časovače, ke kterému je náhled otevřený (null = zavřený)
+  const [previewTimerId, setPreviewTimerId] = useState<string | null>(null);
   const [hours, setHours] = useState("");
   const [project, setProject] = useState("");
   const [rate, setRate] = useState("");
@@ -35,8 +37,8 @@ export function WorkTimerCard({ onSaved }: { onSaved: () => void | Promise<void>
 
   const status = view?.status ?? "idle";
   const timerId = view?.timer?.id ?? null;
-  // náhled zmizí sám, když časovač mezitím uložilo / zahodilo jiné zařízení
-  const preview = previewOpen && status !== "idle";
+  // náhled zmizí, když časovač mezitím uložilo / zahodilo / rozběhlo jiné zařízení nebo běží jiný časovač
+  const preview = previewStillValid(previewTimerId, view);
 
   useEffect(() => {
     if (status !== "running") return;
@@ -77,7 +79,7 @@ export function WorkTimerCard({ onSaved }: { onSaved: () => void | Promise<void>
     setProject(current.preview.project);
     setRate(current.preview.hourly_rate ? String(current.preview.hourly_rate) : "");
     setDescription("");
-    setPreview(true);
+    setPreviewTimerId(current.timer?.id ?? null);
   }
 
   async function save(e: React.FormEvent) {
@@ -85,15 +87,16 @@ export function WorkTimerCard({ onSaved }: { onSaved: () => void | Promise<void>
     const measured = view?.preview?.hours ?? 0;
     const parsed = Number.parseFloat(hours.replace(",", "."));
     const rateNum = rate ? Number.parseFloat(rate.replace(",", ".")) : 0;
+    if (!preview) return;
     const saved = await run("finish", {
-      timer_id: timerId,
+      timer_id: previewTimerId,
       project: project.trim(),
       description: description.trim(),
       hourly_rate: Number.isFinite(rateNum) ? rateNum : 0,
       hours: isCorrection(hours, measured) && Number.isFinite(parsed) ? parsed : null,
     });
     if (saved) {
-      setPreview(false);
+      setPreviewTimerId(null);
       await onSaved();
     }
   }
@@ -186,11 +189,11 @@ export function WorkTimerCard({ onSaved }: { onSaved: () => void | Promise<void>
             </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" busy={busy === "discard"} busyLabel="Zahazuji…" disabled={busy !== null && busy !== "discard"}
-                onClick={() => void run("discard").then((v) => v && setPreview(false))}>
+                onClick={() => void run("discard", { timer_id: previewTimerId }).then((v) => v && setPreviewTimerId(null))}>
                 Zahodit
               </Button>
               <Button variant="secondary" disabled={busy !== null}
-                onClick={() => void run("resume").then((v) => v && setPreview(false))}>
+                onClick={() => void run("resume", { timer_id: previewTimerId }).then((v) => v && setPreviewTimerId(null))}>
                 Pokračovat
               </Button>
               <Button type="submit" variant="primary" busy={busy === "finish"} busyLabel="Ukládám…" disabled={busy !== null && busy !== "finish"}>

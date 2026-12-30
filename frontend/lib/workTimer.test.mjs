@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { formatDuration, isCorrection, isTimerEvent, liveElapsedSeconds, secondsToHours, statusLabel } from "./workTimer.ts";
+import { formatDuration, isCorrection, isTimerEvent, liveElapsedSeconds, previewStillValid, secondsToHours, statusLabel } from "./workTimer.ts";
 
 const view = (status, elapsed) => ({
   status, server_time: "2026-12-17T21:30:00Z",
@@ -37,4 +37,13 @@ test("labels and event filter", () => {
   assert.equal(statusLabel("paused"), "Pauza");
   assert.equal(isTimerEvent("work.timer.saved"), true);
   assert.equal(isTimerEvent("school.assignment.completed"), false);
+});
+
+test("preview is bound to the timer it was opened for (review MRK-240)", () => {
+  const paused = (id) => ({ ...view("paused", 60), timer: { ...view("paused", 60).timer, id } });
+  assert.equal(previewStillValid("old", paused("old")), true);
+  assert.equal(previewStillValid("old", paused("new")), false, "nový časovač z jiného zařízení zavře náhled");
+  assert.equal(previewStillValid("old", view("idle", 0)), false, "uložený / zahozený jinde");
+  assert.equal(previewStillValid("old", { ...paused("old"), status: "running" }), false, "rozběhnutý jinde");
+  assert.equal(previewStillValid(null, paused("old")), false);
 });

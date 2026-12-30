@@ -65,3 +65,12 @@ export function statusLabel(status: WorkTimerStatus): string {
 export function isTimerEvent(type: string): boolean {
   return type.startsWith("work.timer.");
 }
+
+/**
+ * Otevřený náhled patří k časovači, se kterým byl otevřen. Když ho jiné zařízení (nebo drak) uloží, zahodí,
+ * spustí nový nebo rozběhne, náhled i jeho rozepsaná data se zahodí – stará data se nikdy neodešlou k jinému
+ * časovači (backend by `timer_id` nového časovače přijal).
+ */
+export function previewStillValid(previewTimerId: string | null, view: WorkTimerView | null): boolean {
+  return previewTimerId !== null && view?.status === "paused" && view.timer?.id === previewTimerId;
+}
