@@ -1,5 +1,4 @@
 import logging
-import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -54,7 +53,7 @@ from tool_router import detect_write_intent
 from activity_service import log_activity, delta_dict
 from text_utils import format_hours_cz, planner_action_line
 from time_utils import utc_now
-from env_config import env_bool
+from env_config import env_bool, env_str, process_env
 from module_registry import all_contributions, current_access
 
 
@@ -241,10 +240,7 @@ async def lifespan(_app: FastAPI):
         stop_scheduler()
 
 
-frontend_origins = os.getenv(
-    "FRONTEND_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000",
-)
+frontend_origins = env_str("FRONTEND_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 allowed_origins = [
     origin.strip()
     for origin in frontend_origins.split(",")
@@ -2389,7 +2385,7 @@ def modules_put(module_id: str, request: ModuleSettingRequest):
         raise HTTPException(status_code=404, detail={"message": "Neznámý modul.", "module": module_id})
     if not module.implemented:
         raise HTTPException(status_code=422, detail={"message": "Modul zatím není hotový.", "module": module_id})
-    if mr.env_override(module, os.environ) is not None:
+    if mr.env_override(module, process_env()) is not None:
         raise HTTPException(status_code=409, detail={"message": "Vynuceno konfigurací serveru.", "module": module_id})
     db = SessionLocal()
     try:

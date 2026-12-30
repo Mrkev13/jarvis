@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from datetime import date, datetime, time as dtime, timedelta
 
@@ -22,7 +21,7 @@ from sqlalchemy import update as _sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from env_config import env_bool
+from env_config import env_bool, env_str
 from llm_budget import estimate_tokens
 from models import Notification, WeeklyReview
 from planner_guard import build_evidence, strict_text_problems
@@ -140,14 +139,14 @@ def review_enabled() -> bool:
 
 
 def review_time() -> dtime:
-    raw = os.environ.get("WEEKLY_REVIEW_TIME", "19:00").strip()
+    raw = env_str("WEEKLY_REVIEW_TIME", "19:00")
     m = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", raw)
     return dtime(int(m.group(1)), int(m.group(2))) if m else dtime(19, 0)
 
 
 def review_day() -> int:
     """0 = pondělí … 6 = neděle (WEEKLY_REVIEW_DAY=MON…SUN, default SUN)."""
-    return _DAYS.get(os.environ.get("WEEKLY_REVIEW_DAY", "SUN").strip().upper()[:3], 6)
+    return _DAYS.get(env_str("WEEKLY_REVIEW_DAY", "SUN").upper()[:3], 6)
 
 
 def scheduled_at(week_start: date) -> datetime:

@@ -298,8 +298,8 @@ def count_after(db: Session, after_id: int) -> int:
 def retention_days() -> int:
     """DOMAIN_EVENTS_RETENTION_DAYS: výchozí 180, povoleno 90–365. Mimo rozsah = nejbližší mez,
     nečíselná hodnota = výchozí (vždy s varováním v logu)."""
-    import os
-    raw = (os.environ.get("DOMAIN_EVENTS_RETENTION_DAYS") or "").strip()
+    from env_config import env_str
+    raw = env_str("DOMAIN_EVENTS_RETENTION_DAYS")
     if not raw:
         return RETENTION_DEFAULT_DAYS
     try:

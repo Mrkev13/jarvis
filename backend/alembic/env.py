@@ -1,4 +1,3 @@
-import os
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -12,6 +11,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from env_config import database_url  # noqa: E402
 from models import Base
 
 config = context.config
@@ -23,10 +23,7 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-config.set_main_option(
-    "sqlalchemy.url",
-    os.environ.get("DATABASE_URL", "sqlite+pysqlite:///./standa-hub.db"),
-)
+config.set_main_option("sqlalchemy.url", database_url())  # MRK-223: jediný default v env_config
 
 
 def run_migrations_offline() -> None:
