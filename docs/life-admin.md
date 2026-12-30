@@ -30,9 +30,9 @@ Nic se nemaže: archivace (`active` = False, `archived_at`) jde vrátit. Každý
 - **Finance**: žádné propojení ani zápis. Kontrola „čekaná vs. skutečná platba" z importovaných transakcí až po přijetí
   Finance v1 (MRK-68) a jen čtením nového ledgeru – žádné druhé úložiště plateb.
 - **AI (MRK-60)**: modul nemá `ai_context` ani AI tooly; částky nejdou do LLM ani do událostí (SSE payload je bez částky).
-- **Denní přehled**: zatím ne. Briefing nemá pro moduly hák a agregátor nesmí sahat na modely modulů
-  (`test_module_framework`). Texty bez částek jsou připravené (`service.subscription_line`, `document_line`);
-  napojení = navazující issue (příspěvek `briefing` v `ModuleIntegrations`).
+- **Denní přehled (MRK-232)**: příspěvek `briefing` v `ModuleIntegrations` – platby po termínu / dnes / do týdne
+  a doklady v okně připomenutí jako položky snímku („Předplatné Spotify · platba zítra (7. 10. 2026)").
+  Jen název a termín, **bez částek a měn** (přehled jde do LLM).
 
 ## Testy
 
