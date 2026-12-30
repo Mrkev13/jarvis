@@ -2,7 +2,7 @@
 
 Studijní kartičky a opakování – modul `flashcards` (`backend/modules/flashcards/`, stránka `/flashcards`).
 
-## Data (migrace `0050_flashcards`)
+## Data (migrace `0052_flashcards`)
 
 - `flashcard_decks` – sada: název, volitelně předmět (`subjects`) a téma. Archivace místo mazání.
 - `flashcards` – otázka / odpověď, téma, volitelný odkaz na **existující** materiál z Moodle (`study_materials`,

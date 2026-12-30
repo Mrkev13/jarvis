@@ -189,6 +189,22 @@ def authenticate_pin_and_create_session(
     finally:
         db.close()
 
+def verify_pin_step_up(pin_candidate: str, ip: str | None) -> str:
+    """MRK-241: znovu ověří PIN před citlivou akcí (export Finance). Sdílí limit pokusů s přihlášením, takže
+    neotevírá druhou cestu k hádání PINu. Vrátí "" (ověřeno), "auth_disabled" (PIN není nastaven – aplikace je
+    otevřená celá, akce projde), "locked" nebo "invalid_pin"."""
+    if not auth_enabled():
+        return "auth_disabled"
+    ip_key = ip or "unknown"
+    allowed, _ = _check_rate_limit(ip_key)
+    if not allowed:
+        return "locked"
+    if not isinstance(pin_candidate, str) or not pin_candidate or not _bcrypt_verify_pin(pin_candidate):
+        _record_failed_attempt(ip_key)
+        return "invalid_pin"
+    _clear_failed_attempts(ip_key)
+    return ""
+
 def validate_session_token(token_plaintext: str | None) -> dict | None:
     """Vrať session_info dict nebo None. Obsahuje is_authenticated=True/False.
     Refreshne last_seen_at každých 5 min (ne na každý request)."""

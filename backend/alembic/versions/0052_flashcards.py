@@ -4,14 +4,14 @@ MRK-238: studijní kartičky – tabulky `flashcard_decks` (sady podle předmět
 deterministického plánu opakování) a `flashcard_reviews` (neměnná historie opakování). Jen nové tabulky, nic
 existujícího se nemění; downgrade je zahodí.
 
-Revision ID: 0050_flashcards
-Revises: 0049_integration_sync_states
+Revision ID: 0052_flashcards
+Revises: 0051_delivery_events
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0050_flashcards"
-down_revision = "0049_integration_sync_states"
+revision = "0052_flashcards"
+down_revision = "0051_delivery_events"
 branch_labels = None
 depends_on = None
 

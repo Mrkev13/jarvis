@@ -14,6 +14,7 @@
 import type { WidgetDef } from "./dashboardLayout.ts";
 import { HABITS_UI } from "../modules/habits/manifest.ts";
 import { LIFE_ADMIN_UI } from "../modules/life_admin/manifest.ts";
+import { TASKS_UI } from "../modules/tasks/manifest.ts";
 import { FLASHCARDS_UI } from "../modules/flashcards/manifest.ts";
 import { WOW_UI } from "../modules/wow/manifest.ts";
 import { TRADING_UI } from "../modules/trading/manifest.ts";
@@ -60,6 +61,7 @@ export const MODULES: ModuleDef[] = [
   { id: "trading", label: "Trading", defaultEnabled: true, implemented: true, capabilities: ["nav"], entityTypes: [], routes: ["/trading"], quickAddKinds: [] },
   { id: "computer", label: "Počítač", defaultEnabled: true, implemented: true, capabilities: ["nav", "ai_context"], entityTypes: [], routes: ["/devices", "/device"], quickAddKinds: [] },
   { id: "life_admin", label: "Předplatné a doklady", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today"], entityTypes: ["life_document", "life_subscription"], routes: ["/life-admin"], quickAddKinds: [] },
+  { id: "tasks", label: "Úkoly", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today", "ai_context"], entityTypes: ["personal_task"], routes: ["/tasks"], quickAddKinds: [] },
   { id: "flashcards", label: "Kartičky", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today"], entityTypes: ["flashcard", "flashcard_deck"], routes: ["/flashcards"], quickAddKinds: [] },
   planned("projects", "Projekty"),
   planned("knowledge", "Znalosti"),
@@ -110,6 +112,7 @@ export interface ModuleTodayAction {
 export const MODULE_UI: Record<string, ModuleUi> = {
   habits: HABITS_UI,
   life_admin: LIFE_ADMIN_UI,
+  tasks: TASKS_UI,
   flashcards: FLASHCARDS_UI,
   wow: WOW_UI,
   trading: TRADING_UI,

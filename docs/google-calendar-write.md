@@ -1,7 +1,7 @@
 # Zápis z Hubu do Google Kalendáře – rozhodnutí a návrh (MRK-88)
 
-Stav: **návrh k review**. Implementace patří do navazujících issues (viz konec dokumentu).
-Tento dokument nic neimplementuje a nemění kód.
+Stav: rozhodnuto (MRK-88). Krok 1 – připojení účtu – je implementovaný (MRK-143, viz §9); zápis událostí přijde
+v navazujících issues.
 
 ## 1. Výchozí stav
 
@@ -130,3 +130,39 @@ review). Viz diff v `home-server.md`.
 - Název kalendáře: na názvu nezáleží, zůstává „Standa Hub“ (barva výchozí).
 - Do Googlu jde **jen rozvrh a školní termíny**. Připomínky ne.
 - Upozornění v Googlu: **žádná** (události se zakládají bez `reminders`, `useDefault: false`).
+
+## 9. Připojení účtu (MRK-143) – nastavení a provoz
+
+Implementace: `backend/modules/calendar/google_write.py`, karta „Zápis do Google Kalendáře“ na `/calendar`,
+skript `backend/scripts/google_calendar_authorize.py`. Žádné události se zatím nezapisují.
+
+**Jednorázové nastavení (Standa, Google Cloud Console)**
+
+1. Projekt → *APIs & Services* → povolit **Google Calendar API**.
+2. *OAuth consent screen*: typ *External*, jediný scope `…/auth/calendar.app.created`, stav publikování
+   **In production** (v režimu *Testing* refresh token po 7 dnech vyprší). Ověření aplikace Googlem není potřeba –
+   při souhlasu se jen zobrazí varování „Google tuto aplikaci neověřil“ → *Pokračovat*.
+3. *Credentials* → *OAuth client ID* typu **Desktop app**. ID a secret jen do chráněného env souboru backendu:
+   `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
+4. `GOOGLE_CALENDAR_STATE_FILE` = cesta k souboru na **trvalém** úložišti backendu, mimo DB i `MEDIA_DIR` (není
+   v zálohách). Soubor vznikne s právy 0600. Úprava produkčního nasazení (připojení adresáře do kontejneru) jde
+   samostatným PR do produkční větve (`deploy/`).
+
+**Připojení** – v Hubu (Kalendář → *Připojit Google účet*) nebo skriptem na serveru:
+
+```bash
+docker exec -it standa-hub-backend python scripts/google_calendar_authorize.py
+```
+
+Google po souhlasu přesměruje na `http://127.0.0.1:8765/?state=…&code=…`. Stránka se nenačte (to je v pořádku) –
+celou adresu z adresního řádku vlož do Hubu / skriptu. Hub získá refresh token (PKCE, `access_type=offline`),
+vytvoří vedlejší kalendář „Standa Hub“ (při opětovném připojení použije existující) a zapíše připojení do Aktivity.
+Rozpracovaná žádost žije jen v paměti procesu backendu 15 minut.
+
+**Stav a chyby** – `GET /calendar` → `google_write: {configured, connected, calendar_ready, calendar_name,
+last_sync_at, last_check_at, error, error_text}`; nikdy token ani ID kalendáře. `invalid_grant` → token se zapomene,
+stav „odpojeno“, řádek v Aktivitě, v UI *Znovu připojit*. Výpadek Googlu (`unavailable`, `rate_limited`) připojení
+nezahodí, jen se ukáže kategorie chyby. Stav ověření je i v Systém → Integrace (`google_calendar_write`).
+
+**Ověřit při prvním nasazení:** že token přežije > 7 dní (aplikace opravdu *In production*) – *Ověřit* na kartě po
+týdnu musí skončit „připojeno“.

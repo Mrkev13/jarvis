@@ -53,6 +53,7 @@ from modules.wow import integrations as wow_integrations
 from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from modules.life_admin import integrations as life_admin_integrations
+from modules.tasks import integrations as tasks_integrations  # MRK-233
 from modules.flashcards import integrations as flashcards_integrations
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag, process_env
@@ -180,6 +181,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search", "today"}),
               entity_types=frozenset({"life_subscription", "life_document"}), api_prefixes=("/life-admin",),
               integrations=life_admin_integrations.INTEGRATIONS, event_types=frozenset(life_admin_integrations.EVENTS)),
+    # MRK-233: osobní úkoly mimo školu (docs/tasks.md) – Dnes, hledání, hlídání, AI (manage_task s potvrzením).
+    ModuleDef("tasks", "Úkoly", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "today", "ai_context"}),
+              entity_types=frozenset({"personal_task"}), context_areas=frozenset({"tasks"}), api_prefixes=("/tasks",),
+              integrations=tasks_integrations.INTEGRATIONS, event_types=frozenset(tasks_integrations.EVENTS)),
     # MRK-238: studijní kartičky a opakování (docs/flashcards.md). Deterministický plán, bez ai_context.
     ModuleDef("flashcards", "Kartičky", default_enabled=True, implemented=True,
               capabilities=frozenset({"nav", "search", "today"}),

@@ -4,7 +4,7 @@ import datetime as dt
 from fastapi import APIRouter, Body, HTTPException, Query
 
 import database
-from modules.calendar import free_blocks, service, timetable
+from modules.calendar import free_blocks, google_write, service, timetable
 
 router = APIRouter(prefix='/calendar', tags=['calendar'])
 
@@ -30,7 +30,46 @@ def _run(fn):
 
 @router.get('')
 def calendar_list(event: int | None = Query(default=None, ge=1)):
-    return _run(lambda db: service.list_calendar(db, event_id=event))
+    # MRK-143: jen stav zápisu do Googlu (nikdy token ani ID kalendáře)
+    return _run(lambda db: {**service.list_calendar(db, event_id=event), 'google_write': google_write.status(db)})
+
+
+def _run_google(fn):
+    """MRK-143: chyba Google = stav a záznam v Aktivitě (odpojení po invalid_grant) se uloží, pak HTTP chyba."""
+    db = database.SessionLocal()
+    try:
+        result = fn(db)
+        db.commit()
+        return result
+    except google_write.GoogleWriteError as error:
+        db.commit()
+        raise HTTPException(status_code=error.status,
+                            detail={'category': error.category, 'message': error.message}) from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail={'category': 'calendar_operation_failed'}) from None
+    finally:
+        db.close()
+
+
+@router.post('/google/authorize')
+def google_authorize():
+    return _run_google(lambda db: google_write.authorize_url())
+
+
+@router.post('/google/connect')
+def google_connect(response: str = Body(..., embed=True, max_length=4096)):
+    return _run_google(lambda db: google_write.connect(db, response))
+
+
+@router.post('/google/check')
+def google_check():
+    return _run_google(lambda db: google_write.check(db))
+
+
+@router.post('/google/disconnect')
+def google_disconnect():
+    return _run_google(lambda db: google_write.disconnect(db))
 
 
 @router.get('/occurrences')

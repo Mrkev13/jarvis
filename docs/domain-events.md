@@ -62,6 +62,10 @@ declaration. Pilot types:
 | `school.prep_block.completed` / `.reopened` | `modules/school/exam_prep` (MRK-172; a block done via its reminder is derived, no event) | `block_id`, `exam_id`, `day`, `hours`, `completed_at` |
 | `habits.entry.done` / `.skipped` | `modules/habits/service.set_entry` (only when the state changes; a note/value edit is Activity history only) | `habit_id`, `entry_id`, `date`, `state`, `previous_state` |
 | `life_admin.subscription.charged` | `modules/life_admin/service.mark_charged` (MRK-34; „Zaplaceno" posune další platbu o interval) | `subscription_id`, `charged_on`, `next_charge` (bez částky) |
+| `tasks.task.completed` | `modules/tasks/service.complete_task` (MRK-233; zároveň dokončí aktivní navázanou připomínku) | `task_id`, `completed_at` |
+| `tasks.task.reopened` | `modules/tasks/service.reopen_task` (MRK-233; hotovou připomínku odpojí) | `task_id` |
+| `tasks.task.archived` | `modules/tasks/service.set_archived` (MRK-233; zruší aktivní připomínku, nic se nemaže) | `task_id` |
+| `tasks.task.restored` | `modules/tasks/service.set_archived` (MRK-233) | `task_id` |
 | `flashcards.card.reviewed` | `modules/flashcards/service.review_card` (MRK-238; každé ohodnocení kartičky, historie i v `flashcard_reviews`) | `card_id`, `deck_id`, `grade`, `interval_days`, `due_on` |
 | `fitness.exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.rehab_exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
