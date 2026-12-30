@@ -25,8 +25,9 @@ from env_config import env_bool, env_str
 from llm_budget import estimate_tokens
 from models import Notification, WeeklyReview
 from planner_guard import build_evidence, strict_text_problems
+import review_status  # MRK-260
 from structured_llm import StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object
-from structured_llm import BUDGET_TEXT, request_params as _structured_params
+from structured_llm import request_params as _structured_params
 from time_utils import local_to_utc, to_local, utc_now
 from text_utils import WEEKDAYS_CZ
 from weekly_snapshot import (
@@ -63,18 +64,7 @@ RETRY_DELAYS = {
     "refused": timedelta(hours=6),
     "request_rejected": timedelta(hours=6),
 }
-ERROR_TEXT = {
-    "budget": BUDGET_TEXT, "daily_limit": "AI má vyčerpaný denní limit – zkusím to později (nebo ručně).",
-    "rate_limit": "AI je teď přetížená – zkusím to za chvíli.",
-    "provider": "AI služba neodpověděla – zkusím to později.",
-    "invalid_response": "AI vrátila neplatnou odpověď – zkusím to znovu.",
-    "grounding_rejected": "AI odpověď neodpovídala datům – zkusím to znovu.",
-    "internal": "Interní chyba při sestavení přehledu.",
-    "output_limit": "AI nestihla odpověď v limitu délky – zkusím to později.",
-    "schema_error": "AI nedodržela formát odpovědi – zkusím to později.",
-    "refused": "AI odmítla přehled vytvořit.",
-    "request_rejected": "AI služba odmítla požadavek (nastavení) – zkusím to později.",
-}
+ERROR_TEXT = review_status.WEEKLY_ERROR_TEXT  # MRK-260: texty ve sdíleném modulu
 _DAYS = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5, "SUN": 6}
 _DAY_CZ = WEEKDAYS_CZ
 
@@ -438,9 +428,11 @@ def generate(db: Session, *, trigger: str, now: datetime | None = None, regenera
                      "latency_ms": 0}
         else:
             text, usage = _call_llm(snap, llm)
-            content, fixes = ground(_parse(text), snap)
+            content, fixes = review_status.ground_or_data_only(  # MRK-260: neprůchozí text AI → přehled z dat
+                lambda: ground(_parse(text), snap), lambda: deterministic_content(snap), previous_content)
         content.update({"quiet": snap.is_quiet, "week_start": ws.isoformat(), "partial": snap.partial,
-                        "period_end": snap.period_end.isoformat() + "Z", "deterministic": snap.is_quiet})
+                        "period_end": snap.period_end.isoformat() + "Z",
+                        "deterministic": snap.is_quiet or "ai_fallback" in content})
         row.status, row.error_category, row.next_retry_at = "ready", None, None
         row.period_end = snap.period_end
         row.content = json.dumps(content, ensure_ascii=False)
@@ -560,6 +552,7 @@ def week_payload(db: Session, ws: date, now: datetime | None = None, *, with_fal
     now = now or utc_now()
     row = get_for_week(db, ws)
     current = due_week(now)
+    status, error_category = review_status.visible_status(row, now, STALE_GENERATING)  # MRK-260
     out = {
         "week_start": ws.isoformat(),
         "week_label": week_label(ws),
@@ -568,19 +561,19 @@ def week_payload(db: Session, ws: date, now: datetime | None = None, *, with_fal
         "enabled": review_enabled(),
         "schedule_label": schedule_label(),
         "scheduled_at": scheduled_at(ws).isoformat() + "Z",
-        "status": row.status if row else "missing",
+        "status": status,
         "review": None,
         "generated_at": None,
         "generated_label": None,
         "period_end_label": None,
         "trigger": row.trigger if row else None,
         "regenerated_count": int(row.regenerated_count or 0) if row else 0,
-        "error_category": row.error_category if row else None,
+        "error_category": error_category,
         "error_text": None,
         "fallback": None,
     }
-    if row and row.error_category:
-        out["error_text"] = ERROR_TEXT.get(row.error_category.split(":")[-1], ERROR_TEXT["internal"])
+    if error_category:
+        out["error_text"] = ERROR_TEXT.get(error_category.split(":")[-1], ERROR_TEXT["internal"])
     if row and row.content and row.generated_at:
         out["review"] = _clean_visible(json.loads(row.content))
         out["generated_at"] = row.generated_at.isoformat() + "Z"

@@ -67,6 +67,8 @@ test("fallback content is flagged", () => {
   assert.deepEqual(displayContent(base), { content: null, isFallback: false });
   assert.equal(displayContent({ ...base, fallback: content }).isFallback, true);
   assert.equal(displayContent({ ...base, review: content, fallback: content }).isFallback, false);
+  // MRK-260: uložený přehled bez AI (text AI neprošel kontrolou faktů) se označí jako náhled z dat
+  assert.equal(displayContent({ ...base, review: { ...content, ai_fallback: "grounding_rejected" } }).isFallback, true);
 });
 
 test("forecast confidence labels", () => {
