@@ -87,6 +87,69 @@ so search terms, filters and tokens never reach the container log.
 Not in the app: file logs with rotation – in Docker that is the log driver configuration on the production branch
 (`deploy/`), not backend code.
 
+## Operational errors and safe retry (MRK-249)
+
+`GET /system/errors` (`backend/ops_center.py`, behind login) feeds the **Provozní chyby** card on `/server#chyby`.
+It is an aggregator over the diagnostics that already exist – no new log, table or migration. Each adapter in
+`backend/ops_sources.py` reads stored state and returns only **active** failures as `OpsIssue`
+(`backend/ops_contracts.py`, a leaf module); after recovery the item disappears by itself:
+
+| Source (group) | Reads | Active while | Recovered when |
+|---|---|---|---|
+| `server` | open `ops_alert` notifications per `source_type` (disk, server backup, blocked deploy, off-site, other) | alert open | alert resolved |
+| `backup` | `backup_logs`, `offsite_backup_runs` | latest finished run failed (streak = count) / no success > 26 h with `BACKUP_ENABLED` | next success |
+| `scheduler` | `scheduler_snapshot()` (process memory) | enabled job's last run failed | next successful run |
+| `delivery` | `deliveries` per channel, 7 days | failed and no later `sent` on the channel, or pending after a failed attempt | later successful delivery |
+| `watch` | `watch_rule_settings.last_error` of available rules | last evaluation failed | next successful evaluation |
+| `ai` | today's `daily_briefings`, this/last week's `weekly_reviews`, `ai_call_metrics` (24 h) | status `failed` / the latest chat request failed | regenerated / next successful request |
+
+Output per issue: fixed Czech `label` and `impact`, `severity` (`warning`/`critical`), `detail` = category code only
+(`safe_code`: short identifier, anything else → `null`), `first_seen_at` (start of the current failure streak, `null`
+when unknown), `last_seen_at`, `last_ok_at`, `next_attempt_at`, `count`, in-app `href`, `retry`. Never exception
+text, record content, URLs, paths, hostnames or secrets. A failing adapter is isolated (`ops:<name>` item, no detail).
+`recovered` lists network / Hub outages the server watchdog already fixed (7 days).
+
+`POST /system/errors/retry {"action": id}` runs only actions from the explicit allowlist `RETRY_ACTIONS`, and only
+while an active issue offers that action (otherwise 409 `nothing_to_retry`, unknown action 404):
+
+- `watch_rules` – one forced Proactive Engine run (idempotent: dedupe keys, cooldown);
+- `deliveries` – `delivery_service.requeue_failed`: failed deliveries with an exhausted **transient** error
+  (`exhausted:*`) of an unresolved, unexpired and still fresh notification go back to `pending` on the **same row**
+  (unique `dedupe_key`, conditional UPDATE) – exactly one more attempt, no new delivery, no duplicate push.
+
+The action and its Activity row (`system`, `OpsRetry`) commit in one transaction. Everything else (backups, jobs,
+briefings, alerts) is diagnostics with a link only – no automatic destructive repair.
+
+Follow-ups build on the same contract: MRK-248 adds the per-device delivery history next to `delivery_service`.
+
+## Integration status and data freshness (MRK-247)
+
+`GET /system/integrations` (`backend/integration_status.py`, behind login) feeds the **Integrace** card on
+`/server#integrace`. One adapter for every external source instead of per-module logging: modules contribute
+`ModuleIntegrations.connectors` ([module-framework.md](module-framework.md)); a disabled module shows nothing.
+
+| Connector | Module | State from | Refresh | Safe retry |
+|---|---|---|---|---|
+| `calendar:moodle`, `calendar:google` | calendar | `integration_sync_states`, written by `POST /calendar/sync[/{key}]` | manual | ✓ `sync_source` (idempotent ICS import of that source only) |
+| `moodle_materials` | school | `integration_sync_states`, written by `POST /school/materials/sync` | manual | – (the sync owns per-course transactions) |
+| `trading` | trading | `integration_sync_states`, written by `GET /trading` | on page view | ✓ one read of the overview (nothing is written to standa-trading) |
+| `wot` | wot | `integration_sync_states`, written by the hourly mastery step | hourly | ✓ one forced read of the public API |
+| `wot_account` | wot | `wot_account_links` (`last_sync_at`, `last_error`, `status`) | hourly | – (a refresh may prolong the token – not read-only) |
+| `wow` | wow | `wow_characters` (`last_synced_at` = last success, `last_attempt_at`, `sync_status`) | hourly (6 h per character) | ✓ `sync_due(force)` |
+
+Table `integration_sync_states` (migration `0049_integration_sync_states`): `key`, `last_attempt_at`,
+`last_success_at`, `last_failure_at`, `last_error` (category code via `safe_code`, anything else → `error`),
+`consecutive_failures`. A failure moves only the attempt / failure time – **never** `last_success_at`. Freshness is
+computed from the last success: `failing` (last attempt failed, even if the old data are still within `max_age`),
+`stale` (last success older than `max_age`), `fresh`, `never`, `not_configured`. The router paths record in their own
+short transaction after the main one (so a rolled-back sync is still recorded); scheduled steps and retries record in
+the same session. No Activity row (telemetry, like `ai_call_metrics`); a failed write never breaks the sync.
+
+Output: fixed labels, times, `age_seconds`, error code, failures in a row, in-app link – never URLs, keys, tokens,
+hostnames or API responses. `failing` / `stale` sources also appear in Provozní chyby (`source="integration"`) and,
+where the connector offers it, can be re-fetched through `POST /system/errors/retry {"action": "connector:<key>"}`
+(same rules: only while the issue is active, Activity row in the same transaction).
+
 ## Deferred integration and System panel contract
 
 After MRK-23/MRK-25 stabilize, add an authenticated read-only status endpoint:

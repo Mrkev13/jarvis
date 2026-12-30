@@ -365,6 +365,8 @@ function devicesInitial() {
   };
 }
 let devicesState = devicesInitial();
+let opsDeliveriesRetried = false; // MRK-249: mock Provozní chyby
+let opsCalendarRefreshed = false; // MRK-247: mock Integrace
 
 // MRK-164: čas v aplikacích z PC – 7 dní, dnes = poslední den, týden se počítá jen z ukázkových hodnot
 function mockAppTime() {
@@ -675,6 +677,34 @@ let quickAddSeq = 0;
 // Roadmap 4H: akce z Dnes. Stav dne = fixture vygenerovaná skutečným backendem PO dané akci
 // (today-after-*.json); /__mock/today/fail?mode=error|stale|confirm_error nastaví jednorázové selhání.
 const todayState = { fixture: "today", fail: null, calls: [], seq: 0, undone: new Set() };
+// MRK-256: Denní uzávěrka (syntetická data shodná s fixtures/today.json)
+const eveningState = { settings: { enabled: true, time: "21:00" }, puts: [] };
+const EV = (id, type, title, status, href, extra = {}) => ({ id, type, title, subtitle: "", area: null, date: "2026-10-11", time: null, status, href, source_id: Number(id.split(":")[1]), actions: [], ...extra });
+function eveningPayload(todayCalls) {
+  const snoozed = new Set(todayCalls.filter((c) => c.startsWith("snooze:")).map((c) => c.split(":").slice(1, 3).join(":")));
+  const open = [
+    EV("reminder:7", "reminder", "Vyndat prádlo", "due", "/reminders?reminder=7", { time: "13:00", actions: ["complete", "snooze"] }),
+    EV("assignment:8", "assignment", "Esej o ústavě", "open", "/school?assignment=8", { actions: ["complete"] }),
+    EV("assignment:1", "assignment", "Sada", "overdue", "/school?assignment=1", { date: "2026-10-02", actions: ["complete"] }),
+    EV("reminder:5", "reminder", "Koupit lístky", "overdue", "/reminders?reminder=5", { date: "2026-10-10", actions: ["complete", "snooze"] }),
+  ].filter((it) => !snoozed.has(it.id));
+  const done = [EV("reminder:6", "reminder", "Zavolat mámě", "done", "/reminders?reminder=6", { time: "10:00" })];
+  const tomorrow = [EV("reminder:2", "reminder", "Zalít květiny", "upcoming", "/reminders?reminder=2", { date: "2026-10-12", time: "08:00" })];
+  const plural = (n, a, b, c) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+  return {
+    feature_enabled: true, settings: eveningState.settings,
+    due: eveningState.settings.enabled && eveningState.settings.time <= "21:30",
+    notified_at: null,
+    review: {
+      date: "2026-10-11",
+      summary: `Uzávěrka: hotovo ${done.length} ${plural(done.length, "věc", "věci", "věcí")}, otevřené ${open.length}, zítra ${tomorrow.length} ${plural(tomorrow.length, "termín", "termíny", "termínů")}.`,
+      done, done_count: done.length, open, open_count: open.length, tomorrow, tomorrow_count: tomorrow.length,
+      suggestions: open.filter((it) => it.actions.includes("snooze")).map((it) => ({ ref: it.id, title: it.title, action: "snooze", option: "tomorrow", label: "Odložit na zítra 8:00" })),
+      snooze_options: [{ id: "tomorrow", label: "Zítra 8:00", until_local: "2026-10-12T08:00" }],
+      errors: {},
+    },
+  };
+}
 const sessionOf = (req) => /(?:^|;\s*)standa_hub_session=([^;]+)/.exec(req.headers.cookie || "")?.[1] ?? null;
 
 // MRK-18 A2: stav modulů mocku (uložené volby a vynucení „prostředím").
@@ -958,6 +988,29 @@ function readBody(req) {
   });
 }
 
+// MRK-240: stav časovače směny mocku
+const workTimer = { status: "idle", id: null, seq: 0, saved: [] };
+function workTimerView() {
+  if (workTimer.status === "idle") return { status: "idle", server_time: new Date().toISOString(), timer: null };
+  return {
+    status: workTimer.status,
+    server_time: new Date().toISOString(),
+    timer: { id: workTimer.id, started_at: "2026-10-11T12:00:00Z", running_since: null, paused_at: null, elapsed_seconds: 2700, pauses: 0 },
+    preview: { date: "2026-10-11", hours: 0.75, too_long: false, project: "Servind", hourly_rate: 325 },
+  };
+}
+
+// MRK-250: přihlášené relace (Nastavení → Bezpečnost). `/__mock/sessions/reset` vrátí výchozí stav.
+function initialAuthSessions() {
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  return [
+    { id: 11, device: "Chrome · Windows", ip_address: "100.64.0.2", created_at: ago(60 * 26), last_seen_at: ago(0), expires_at: ago(-60 * 24 * 29), current: true },
+    { id: 12, device: "Safari · iPhone", ip_address: "100.64.0.3", created_at: ago(60 * 50), last_seen_at: ago(14), expires_at: ago(-60 * 24 * 28), current: false },
+    { id: 13, device: "Firefox · Linux", ip_address: null, created_at: ago(60 * 24 * 6), last_seen_at: ago(60 * 24 * 3), expires_at: ago(-60 * 24 * 24), current: false },
+  ];
+}
+let authSessions = initialAuthSessions();
+
 createServer(async (req, res) => {
   const url = new URL(req.url, "http://mock");
   if (req.method === "OPTIONS") return send(res, req, 204);
@@ -965,6 +1018,23 @@ createServer(async (req, res) => {
   const body = req.method === "GET" ? null : await readBody(req);
   if (url.pathname === "/auth/session/validate") {
     return respond(200, { valid: sessionOf(req) !== "expired", auth_disabled: false });
+  }
+  if (url.pathname === "/__mock/sessions/reset") { authSessions = initialAuthSessions(); return respond(200, { ok: true }, 0); }
+  if (url.pathname === "/auth/sessions" && req.method === "GET") return respond(200, { auth_disabled: false, sessions: authSessions }, 120);
+  if (url.pathname === "/auth/sessions/revoke-others" && req.method === "POST") {
+    const n = authSessions.filter((s) => !s.current).length;
+    authSessions = authSessions.filter((s) => s.current);
+    return respond(200, { ok: true, revoked: n }, 200);
+  }
+  {
+    const m = url.pathname.match(/^\/auth\/sessions\/(\d+)\/revoke$/);
+    if (m && req.method === "POST") {
+      const row = authSessions.find((s) => s.id === Number(m[1]));
+      if (!row) return respond(404, { detail: { error: "not_found", message: "Relace neexistuje nebo už je odhlášená." } });
+      if (row.current && !body?.confirm_current) return respond(409, { detail: { error: "confirm_current", message: "Potvrď odhlášení." } });
+      authSessions = authSessions.filter((s) => s.id !== row.id);
+      return respond(200, { ok: true, revoked: row.id, current: row.current }, 200);
+    }
   }
   if (url.pathname === "/auth/login" && req.method === "POST") {
     if (body?.pin === "1234") {
@@ -1032,6 +1102,30 @@ createServer(async (req, res) => {
     financeImport.imports.push(imp);
     return respond(200, financePreview(imp), ACTION_DELAY_MS);
   }
+  // MRK-240: časovač směny (syntetický, bez hodin – 45 min naměřeno, uložení jen změní stav)
+  if (url.pathname === "/work/timer" && req.method === "GET") return respond(200, workTimerView());
+  const timerAction = /^\/work\/timer\/(start|pause|resume|finish|discard)$/.exec(url.pathname);
+  if (timerAction && req.method === "POST") {
+    const action = timerAction[1];
+    if (action === "start") {
+      if (workTimer.status !== "idle") return respond(200, { ...workTimerView(), changed: false }, ACTION_DELAY_MS);
+      workTimer.status = "running";
+      workTimer.id = `mock${++workTimer.seq}`;
+      return respond(200, { ...workTimerView(), changed: true }, ACTION_DELAY_MS);
+    }
+    if (workTimer.status === "idle" || body?.timer_id !== workTimer.id) {
+      return respond(409, { detail: "Časovač se mezitím změnil – načti stav znovu." }, ACTION_DELAY_MS);
+    }
+    if (action === "pause") workTimer.status = "paused";
+    if (action === "resume") workTimer.status = "running";
+    if (action === "finish" || action === "discard") {
+      if (action === "finish") workTimer.saved.push({ ...body });
+      workTimer.status = "idle";
+      workTimer.id = null;
+    }
+    return respond(200, { ...workTimerView(), changed: true }, ACTION_DELAY_MS);
+  }
+  if (url.pathname === "/__mock/work-timer" && req.method === "GET") return respond(200, workTimer.saved);
   const financeAction = /^\/finance\/imports\/(\d+)-[0-9a-f]{16}\/(commit|cancel)$/.exec(url.pathname);
   if (financeAction && req.method === "POST") {
     const imp = financeImport.imports.find((i) => i.import_id === Number(financeAction[1]));
@@ -1242,6 +1336,21 @@ createServer(async (req, res) => {
     return respond(200, { ok: true });
   }
   if (url.pathname === "/__mock/today") return respond(200, todayState.calls);
+  // MRK-256: Denní uzávěrka – tvar evening_review.payload (11. 10. 2026 21:30 Praha). Odložení z karty jde přes
+  // POST /reminders/{id}/snooze?source=today (níže) → uzávěrka ho pak už nenabízí. /__mock/evening/reset vrátí výchozí.
+  if (url.pathname === "/__mock/evening/reset") {
+    Object.assign(eveningState, { settings: { enabled: true, time: "21:00" }, puts: [] });
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/__mock/evening") return respond(200, { puts: eveningState.puts });
+  if (url.pathname === "/evening-review" && req.method === "GET") return respond(200, eveningPayload(todayState.calls));
+  if (url.pathname === "/evening-review/settings" && req.method === "PUT") {
+    const ok = typeof body?.enabled === "boolean" && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(body?.time ?? ""));
+    if (!ok) return respond(422, { detail: { category: "invalid_settings", message: "Čas musí být HH:MM (00:00–23:59)." } }, ACTION_DELAY_MS);
+    eveningState.settings = { enabled: body.enabled, time: body.time };
+    eveningState.puts.push(eveningState.settings);
+    return respond(200, { settings: eveningState.settings }, ACTION_DELAY_MS);
+  }
   const todayReminder = /^\/reminders\/(\d+)\/(done|snooze)$/.exec(url.pathname);
   if (todayReminder && req.method === "POST" && url.searchParams.get("source") === "today") {
     const [, id, op] = todayReminder;
@@ -1620,6 +1729,51 @@ createServer(async (req, res) => {
         last_success_at: new Date(Date.now() - 6 * 3600e3).toISOString(), age_seconds: 21600, max_age_seconds: 93600 },
     });
   }
+  // MRK-249: Systém → Provozní chyby (tvar backend/ops_center.py); opakování doručení chybu vyřeší
+  if (url.pathname === "/system/errors" && req.method === "GET") {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    const groups = [
+      { source: "backup", label: "Zálohy", issues: [{ key: "backup:local", source: "backup", label: "Místní záloha",
+        impact: "Poslední záloha databáze se nepovedla.", severity: "critical", detail: "backup_failed", first_seen_at: ago(30),
+        last_seen_at: ago(6), last_ok_at: ago(54), next_attempt_at: null, count: 2, href: "/server#diagnostika", retry: null }] },
+    ];
+    if (!opsDeliveriesRetried) groups.push({ source: "delivery", label: "Doručování upozornění", issues: [{ key: "delivery:webpush",
+      source: "delivery", label: "Web Push", impact: "Některá upozornění nedorazila na telefon nebo počítač (v Hubu jsou dál vidět).",
+      severity: "warning", detail: "exhausted:http_503", first_seen_at: ago(3), last_seen_at: ago(1), last_ok_at: ago(20),
+      next_attempt_at: null, count: 2, href: "/settings#push", retry: "deliveries" }] });
+    return respond(200, { checked_at: new Date().toISOString(), status: "critical", total: groups.reduce((n, g) => n + g.issues.length, 0),
+      groups, recovered: [{ key: "watchdog:net:1", source: "server", label: "Výpadek sítě serveru", at: ago(26), minutes: null }],
+      retry_actions: { watch_rules: "Znovu vyhodnotit hlídání", deliveries: "Znovu odeslat nedoručená upozornění" } }, 100);
+  }
+  // MRK-247: Systém → Integrace (tvar backend/integration_status.py); obnovení kalendáře ho udělá čerstvým
+  if (url.pathname === "/system/integrations" && req.method === "GET") {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    const row = (o) => ({ module: null, max_age_seconds: 604800, last_success_at: null, last_attempt_at: null, next_run_at: null,
+      age_seconds: null, error: null, consecutive_failures: 0, href: null, retry: null, ...o });
+    const cal = opsCalendarRefreshed
+      ? row({ key: "calendar:moodle", module: "calendar", label: "Kalendář – Moodle", schedule: "manual", state: "fresh",
+          last_success_at: ago(0), last_attempt_at: ago(0), age_seconds: 5, href: "/calendar" })
+      : row({ key: "calendar:moodle", module: "calendar", label: "Kalendář – Moodle", schedule: "manual", state: "failing",
+          last_success_at: ago(30), last_attempt_at: ago(1), age_seconds: 108000, error: "feed_unavailable", consecutive_failures: 2,
+          href: "/calendar", retry: "connector:calendar:moodle" });
+    return respond(200, { checked_at: new Date().toISOString(), counts: {}, integrations: [cal,
+      row({ key: "wot", module: "wot", label: "World of Tanks – hlavní účet", schedule: "hourly", state: "fresh", max_age_seconds: 10800,
+        last_success_at: ago(0.5), last_attempt_at: ago(0.5), next_run_at: new Date(Date.now() + 1800e3).toISOString(), age_seconds: 1800, href: "/wot" }),
+      row({ key: "trading", module: "trading", label: "Trading (standa-trading)", schedule: "on_view", state: "stale", max_age_seconds: 172800,
+        last_success_at: ago(80), last_attempt_at: ago(80), age_seconds: 288000, href: "/trading" }),
+      row({ key: "wow", module: "wow", label: "World of Warcraft – postavy", schedule: "hourly", state: "not_configured", href: "/wow" }),
+    ] }, 100);
+  }
+  if (url.pathname === "/system/errors/retry" && req.method === "POST") {
+    if (body?.action === "connector:calendar:moodle" && !opsCalendarRefreshed) {
+      opsCalendarRefreshed = true;
+      return respond(200, { ok: true, action: body.action, affected: 3 });
+    }
+    if (body?.action !== "deliveries" || opsDeliveriesRetried) return respond(409, { detail: "Není co opakovat – chyba už zmizela.", code: "nothing_to_retry" });
+    opsDeliveriesRetried = true;
+    return respond(200, { ok: true, action: "deliveries", affected: 2 });
+  }
+  if (url.pathname === "/__mock/ops/reset") { opsDeliveriesRetried = false; opsCalendarRefreshed = false; return respond(200, { ok: true }); }
   // MRK-85: Systém → Diagnostika (tvar backend/diagnostics.py – jen čísla)
   if (url.pathname === "/system/diagnostics" && req.method === "GET") {
     const monday = (i) => { const d = new Date(Date.UTC(2026, 11, 14) - i * 7 * 86400e3); return d.toISOString().slice(0, 10); };

@@ -350,6 +350,14 @@ v pražském čase (den = pražská půlnoc → půlnoc převedená do UTC), nez
 - `POST /auth/login { pin }` → `{ ok, auth_disabled, until }` (HttpOnly cookie).
 - `POST /auth/logout` → smaže AuthSession z DB + vymaže cookie.
 - `GET /auth/session/validate` → `{ valid, auth_disabled, until, user_context_hint }`.
+- MRK-250 (`auth_sessions.py`, UI Nastavení → Bezpečnost):
+  - `GET /auth/sessions` → `{ auth_disabled, sessions: [{ id, device, ip_address, created_at, last_seen_at, expires_at, current }] }`
+    (jen platné relace; token ani hash se nevrací, `device` se odvodí z User-Agentu).
+  - `POST /auth/sessions/{id}/revoke { confirm_current }`: CAS `revoked=false → true` a `log_activity` v jedné transakci.
+    Aktuální relace bez `confirm_current: true` → 409 `confirm_current`; s ním se smaže i cookie.
+  - `POST /auth/sessions/revoke-others` → `{ revoked: N }`, aktuální relace zůstane.
+  - Spárované PC (tokeny zařízení) se odvolávají přes modul Počítač (`POST /devices/{id}/revoke`, viz docs/computer.md);
+    karta Bezpečnost je jen zobrazí, když je modul zapnutý.
 
 ### 8.5 Nastavení PINu (první inicializace)
 
@@ -877,6 +885,25 @@ print(_hash_pin("123456"))
   `router.require_device`). Podrobně `docs/computer.md`, testy `tests/test_computer_devices.py`.
 - MRK-157: stránka `/devices` a Jarvis – write tool `manage_computer` (resolver `modules/computer/ai_actions.py`,
   pending akce → potvrzení → fronta příkazů), stav PC v CURRENT STATE sekci modulu; testy `tests/test_computer_ai.py`.
+
+## 23a. Denní uzávěrka (MRK-256, `evening_review.py`, `evening_review_router.py`, bez migrace)
+
+- Večerní protějšek Denního přehledu, **bez LLM**: jiný pohled na data režimu Dnes (`today_service`) – **hotovo
+  dnes** (`done`), **zůstává otevřené** (úkoly, připomínky, zkoušky, návyky, plán; ne události ani upozornění),
+  **zítra** (nadcházející položky dalšího pražského dne, před deduplikací Dnes) a **návrhy odložení** (jen
+  položky s akcí `snooze` → „Zítra 8:00“). Gating vypnutých modulů a vyřazení Finance přebírá z Dnes.
+- **Nic se samo nepřepisuje**: odložení provede až klik (stávající `POST /reminders/{id}/snooze?source=today`
+  s auditem). Uzávěrka sama zapisuje jen notifikaci.
+- **Nastavení** v `jarvis_settings` pod klíčem `evening_review` (`{enabled, time}`, výchozí zapnuto 21:00);
+  `PUT /evening-review/settings` validuje HH:MM a zapisuje Aktivitu ve stejné transakci (beze změny = bez zápisu).
+  `GET /evening-review` = nastavení + `due` + obsah. Router registruje jádro (`CORE_INTEGRATIONS.routers`).
+- **Scheduler**: job `standa_hub_evening_review` (`EVENING_REVIEW_CHECK_SECONDS`, default 300 s) běží jen
+  v už spuštěném scheduleru; po nastaveném čase **nejvýš jedna** notifikace `evening_review` za den
+  (dedupe `evening_review:<datum>`, odkaz `/today#uzaverka`, včerejší se uzavře). `EVENING_REVIEW_ENABLED=false`
+  vypne vše, `EVENING_REVIEW_PUSH=false` jen Web Push (`deliverable_types`).
+- **Frontend**: karta `components/today/EveningReviewCard.tsx` na `/today` (vlastní dotaz; výpadek nerozbije
+  Dnes), logika `lib/eveningReview.ts` (jen interní odkazy). Testy `test_evening_review.py`,
+  `lib/eveningReview.test.mjs`, UI kontrola blok 19b.
 
 ## 24. Architektonická pravidla (Roadmap 3.5)
 

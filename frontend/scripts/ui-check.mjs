@@ -694,6 +694,30 @@ for (const width of [1920, 1366]) {
   check("práce: zobrazené řádky dávají zobrazený denní součet", days.length > 0 && bad.length === 0, bad.map((d) => `${d.sum} ≠ ${d.text}`).join(", "));
   await ctx.close();
 }
+for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
+  // MRK-240: časovač směny – start → Ukončit (náhled s ruční korekcí) → Uložit; nic se nespustí samo
+  const { ctx, page, errors } = await open("/work", { width, height: 900 });
+  const card = page.locator('section[aria-labelledby="work-timer-title"]');
+  await card.waitFor();
+  check(`práce ${label}: časovač na začátku neběží`, /Neběží/.test(await card.innerText()));
+  await card.getByRole("button", { name: "Začít směnu" }).click();
+  await card.getByText("Běží", { exact: true }).waitFor();
+  await page.screenshot({ path: `${OUT}work-timer-running-${width}.png`, fullPage: false });
+  await card.getByRole("button", { name: "Ukončit" }).click();
+  const form = card.getByRole("form", { name: "Náhled směny" });
+  await form.waitFor();
+  check(`práce ${label}: náhled předvyplní naměřené hodiny a poslední projekt`,
+    (await form.getByLabel("Hodiny").inputValue()) === "0.75" && (await form.getByLabel("Projekt").inputValue()) === "Servind");
+  await form.getByLabel("Hodiny").fill("1");
+  check(`práce ${label}: ruční korekce je vidět`, /Ruční korekce/.test(await form.innerText()));
+  await page.screenshot({ path: `${OUT}work-timer-preview-${width}.png`, fullPage: false });
+  await form.getByRole("button", { name: "Uložit směnu" }).click();
+  await card.getByRole("button", { name: "Začít směnu" }).waitFor();
+  const saved = await (await fetch(`${process.env.MOCK_API_URL || "http://127.0.0.1:8000"}/__mock/work-timer`)).json();
+  check(`práce ${label}: uloží se korekce a projekt`, saved.at(-1)?.hours === 1 && saved.at(-1)?.project === "Servind", JSON.stringify(saved.at(-1)));
+  check(`práce ${label}: časovač bez chyb v konzoli`, errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
 {
   const { ctx, page } = await open("/wot");
   const text = await page.locator("main").innerText();
@@ -1857,6 +1881,54 @@ const serveToday = (body, status = 200) => async (p) =>
   check("dnes mobil: bez chyb JS", errors.length === 0, errors.join("; "));
   await ctx.close();
 }
+// 19b) MRK-256: Denní uzávěrka na /today – hotovo / otevřené / zítra, odložení jen kliknutím, nastavení času.
+await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+await fetch("http://127.0.0.1:8000/__mock/evening/reset", { method: "POST" });
+{
+  const { ctx, page, errors } = await open("/today");
+  const card = page.locator("[data-evening-review]");
+  await card.waitFor({ timeout: 10000 });
+  const group = (g) => card.locator(`[data-evening-group="${g}"] [data-evening-item]`).evaluateAll((els) => els.map((e) => e.getAttribute("data-evening-item")));
+  check("uzávěrka: karta se souhrnem spočítaným Hubem", (await card.getByRole("heading", { name: "Denní uzávěrka" }).count()) === 1 && (await card.locator("[data-evening-summary]").innerText()) === "Uzávěrka: hotovo 1 věc, otevřené 4, zítra 1 termín.");
+  check("uzávěrka: hotovo / otevřené / zítra", JSON.stringify([await group("done"), await group("open"), await group("tomorrow")]) === JSON.stringify([["reminder:6"], ["reminder:7", "assignment:8", "assignment:1", "reminder:5"], ["reminder:2"]]));
+  check("uzávěrka: odložit se nabízí jen u připomínek", JSON.stringify(await card.locator("[data-evening-snooze]").evaluateAll((els) => els.map((e) => e.getAttribute("data-evening-snooze")))) === JSON.stringify(["reminder:7", "reminder:5"]));
+  check("uzávěrka: nic se samo neodložilo", !(await (await fetch("http://127.0.0.1:8000/__mock/today")).json()).some((c) => c.startsWith("snooze:")));
+  check("uzávěrka: položka vede na záznam", (await card.locator('[data-evening-item="assignment:8"] a').getAttribute("href")) === "/school?assignment=8");
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}today-evening-desktop.png`, fullPage: true });
+  await card.locator('[data-evening-snooze="reminder:7"]').click();
+  await card.locator('[data-evening-notice]').waitFor({ timeout: 5000 });
+  const calls = await (await fetch("http://127.0.0.1:8000/__mock/today")).json();
+  check("uzávěrka: kliknutí odloží připomínku na zítra 8:00 (stávající endpoint)", calls.includes("snooze:reminder:7:2026-10-12T08:00"), JSON.stringify(calls));
+  await page.waitForFunction(() => !document.querySelector('[data-evening-review] [data-evening-item="reminder:7"]'), null, { timeout: 5000 }).catch(() => undefined);
+  check("uzávěrka: po odložení zmizí z otevřených", (await card.locator('[data-evening-item="reminder:7"]').count()) === 0 && (await card.getByText("Odloženo na zítra: Vyndat prádlo").count()) === 1);
+  await card.locator("[data-evening-settings] summary").click();
+  await card.locator("[data-evening-time]").fill("22:15");
+  await card.locator("[data-evening-save]").click();
+  await card.getByText("Uloženo.").waitFor({ timeout: 5000 }).catch(() => undefined);
+  const puts = (await (await fetch("http://127.0.0.1:8000/__mock/evening")).json()).puts;
+  check("uzávěrka: uložení času", JSON.stringify(puts) === JSON.stringify([{ enabled: true, time: "22:15" }]), JSON.stringify(puts));
+  await page.waitForFunction(() => document.querySelector("[data-evening-review]")?.getAttribute("data-evening-due") === "0", null, { timeout: 5000 }).catch(() => undefined);
+  check("uzávěrka: před nastaveným časem jen náhled", (await card.getByText(/Uzávěrka přijde v 22:15/).count()) === 1);
+  check("uzávěrka: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+await fetch("http://127.0.0.1:8000/__mock/evening/reset", { method: "POST" });
+{
+  const { ctx, page, errors } = await open("/today", { width: 390, height: 844 });
+  const card = page.locator("[data-evening-review]");
+  await card.waitFor({ timeout: 10000 });
+  await card.scrollIntoViewIfNeeded();
+  check("uzávěrka mobil: bez přetečení", (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  const small = await card.locator("[data-evening-snooze]").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).length);
+  check("uzávěrka mobil: tlačítka odložení ≥ 44 px", small === 0, String(small));
+  await card.screenshot({ path: `${OUT}today-evening-mobile.png` });
+  check("uzávěrka mobil: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+await fetch("http://127.0.0.1:8000/__mock/evening/reset", { method: "POST" });
 for (const [scheme, motion] of [["light", "no-preference"], ["dark", "reduce"]]) {
   const { ctx, page } = await open("/today", { scheme, reducedMotion: motion });
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -4058,6 +4130,48 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 32b) MRK-250 – Nastavení → Bezpečnost: přihlášené relace a spárované PC, odhlášení s potvrzením
+{
+  await fetch(`${MOCK_API}/__mock/sessions/reset`).catch(() => undefined);
+  for (const [label, width] of [["mobile", 390], ["desktop", 1366]]) {
+    const { ctx, page, errors } = await open("/settings", { width, height: 900 });
+    const card = page.locator("[data-settings-security]");
+    await card.waitFor({ timeout: 5000 }).catch(() => undefined);
+    const list = card.locator("[data-security-sessions] li");
+    check(`bezpečnost ${label}: tři relace`, await eventually(async () => (await list.count()) === 3, 4000), String(await list.count()));
+    check(`bezpečnost ${label}: aktuální relace první a označená`, (await list.first().innerText()).includes("toto zařízení"));
+    check(`bezpečnost ${label}: spárované PC je vidět`, await eventually(async () => (await card.locator("[data-security-devices] li").count()) >= 1, 4000));
+    const text = await card.innerText();
+    check(`bezpečnost ${label}: žádný token ani hash`, !/token_hash|[0-9a-f]{32}/i.test(text));
+    if (label === "mobile") {
+      check("bezpečnost mobil: karta se vejde na šířku", await page.evaluate(() => document.documentElement.scrollWidth <= 391));
+      await card.screenshot({ path: `${OUT}security-settings-mobile.png` });
+    } else {
+      await card.screenshot({ path: `${OUT}security-settings-desktop.png` });
+      // odhlášení cizí relace přes potvrzovací dialog
+      await list.nth(1).getByRole("button", { name: "Odhlásit" }).click();
+      const dialog = page.getByRole("dialog");
+      check("bezpečnost: potvrzení před odhlášením", await eventually(async () => (await dialog.count()) === 1, 2000));
+      await dialog.getByRole("button", { name: "Odhlásit" }).click();
+      check("bezpečnost: relace zmizela", await eventually(async () => (await list.count()) === 2, 4000));
+      check("bezpečnost: oznámení o odhlášení", (await card.locator("[data-security-notice]").innerText()).includes("odhlášená"));
+      // aktuální relace má výslovné varování; Zrušit nic nezmění
+      await list.first().getByRole("button", { name: "Odhlásit se" }).click();
+      check("bezpečnost: varování u aktuální relace", await eventually(async () => (await dialog.innerText()).includes("znovu zadat PIN"), 2000));
+      await dialog.getByRole("button", { name: "Zrušit" }).click();
+      check("bezpečnost: zrušení nechá přihlášeno", await eventually(async () => (await dialog.count()) === 0, 2000) && new URL(page.url()).pathname === "/settings");
+      // odhlásit všechny ostatní
+      await card.getByRole("button", { name: /Odhlásit všechny ostatní/ }).click();
+      await dialog.getByRole("button", { name: "Odhlásit" }).click();
+      check("bezpečnost: zůstala jen aktuální relace", await eventually(async () => (await list.count()) === 1, 4000));
+      check("bezpečnost: tlačítko „ostatní“ zmizelo", (await card.getByRole("button", { name: /Odhlásit všechny ostatní/ }).count()) === 0);
+    }
+    check(`bezpečnost ${label}: bez chyb v konzoli`, errors.length === 0, errors.join(" | "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK_API}/__mock/sessions/reset`).catch(() => undefined);
+}
+
 // 33) MRK-133 – Jarvis HUD vlna 3: nastavení zvuků a hlasu, denní doba, „Mise splněna"
 {
   const { ctx, page, errors } = await open("/settings", { width: 1366, height: 900 });
@@ -4752,6 +4866,36 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
       && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
     check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
+    // MRK-249: Provozní chyby – skupiny podle zdroje, výskyty, opakování jen povolené akce (doručení), pak zmizí
+    const ops = page.locator("[data-ops-errors]");
+    await ops.locator("[data-ops-issue]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const opsText = await ops.innerText().catch(() => "");
+    check(`provozní chyby ${label}: 2 zdroje, výskyty, vyřešený výpadek`,
+      (await ops.locator("[data-ops-group]").count()) === 2 && /Místní záloha/.test(opsText) && /2× · poprvé/.test(opsText)
+      && /odpověď služby 503/.test(opsText) && /Výpadek sítě serveru/.test(opsText), opsText.slice(0, 400));
+    check(`provozní chyby ${label}: jediné tlačítko opakování`, (await ops.locator("[data-ops-retry]").count()) === 1
+      && (await ops.locator('[data-ops-retry="deliveries"]').count()) === 1);
+    await ops.screenshot({ path: `${OUT}ops-errors-${label}.png` });
+    await ops.locator('[data-ops-retry="deliveries"]').click();
+    check(`provozní chyby ${label}: po opakování doručení chyba zmizí`, await eventually(async () =>
+      (await ops.locator('[data-ops-issue="delivery:webpush"]').count()) === 0
+      && /hotovo \(2\)/.test(await ops.innerText().catch(() => "")), 6000), await ops.innerText().catch(() => ""));
+    // MRK-247: Integrace – selhávající zdroj ukazuje stará data (ne „Aktuální“), obnovení jen u něj, pak je čerstvý
+    const integ = page.locator("[data-integrations]");
+    await integ.locator("[data-integration]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const integText = await integ.innerText().catch(() => "");
+    check(`integrace ${label}: 4 zdroje, stavy a stáří dat`, (await integ.locator("[data-integration]").count()) === 4
+      && (await integ.locator('[data-integration-state="failing"]').count()) === 1 && /Selhává/.test(integText)
+      && /data před 30 h/.test(integText) && /chyba feed_unavailable \(2× po sobě\)/.test(integText)
+      && /Zastaralé/.test(integText) && /Nenastaveno/.test(integText), integText.slice(0, 500));
+    check(`integrace ${label}: obnovení jen u selhávajícího zdroje`, (await integ.locator("[data-integration-retry]").count()) === 1
+      && (await integ.locator('[data-integration-retry="calendar:moodle"]').count()) === 1);
+    await integ.screenshot({ path: `${OUT}integrations-${label}.png` });
+    await integ.locator('[data-integration-retry="calendar:moodle"]').click();
+    check(`integrace ${label}: po obnovení je kalendář aktuální`, await eventually(async () =>
+      (await integ.locator('[data-integration="calendar:moodle"][data-integration-state="fresh"]').count()) === 1
+      && (await integ.locator("[data-integration-retry]").count()) === 0, 6000), await integ.innerText().catch(() => ""));
+    await fetch(`${MOCK}/__mock/ops/reset`).catch(() => undefined);
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
     await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });
     check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
