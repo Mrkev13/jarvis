@@ -38,6 +38,7 @@ from modules.computer.ai_actions import (
     execute_computer_command, propose_manage_computer,
 )
 from modules.tasks.ai_actions import execute_add_task, execute_manage_task, propose_add_task, propose_manage_task
+from inbox_ai_actions import execute_manage_inbox, propose_manage_inbox
 from reminder_actions import (
     execute_add_reminder,
     execute_manage_reminder,
@@ -65,6 +66,7 @@ AREA_MEMORY, AREA_ACTIVITY = "memory", "activity"
 AREA_REMINDERS = "reminders"
 AREA_COMPUTER = "computer"  # MRK-157: Jarvis na PC (modules/computer)
 AREA_TASKS = "tasks"  # MRK-233: osobní úkoly (modules/tasks)
+AREA_INBOX = "inbox"  # MRK-235: Inbox (modules/inbox, převod přes inbox_conversions)
 AREA_SCHOOL_MATERIALS = "school_materials"  # MRK-44: context area of the School module (study materials)
 
 
@@ -530,6 +532,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "title": _STR, "due_on": _DATE, "clear_due": _BOOL, "priority": _TASK_PRIORITY, "note": _STR,
             "estimate_minutes": _INT, "remind_at_local": _STR}, ["action", "target"], func=execute_manage_task,
            resolver=propose_manage_task, write_intent="mutate", areas=[AREA_TASKS]),
+    _write("manage_inbox", "File an Inbox item.",
+           {"action": {"type": "string", "enum": ["to_task", "to_reminder", "done", "archive"]}, "id": _INT,
+            "title": _STR, "due_local": _STR}, ["action", "id"],
+           func=execute_manage_inbox, resolver=propose_manage_inbox, write_intent="mutate", areas=[AREA_INBOX]),
     _write(
         "undo_change",
         "Prepare undoing a recently confirmed edit/delete/completion from stored data (user confirms).",

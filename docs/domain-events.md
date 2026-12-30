@@ -66,6 +66,9 @@ declaration. Pilot types:
 | `tasks.task.reopened` | `modules/tasks/service.reopen_task` (MRK-233; hotovou připomínku odpojí) | `task_id` |
 | `tasks.task.archived` | `modules/tasks/service.set_archived` (MRK-233; zruší aktivní připomínku, nic se nemaže) | `task_id` |
 | `tasks.task.restored` | `modules/tasks/service.set_archived` (MRK-233) | `task_id` |
+| `inbox.item.processed` | `modules/inbox/service.mark_processed` (MRK-235; převod přes `inbox_conversions` ve stejné transakci jako vznik úkolu / připomínky, nebo ručně vyřízeno) | `item_id`, `result_type`, `result_id` |
+| `inbox.item.archived` | `modules/inbox/service.set_archived` (MRK-235; nic se nemaže) | `item_id` |
+| `inbox.item.restored` | `modules/inbox/service.set_archived` (MRK-235) | `item_id` |
 | `fitness.exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.rehab_exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.workout.created` / `.updated` | `modules/fitness/service` | `id`, `date`, `count` |
