@@ -34,7 +34,7 @@
     "backend/weekly_snapshot.py": 636,
     "desktop/agent-core/src/agent.rs": 1023,
     "desktop/agent-core/src/events.rs": 767,
-    "desktop/agent-core/src/roam.rs": 2645,
+    "desktop/agent-core/src/roam.rs": 1306,
     "desktop/src-tauri/src/main.rs": 1436,
     "desktop/src-tauri/src/system.rs": 708,
     "desktop/ui/mascot3d.js": 978,
