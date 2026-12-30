@@ -21,7 +21,7 @@ from env_config import env_int
 from models import WotMilestone, WotReplay
 from replay_parser import STATUSES, parse_replay
 from time_utils import APP_TZ, to_local, utc_now
-from wot_service import FIELD_LIMITS, MASTERY_VALUES, WotError, _clean_text, _iso, create_milestone, serialize_screenshot
+from wot_service import FIELD_LIMITS, MASTERY_VALUES, WotError, clean_text, iso_or_none, create_milestone, serialize_screenshot
 
 REPLAY_FOLDER = "wot-replays"
 REPLAY_EXT = ".wotreplay"
@@ -93,7 +93,7 @@ def validate_meta(data: dict, *, today: date | None = None) -> dict:
     out: dict = {}
     for f, n in (("tank_name", 100), ("map_name", 100), ("notes", 2000)):
         if f in data:
-            out[f] = _clean_text(data.get(f), f, n)
+            out[f] = clean_text(data.get(f), f, n)
     for f, limit in FIELD_LIMITS.items():
         if f in data:
             v = data.get(f)
@@ -143,8 +143,8 @@ def serialize_replay(r: WotReplay) -> dict:
         "original_filename": r.original_filename,
         "file_size": r.file_size,
         "sha256": r.sha256,
-        "uploaded_at": _iso(r.uploaded_at),
-        "played_at": _iso(r.played_at),
+        "uploaded_at": iso_or_none(r.uploaded_at),
+        "played_at": iso_or_none(r.played_at),
         "tank_name": r.tank_name,
         "tank_tag": r.tank_tag,
         "map_name": r.map_name,
@@ -164,8 +164,8 @@ def serialize_replay(r: WotReplay) -> dict:
         "linked_milestone_id": r.linked_milestone_id,
         "milestone": _milestone_brief(r.milestone),
         "download_url": f"/wot/replays/{r.id}/file",
-        "created_at": _iso(r.created_at),
-        "updated_at": _iso(r.updated_at),
+        "created_at": iso_or_none(r.created_at),
+        "updated_at": iso_or_none(r.updated_at),
     }
 
 
@@ -190,7 +190,7 @@ def _tank_name_hint(raw: str | None, tank_tag: str | None) -> str | None:
     if not tank_tag:
         return None
     try:
-        return _clean_text(raw, "tank_name", 100)
+        return clean_text(raw, "tank_name", 100)
     except WotError:
         return None
 

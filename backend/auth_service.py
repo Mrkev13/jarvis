@@ -1,4 +1,3 @@
-import os
 import hashlib
 import ipaddress
 import secrets
@@ -38,11 +37,11 @@ AUTH_COOKIE_SAMESITE = "Lax"
 
 # Podporujeme oba názvy proměnných pro zpětnou kompatibilitu:
 # preferovaný = AUTH_SESSION_TTL_HOURS (env template a spec), fallback AUTH_SESSION_TTL_MINUTES.
-_ttl_hours_env = os.environ.get("AUTH_SESSION_TTL_HOURS")
+_ttl_hours_env = env_str("AUTH_SESSION_TTL_HOURS")
 if _ttl_hours_env:
     AUTH_SESSION_TTL_MINUTES = int(float(_ttl_hours_env) * 60)
 else:
-    AUTH_SESSION_TTL_MINUTES = int(os.environ.get("AUTH_SESSION_TTL_MINUTES", "1440"))  # 24h default
+    AUTH_SESSION_TTL_MINUTES = int(env_str("AUTH_SESSION_TTL_MINUTES", "1440"))  # 24h default
 BCRYPT_ROUNDS = 12
 
 # MRK-73: X-Forwarded-For only from these proxies (IP/CIDR, comma separated). Default empty = trust nobody, the key

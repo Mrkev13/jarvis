@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections import defaultdict, deque
 
@@ -24,7 +25,7 @@ import jarvis_personality
 import device_replay_bridge
 from auth_service import client_ip
 from upload_limits import read_body_limited
-from modules.computer import app_time, service
+from modules.computer import app_time, service, vision
 from time_utils import utc_now
 
 AGENT_PREFIX = "/device/agent"
@@ -108,6 +109,29 @@ def devices_command_create(device_id: int, body: CommandBody):
 def devices_wake(device_id: int):
     """MRK-161: zapnout PC přes Wake-on-LAN (tlačítko s potvrzením na stránce Počítač)."""
     return _run(lambda db: {"ok": True, **service.wake_device(db, device_id, user_context="manual")})
+
+
+class VisionSettingsBody(BaseModel):
+    enabled: bool
+    daily_limit: int | None = None
+
+
+def _vision_run(fn):
+    try:
+        return _run(fn)
+    except vision.VisionError as err:
+        raise HTTPException(status_code=err.status, detail={"error": err.code, "message": err.message}) from None
+
+
+@router.get("/vision")
+def devices_vision_settings():
+    """MRK-207: nastavení „Analýza obrazovky z PC“ (výchozí vypnuto) + dnešní využití limitu."""
+    return _vision_run(vision.settings)
+
+
+@router.put("/vision")
+def devices_vision_settings_put(body: VisionSettingsBody):
+    return _vision_run(lambda db: vision.save_settings(db, body.enabled, body.daily_limit))
 
 
 # ---------- agent (token zařízení) ----------
@@ -283,6 +307,47 @@ def agent_chat_reject(body: AgentActionBody, token: str = Depends(require_device
         _device(db, token)
         return _chat_call(lambda: device_chat_bridge.reject(db, body.action_id))
     return _run(go)
+
+
+@agent_router.get("/vision")
+def agent_vision_settings(token: str = Depends(require_device)):
+    """MRK-207: jestli agent smí nabídnout „Zeptat se na obrazovku“ a s jakými limity (bez zapnutí položku neukáže)."""
+    def go(db):
+        _device(db, token)
+        s = vision.settings(db)
+        return {"enabled": s["enabled"] and s["model_configured"], "remaining_today": s["remaining_today"],
+                "limits": s["limits"]}
+    return _vision_run(go)
+
+
+@agent_router.post("/vision")
+async def agent_vision(request: Request, token: str = Depends(require_device)):
+    """MRK-207: jeden snímek obrazovky + otázka → odpověď vision modelu (bez toolů) do konverzace jako text.
+    Tělo `{conversation_id?, question, image: base64, guard: {rules_version, redactions}}`; snímek se nikam neukládá
+    a tělo se nikde neloguje. 413 velký snímek, 400 vadný vstup / chybí guard, 403 vypnuto, 429 denní limit."""
+    body = await read_body_limited(request, vision.MAX_BODY, "Snímek je moc velký (max. 1,5 MB).")
+    try:
+        data = json.loads(body)
+    except ValueError:
+        raise HTTPException(status_code=400, detail={"error": "bad_request", "message": "Tělo musí být JSON."}) from None
+    del body
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail={"error": "bad_request", "message": "Tělo musí být JSON objekt."})
+    conversation_id = data.get("conversation_id")
+    if conversation_id is not None and (isinstance(conversation_id, bool) or not isinstance(conversation_id, int)):
+        raise HTTPException(status_code=400, detail={"error": "bad_request", "message": "Neplatné conversation_id."})
+
+    def go():
+        device_name = _run(lambda db: _device(db, token).name) or "PC"
+        try:
+            return vision.analyze(database.SessionLocal, question=data.get("question"), image=data.get("image"),
+                                  guard=data.get("guard"), conversation_id=conversation_id, device_name=device_name)
+        except vision.VisionError as err:
+            raise HTTPException(status_code=err.status, detail={"error": err.code, "message": err.message}) from None
+        finally:
+            data.clear()
+
+    return await run_in_threadpool(go)
 
 
 @agent_router.get("/personality")

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { groupTimeline, isEmptyDay, itemsLabel, normalizeItem, normalizeToday, shortDate, STATUS_META, untilLabel } from "./today.ts";
+import { fillTemplate, groupTimeline, isEmptyDay, itemsLabel, normalizeItem, normalizeToday, shortDate, STATUS_META, untilLabel } from "./today.ts";
 
 const it = (id, extra = {}) => normalizeItem({ id, type: "reminder", title: id, status: "upcoming", ...extra });
 
@@ -102,4 +102,12 @@ test("focus moves to the next actionable row", () => {
   assert.equal(nextFocusId(["a", "b", "c"], "c"), "b");
   assert.equal(nextFocusId(["a"], "a"), null);
   assert.equal(nextFocusId(["a"], "z"), null);
+});
+
+test("fillTemplate: {date} z položky Dnes do URL zakódované (MRK-34 – stale check akce modulu)", () => {
+  assert.equal(fillTemplate("/life-admin/subscriptions/{id}/charged?source=today&expected_next={date}", { id: 7, date: "2027-01-10" }),
+    "/life-admin/subscriptions/7/charged?source=today&expected_next=2027-01-10");
+  assert.equal(fillTemplate("/x/{id}?d={date}", { id: 1, date: "a b&c" }), "/x/1?d=a%20b%26c");
+  assert.equal(fillTemplate("/x/{id}?d={date}", { id: 1, date: null }), "/x/1?d=");
+  assert.equal(fillTemplate("Splnit: {title}", { title: "Rehab" }), "Splnit: Rehab");
 });

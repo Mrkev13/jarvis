@@ -4,16 +4,19 @@ import { useState } from "react";
 
 import { FeedbackReports } from "@/components/jarvis/FeedbackReports";
 import { PersonalitySettings } from "@/components/jarvis/PersonalitySettings";
+import { VisionSettings } from "@/components/jarvis/VisionSettings";
 import { Card, ContentContainer, EmptyState, HudLabel, PageHeader, Tabs } from "@/components/ui";
 
 // MRK-184: nastavení Jarvise jako asistenta (ne jen desktopové aplikace). Funkční je zatím Osobnost; Vzhled,
 // Chování a Hlas jsou připravené sekce pro navazující issues.
-type Section = "personality" | "feedback" | "appearance" | "behavior" | "voice";
+type Section = "personality" | "feedback" | "vision" | "appearance" | "behavior" | "voice";
 
 const SECTIONS: { value: Section; label: string; soon?: string }[] = [
   { value: "personality", label: "Osobnost" },
   // MRK-168: nahlášené špatné odpovědi z chatu → regresní scénáře
   { value: "feedback", label: "Nahlášené odpovědi" },
+  // MRK-207: snímek obrazovky z PC → vision model (výchozí vypnuto)
+  { value: "vision", label: "Obrazovka z PC" },
   { value: "appearance", label: "Vzhled", soon: "Vzhled draka a rozhraní Jarvise." },
   { value: "behavior", label: "Chování", soon: "Kdy a jak Jarvis sám reaguje na tvůj den." },
   { value: "voice", label: "Hlas", soon: "Hlasová komunikace s Jarvisem." },
@@ -35,6 +38,8 @@ export default function JarvisSettingsPage() {
           <PersonalitySettings />
         ) : section === "feedback" ? (
           <FeedbackReports />
+        ) : section === "vision" ? (
+          <VisionSettings />
         ) : (
           <Card data-testid={`jarvis-section-${section}`}>
             <EmptyState>

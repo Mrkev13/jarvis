@@ -4,7 +4,7 @@
 - `add_reminder` – vytvoření: resolver hned spočítá přesný čas (relativní „za 2 hodiny" se fixuje při
   návrhu) a uloží ho do plánu; potvrzení vytvoří přesně to, co ukázal náhled.
 - `manage_reminder` – úprava / odložení / hotovo / zrušení existující připomínky. Cíl se hledá stejně
-  jako v Phase B (`mutation_service._find_targets`): nejednoznačný / nenalezený → `not_prepared`,
+  jako v Phase B (`mutation_service.find_targets`): nejednoznačný / nenalezený → `not_prepared`,
   žádná pending akce. Plán drží id + snímek; potvrzení při změně připomínky mezitím selže a nic nezmění.
 
 Undo (Phase C) se na připomínky nevztahuje – zrušení / odložení / hotovo jde jednoduše znovu upravit.
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 import reminder_service as rs
 from database import SessionLocal
 from models import Reminder
-from mutation_service import EntityDef, MutationRefused, StaleTarget, _find_targets, _snapshot
+from mutation_service import EntityDef, MutationRefused, StaleTarget, find_targets, entity_snapshot
 from time_utils import to_local
 
 MANAGE_ACTIONS = ("update", "snooze", "complete", "cancel")
@@ -132,7 +132,7 @@ def propose_manage_reminder(
     if act != "snooze" and any(v not in (None, "") for v in snooze_args):
         raise MutationRefused("invalid_changes", "Odložení patří do action=snooze.")
     # Víc shod s all_matching → batch_not_supported, bez upřesnění → ambiguous_target (Phase B pravidla).
-    [r] = _find_targets(db, REMINDER_ENTITY, act, target or {})
+    [r] = find_targets(db, REMINDER_ENTITY, act, target or {})
 
     plan_changes: dict = {}
     diff: list[dict] = []
@@ -170,7 +170,7 @@ def propose_manage_reminder(
         "kind": "reminder_manage",
         "action": act,
         "reminder_id": r.id,
-        "snapshot": _snapshot(REMINDER_ENTITY, r),
+        "snapshot": entity_snapshot(REMINDER_ENTITY, r),
         "changes": plan_changes,
         "preview": {"kind": act, "entity": "reminder", "title": _TITLES[act], "count": 1,
                     "items": [{"id": r.id, "label": rs.label(r), "changes": diff}], "warnings": warnings},
@@ -188,7 +188,7 @@ def execute_manage_reminder(plan: dict, user_context: str = "manual") -> dict:
         r = db.get(Reminder, int(plan["reminder_id"]))
         if r is None:
             raise StaleTarget("Připomínka mezitím zmizela – nic jsem nezměnil.")
-        if _snapshot(REMINDER_ENTITY, r) != plan.get("snapshot"):
+        if entity_snapshot(REMINDER_ENTITY, r) != plan.get("snapshot"):
             raise StaleTarget("Připomínka se od návrhu změnila (nebo zazněla) – nic jsem nezměnil.")
         changes = dict(plan.get("changes") or {})
         if act == "update":

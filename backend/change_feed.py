@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 import domain_events as de
-from briefing_snapshot import _NOISE_ACTIONS, _NOISE_AREAS, meaningful_activity
+from briefing_snapshot import NOISE_ACTIONS, NOISE_AREAS, meaningful_activity
 from models import ActivityLog, DomainEvent
 from module_contracts import ChangeItem
 
@@ -95,8 +95,8 @@ def collect(db: Session, access, *, since: datetime) -> tuple[list[ChangeItem], 
     since_naive = since.astimezone(timezone.utc).replace(tzinfo=None)  # Aktivita ukládá naivní UTC
     # provozní šum se vyřadí už v SQL, aby nespotřeboval limit skenu (zbytek politiky níže)
     rows = (db.query(ActivityLog)
-            .filter(ActivityLog.timestamp >= since_naive, ActivityLog.area.notin_(_NOISE_AREAS),
-                    ActivityLog.action_type.notin_(_NOISE_ACTIONS))
+            .filter(ActivityLog.timestamp >= since_naive, ActivityLog.area.notin_(NOISE_AREAS),
+                    ActivityLog.action_type.notin_(NOISE_ACTIONS))
             .order_by(ActivityLog.timestamp.desc(), ActivityLog.id.desc()).limit(SCAN_MAX).all())
     truncated = len(events) >= SCAN_MAX or len(rows) >= SCAN_MAX
 

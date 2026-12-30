@@ -1,4 +1,3 @@
-import os
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
@@ -9,7 +8,13 @@ from production import guard_production_environment
 guard_production_environment()
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+from env_config import env_str  # noqa: E402 – až po guard_production_environment (v produkci vypne .env)
+
+# MRK-223: aplikace default adresy nemá (na rozdíl od záloh a Alembicu) – bez DATABASE_URL raději nenastartuje,
+# než aby potichu založila SQLite soubor.
+DATABASE_URL = env_str("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("Chybí DATABASE_URL – nastav ji v prostředí nebo v .env.")
 
 engine = create_engine(DATABASE_URL)
 

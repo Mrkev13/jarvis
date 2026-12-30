@@ -14,7 +14,7 @@ if str(BACKEND_DIR) not in sys.path:
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from fastapi import HTTPException
+from pending_actions import PendingAlreadyProcessed
 
 from database import Base
 from models import PendingAction
@@ -70,11 +70,11 @@ class FSMTransitionTestCase(unittest.TestCase):
         Base.metadata.create_all(bind=self.engine)
         Session = sessionmaker(bind=self.engine, autocommit=False, autoflush=False)
         self.db = Session()
-        from ai import _finalize_pending_status, _confirm_pending_action_atomically, reject_pending, _check_pending_expired
-        self._finalize = _finalize_pending_status
-        self._atomic_confirm = _confirm_pending_action_atomically
+        from pending_actions import claim_pending_action, finalize_pending_status, reject_pending, check_pending_expired
+        self._finalize = finalize_pending_status
+        self._atomic_confirm = claim_pending_action
         self._reject = reject_pending
-        self._check_expired = _check_pending_expired
+        self._check_expired = check_pending_expired
 
     def tearDown(self):
         self.db.close()
@@ -129,8 +129,8 @@ class AtomicConfirmTestCase(unittest.TestCase):
         Base.metadata.create_all(bind=self.engine)
         Session = sessionmaker(bind=self.engine, autocommit=False, autoflush=False)
         self.db = Session()
-        from ai import _confirm_pending_action_atomically
-        self._atomic_confirm = _confirm_pending_action_atomically
+        from pending_actions import claim_pending_action
+        self._atomic_confirm = claim_pending_action
 
     def tearDown(self):
         self.db.close()
@@ -152,7 +152,7 @@ class AtomicConfirmTestCase(unittest.TestCase):
         first = self._atomic_confirm(self.db, pid)
         self.assertEqual(first["status"], "executing")
 
-        with self.assertRaises(HTTPException) as ctx:
+        with self.assertRaises(PendingAlreadyProcessed) as ctx:
             self._atomic_confirm(self.db, pid)
         self.assertEqual(ctx.exception.status_code, 409)
 
@@ -175,8 +175,8 @@ class RecoveryExpiredTestCase(unittest.TestCase):
         Base.metadata.create_all(bind=self.engine)
         Session = sessionmaker(bind=self.engine, autocommit=False, autoflush=False)
         self.db = Session()
-        from ai import _check_pending_expired
-        self._check_expired = _check_pending_expired
+        from pending_actions import check_pending_expired
+        self._check_expired = check_pending_expired
 
     def tearDown(self):
         self.db.close()
@@ -351,6 +351,23 @@ class RejectEndpointTestCase(unittest.TestCase):
 
         r_again = self.client.post(f"/ai/reject/{self.pending_id}")
         self.assertEqual(r_again.status_code, 409)
+
+    def test_errors_keep_their_http_shape(self):
+        """MRK-222: doménové výjimky → stejná odpověď jako dřív HTTPException."""
+        r = self.client.post("/ai/reject/999999")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json(), {"detail": "Pending action not found"})
+        r = self.client.post("/ai/reject/abc")
+        self.assertEqual(r.status_code, 404)
+        self.client.post(f"/ai/reject/{self.pending_id}")
+        r = self.client.post(f"/ai/reject/{self.pending_id}")
+        self.assertEqual(r.json(), {"detail": "Pending already processed"})
+
+    def test_unused_legacy_endpoints_are_gone(self):
+        """MRK-222: GET /ai/confirm/{id} a POST /ai/execute nikdo nevolal (frontend potvrzuje přes /actions/confirm)."""
+        self.assertIn(self.client.get(f"/ai/confirm/{self.pending_id}").status_code, (404, 405))
+        self.assertIn(self.client.post("/ai/execute", json={"pending_id": self.pending_id}).status_code, (404, 405))
+        self.assertEqual(self._status(), "pending")
 
     def test_get_is_not_allowed_and_leaves_state_untouched(self):
         r = self.client.get(f"/ai/reject/{self.pending_id}")

@@ -141,7 +141,7 @@ token, materials can still reach the Hub by a manual transport: the official Moo
 scraping, no login automation.
 
 **One shared core.** `modules/school/zip_import.py` validates the archive, turns it into the MRK-42
-`CourseSnapshot`/`RemoteFile` model and applies it with `service._sync_course`: the same `study_courses` /
+`CourseSnapshot`/`RemoteFile` model and applies it with `service.sync_course`: the same `study_courses` /
 `study_materials` tables and identity scheme (`"<activity id>:<path><file name>"`), the same download policy (type
 allowlist, `MOODLE_MAX_FILE_MB`, signature sniffing, macro-package rejection), content-addressed storage, extraction,
 domain events (`school.material.*`, Activity context `moodle_zip_import`), Search, What Changed and AI metadata.

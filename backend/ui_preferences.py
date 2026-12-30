@@ -1,4 +1,4 @@
-"""MRK-78: UI preferences stored on the server so they follow the user across devices (PC ↔ phone).
+"""MRK-78 / MRK-228: UI preferences stored on the server so they follow the user across devices (PC ↔ phone).
 
 Only allowlisted keys; values are validated, size-bounded JSON with no personal data (widget ids, order, size,
 visibility). The frontend still normalises whatever it gets (unknown ids dropped, defaults filled), so the server
@@ -18,8 +18,11 @@ from time_utils import utc_now
 
 MAX_BYTES = 8 * 1024
 MAX_WIDGETS = 64
-KEYS = ("dashboard_layout",)
+MAX_MENU_ITEMS = 64
+KEYS = ("dashboard_layout", "menu_layout")  # MRK-228: menu_layout = pořadí a skupina položek menu
 _SIZES = ("small", "medium", "large", "full")
+_MENU_GROUPS = ("main", "more")
+_LABELS = {"dashboard_layout": "Rozložení Řídicího centra", "menu_layout": "Menu"}
 
 router = APIRouter(prefix="/preferences", tags=["preferences"])
 
@@ -40,6 +43,26 @@ def _valid_layout(value: dict) -> dict:
             raise ValueError("widget")
         clean.append({"id": w["id"], "visible": w["visible"], "order": w["order"], "size": w["size"]})
     return {"version": value["version"], "widgets": clean}
+
+
+def _valid_menu(value: dict) -> dict:
+    """MRK-228: [{href, group}] v pořadí menu. Jen tvar (cesta aplikace, hlavní / Další); které stránky existují,
+    řeší frontend (neznámé zahodí, nové doplní na výchozí místo)."""
+    items = value.get("items")
+    if not isinstance(value.get("version"), int) or not isinstance(items, list) or len(items) > MAX_MENU_ITEMS:
+        raise ValueError("shape")
+    clean, seen = [], set()
+    for item in items:
+        href = item.get("href") if isinstance(item, dict) else None
+        if not (isinstance(href, str) and 1 < len(href) <= 100 and href.startswith("/") and not href.startswith("//")
+                and item.get("group") in _MENU_GROUPS) or href in seen:
+            raise ValueError("item")
+        seen.add(href)
+        clean.append({"href": href, "group": item["group"]})
+    return {"version": value["version"], "items": clean}
+
+
+_VALIDATORS = {"dashboard_layout": _valid_layout, "menu_layout": _valid_menu}
 
 
 def _key(key: str) -> None:
@@ -63,7 +86,7 @@ def get_preference(key: str):
 def put_preference(key: str, body: PreferenceBody):
     _key(key)
     try:
-        value = _valid_layout(body.value)
+        value = _VALIDATORS[key](body.value)
     except ValueError:
         raise HTTPException(status_code=422, detail={"category": "invalid_preference"}) from None
     raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -81,7 +104,7 @@ def put_preference(key: str, body: PreferenceBody):
         else:
             row.value, row.updated_at = raw, now
         # at most one Activity row per minute: editing the layout is many quick clicks
-        log_activity(db, "system", "update", "Rozložení Řídicího centra uloženo", entity_type="UiPreference",
+        log_activity(db, "system", "update", f"{_LABELS[key]} uloženo", entity_type="UiPreference",
                      user_context="manual", dedupe_key=f"ui-preference:{key}:{now:%Y-%m-%dT%H:%M}")
         db.commit()
         return {"key": key, "value": value, "updated_at": now.isoformat() + "Z"}
@@ -98,7 +121,7 @@ def delete_preference(key: str):
         row = db.get(UiPreference, key)
         if row is not None:
             db.delete(row)
-            log_activity(db, "system", "update", "Rozložení Řídicího centra obnoveno na výchozí",
+            log_activity(db, "system", "update", f"{_LABELS[key]} obnoveno na výchozí",
                          entity_type="UiPreference", user_context="manual",
                          dedupe_key=f"ui-preference:{key}:reset:{utc_now():%Y-%m-%dT%H:%M:%S}")
             db.commit()

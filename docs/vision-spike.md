@@ -1,8 +1,15 @@
 # Vision – analýza obrazovky na vyžádání (spike MRK-190)
 
-Stav: **spike, nic není implementované.** Dokument popisuje ověření a návrh. Implementace má jít až po schválení
-po samostatných issues (návrh rozdělení na konci). Při spiku se neposlal žádný reálný požadavek na Groq ani jiný
-model.
+Stav: **spike** – dokument popisuje ověření a návrh; implementace jde po samostatných issues (návrh rozdělení na
+konci). Při spiku se neposlal žádný reálný požadavek na Groq ani jiný model.
+
+**Implementováno – Vision (1) backend, MRK-207:** `POST /device/agent/vision` + `GET /device/agent/vision`
+(`modules/computer/router.py`), nastavení `GET/PUT /devices/vision` (Jarvis → Nastavení → Obrazovka z PC, výchozí
+vypnuto, denní limit 20), logika `modules/computer/vision.py`, volání modelu bez toolů `vision_service.py`.
+Model `GROQ_VISION_MODEL` (prázdné = 503 „není nastavený“) je v `llm_config.py`; ID modelu, cenu a datovou politiku
+je pořád třeba ověřit v konzoli Groqu (kap. 6). Rozhodnutí z kap. 4: počítadlo limitu = řádky Aktivity
+`computer/vision` za dnešek (bez migrace), neúspěšné volání se nepočítá. Hub nemá request logging těl požadavků,
+takže výjimka pro endpoint není potřeba – tělo se čte přes `read_body_limited` a nikde se neloguje.
 
 Cíl z MRK-190: Jarvis vysvětlí viditelný příklad, chybu, kód nebo rozhraní přímo z PC. Uživatel snímek výslovně
 vyvolá, před odesláním ho vidí, může ho zrušit a zakrýt citlivé části. Žádné nepřetržité snímání, automatické

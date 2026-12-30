@@ -15,18 +15,18 @@ from sqlalchemy.engine import make_url
 
 from database import SessionLocal
 from models import BackupLog
-from time_utils import local_day_bounds_utc, now_local
-from env_config import env_bool, env_int
+from time_utils import local_day_bounds_utc, now_local, utc_now
+from env_config import database_url, env_bool, env_int, env_str, media_dir, process_env
 
 logger = logging.getLogger("standa_hub.backup")
 
 BACKUP_ENABLED = env_bool("BACKUP_ENABLED", False)
-BACKUP_DIR = os.environ.get("BACKUP_DIR", "./backups")
+BACKUP_DIR = env_str("BACKUP_DIR", "./backups")
 BACKUP_HOUR_OF_DAY = env_int("BACKUP_HOUR_OF_DAY", 3)
 BACKUP_RETENTION_DAYS = env_int("BACKUP_RETENTION_DAYS", 30, minimum=1)
-MEDIA_DIR = os.environ.get("MEDIA_DIR", "./media")
+MEDIA_DIR = media_dir()
 
-_DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite+pysqlite:///./standa-hub.db")
+_DATABASE_URL = database_url()
 
 class PgDumpNotFound(RuntimeError):
     """pg_dump se nepodařilo najít – zpráva říká, co nastavit (bez přihlašovacích údajů)."""
@@ -41,7 +41,7 @@ def _windows_pg_dump_candidates() -> list[str]:
     Žádná cesta konkrétního stroje v kódu – jen proměnné prostředí Windows. Nejvyšší verze první."""
     found: list[str] = []
     for var in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
-        root = os.environ.get(var)
+        root = env_str(var)
         if root:
             found += glob.glob(os.path.join(root, "PostgreSQL", "*", "bin", "pg_dump.exe"))
 
@@ -55,7 +55,7 @@ def _windows_pg_dump_candidates() -> list[str]:
 def find_pg_dump() -> str:
     """Cesta k pg_dump: 1) PG_DUMP_PATH, 2) PATH, 3) na Windows standardní instalace PostgreSQL.
     Explicitně nastavená, ale neexistující PG_DUMP_PATH je chyba (žádný tichý přechod na jiný pg_dump)."""
-    explicit = (os.environ.get("PG_DUMP_PATH") or "").strip().strip('"')
+    explicit = env_str("PG_DUMP_PATH").strip('"')
     if explicit:
         resolved = explicit if os.path.isfile(explicit) else shutil.which(explicit)
         if not resolved:
@@ -277,7 +277,7 @@ def _backup_sqlite(dst: Path) -> tuple[bool, str]:
 
 def _backup_postgres(dst: Path) -> tuple[bool, str]:
     try:
-        env = os.environ.copy()
+        env = dict(process_env())
         raw = _DATABASE_URL
         if raw.startswith("postgres://"):
             raw = "postgresql://" + raw[len("postgres://"):]
@@ -353,7 +353,7 @@ def run_backup(db_session=None) -> int:
         return -1
     db = db_session or SessionLocal()
     try:
-        started = datetime.utcnow()
+        started = utc_now()
         backup_ts = started.strftime("%Y%m%d_%H%M%S_%f")
         ext = "sqlite.gz" if _is_sqlite() else "pgdump.gz"
         filename = f"standa_hub_{backup_ts}.{ext}"
@@ -406,7 +406,7 @@ def run_backup(db_session=None) -> int:
                 ok = False
                 err = "media backup failed"
 
-        finished = datetime.utcnow()
+        finished = utc_now()
         duration = (finished - started).total_seconds()
         metadata = {
             "schema_version": 1,
@@ -454,7 +454,7 @@ def run_backup(db_session=None) -> int:
             db.close()
 
 def _apply_retention(db) -> int:
-    cutoff = datetime.utcnow() - timedelta(days=BACKUP_RETENTION_DAYS)
+    cutoff = utc_now() - timedelta(days=BACKUP_RETENTION_DAYS)
     old_logs = db.query(BackupLog).filter(BackupLog.started_at < cutoff).all()
     deleted = 0
     for log in old_logs:
@@ -521,7 +521,7 @@ def list_backups(db_session=None, limit=20) -> list[dict]:
 
 def should_run_backup_daily(hour_of_day: int = BACKUP_HOUR_OF_DAY, now_utc: datetime | None = None) -> bool:
     """hour_of_day (BACKUP_HOUR_OF_DAY) je hodina v Europe/Prague; „dnes" = pražský den."""
-    now_utc = now_utc if now_utc is not None else datetime.utcnow()
+    now_utc = now_utc if now_utc is not None else utc_now()
     local_now = now_local(now_utc)
     if local_now.hour < hour_of_day:
         return False

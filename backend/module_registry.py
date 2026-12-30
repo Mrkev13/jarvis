@@ -34,7 +34,6 @@ Frontend stav čte za běhu z GET /modules (žádné build-time flagy).
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass
@@ -53,8 +52,9 @@ from modules.fitness import integrations as fitness_integrations
 from modules.wow import integrations as wow_integrations
 from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
+from modules.life_admin import integrations as life_admin_integrations
 from core_integrations import CORE_INTEGRATIONS
-from env_config import parse_flag
+from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
 
 log = logging.getLogger(__name__)
@@ -172,6 +172,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "ai_context"}), context_areas=frozenset({"computer"}),
               api_prefixes=("/devices", "/device"), integrations=computer_integrations.INTEGRATIONS,
               event_types=frozenset(computer_integrations.EVENTS)),
+    # MRK-34: Life Admin – předplatná a doklady s platností (docs/life-admin.md). Bez ai_context: částky do AI nejdou.
+    ModuleDef("life_admin", "Předplatné a doklady", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "today"}),
+              entity_types=frozenset({"life_subscription", "life_document"}), api_prefixes=("/life-admin",),
+              integrations=life_admin_integrations.INTEGRATIONS, event_types=frozenset(life_admin_integrations.EVENTS)),
     _planned("projects", "Projekty"),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),
@@ -214,7 +219,7 @@ def env_override(module: ModuleDef, env: Mapping[str, str | None]) -> bool | Non
 def resolve_states(modules: Iterable[ModuleDef] = MODULES, env: Mapping[str, str | None] | None = None,
                    overrides: Mapping[str, bool] | None = None) -> dict[str, ModuleState]:
     """Kanonický resolver A2: prostředí > databáze > manifest. `env`/`overrides` = testy; jinak proces a DB."""
-    env = os.environ if env is None else env
+    env = process_env() if env is None else env
     overrides = db_overrides() if overrides is None else overrides
     out: dict[str, ModuleState] = {}
     for m in modules:

@@ -7,7 +7,7 @@
 - The local pipeline (`backup_service.run_backup`, [backups.md](backups.md)) stays the only source of truth.
 - After the daily local backup, the hourly scheduler job runs `offsite_restic.run_scheduled`. That step:
   1. picks the newest **successful** `BackupLog`;
-  2. re-verifies its run with the MRK-25 contract (`offsite_backup._load_source_run`: run JSON, dump SHA-256,
+  2. re-verifies its run with the MRK-25 contract (`offsite_backup.load_source_run`: run JSON, dump SHA-256,
      manifest and every media archive file);
   3. uploads exactly those files with `restic backup` into one repository on Backblaze B2.
 - The upload never reads the live DB or `MEDIA_DIR`.

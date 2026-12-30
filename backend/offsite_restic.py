@@ -1,7 +1,7 @@
 """Off-machine backups: verified local backup runs → restic repository on Backblaze B2 (S3 API). MRK-57.
 
 Source of truth stays the local pipeline (backup_service.run_backup). This module only uploads a run that
-`offsite_backup._load_source_run` has re-verified (run JSON, dump SHA-256, manifest and every media file), never the
+`offsite_backup.load_source_run` has re-verified (run JSON, dump SHA-256, manifest and every media file), never the
 live DB or MEDIA_DIR. The local backup never depends on the network: the scheduler calls `run_scheduled` after the
 local step, in its own try/except.
 
@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from env_config import env_str
+from env_config import env_str, process_env
 
 HOST = "standa-hub"            # stable restic host: the future mini PC continues the same snapshot lineage
 TAG = "standa-hub"
@@ -59,11 +59,11 @@ class OffsiteConfig:
     allow_local_repository: bool = False   # tests/drills only; production requires s3:https://
 
 
-def enabled(env=os.environ) -> bool:
+def enabled(env=process_env()) -> bool:
     return str(env.get("OFFSITE_BACKUP_ENABLED", "false")).strip().lower() in {"1", "true", "yes", "on"}
 
 
-def load_config(env=os.environ) -> Optional[OffsiteConfig]:
+def load_config(env=process_env()) -> Optional[OffsiteConfig]:
     """None when off-site backup is disabled; OffsiteConfigError when enabled but incomplete."""
     if not enabled(env):
         return None
@@ -139,8 +139,8 @@ def _subprocess_runner(args: list[str], env: dict, cwd: Path, timeout: int) -> R
 
 def _child_env(config: OffsiteConfig, secrets: dict[str, str]) -> dict[str, str]:
     # Minimal inherited environment: no app secrets (DATABASE_URL, AUTH_PIN_HASH, VAPID…) reach restic.
-    env = {k: os.environ[k] for k in ("SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA",
-                                      "USERPROFILE", "HOME", "PATH") if k in os.environ}
+    env = {k: v for k, v in process_env().items() if k in ("SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA",
+                                                           "APPDATA", "USERPROFILE", "HOME", "PATH")}
     env.update(secrets)
     env["RESTIC_PASSWORD_FILE"] = str(config.password_file)
     env["RESTIC_PROGRESS_FPS"] = "0.0166"
@@ -332,12 +332,12 @@ def backup_latest(db, config: OffsiteConfig, runner: Runner = _subprocess_runner
 
 
 def _upload(config: OffsiteConfig, runner: Runner, run_path: Optional[Path], deadline: Optional[float]):
-    from offsite_backup import _SourceError, _load_source_run
+    from offsite_backup import SourceError, load_source_run
     if not run_path:
         return "source_invalid", {}
     try:
-        source = _load_source_run(config.backup_dir, run_path)
-    except (_SourceError, OSError, ValueError):
+        source = load_source_run(config.backup_dir, run_path)
+    except (SourceError, OSError, ValueError):
         return "source_invalid", {}
     try:
         restic = Restic(config, runner, deadline=deadline)
@@ -428,7 +428,7 @@ def _due(row, interval: timedelta, now: datetime) -> bool:
     return row is None or now - row.started_at >= interval
 
 
-def run_scheduled(db, runner: Runner = _subprocess_runner, env=os.environ) -> Optional[str]:
+def run_scheduled(db, runner: Runner = _subprocess_runner, env=process_env()) -> Optional[str]:
     """Hourly scheduler hook (after the local backup step). Never raises; returns the backup outcome or None.
     One deadline bounds the whole cycle. Failed uploads retry next cycle. Maintenance cadence follows the last
     ATTEMPT (not success), so a failing check/prune backs off to ~daily/weekly instead of repeating hourly."""
@@ -463,7 +463,7 @@ def run_scheduled(db, runner: Runner = _subprocess_runner, env=os.environ) -> Op
 
 # ---------- health ----------
 
-def health_section(conn, now: datetime, env=os.environ) -> dict:
+def health_section(conn, now: datetime, env=process_env()) -> dict:
     """Non-sensitive /health block. No bucket, account, key, URL, path or raw output."""
     from sqlalchemy import select
     from models import OffsiteBackupRun as R
@@ -531,11 +531,11 @@ def main(argv=None) -> int:
     if args.env_file is not None:
         from production import load_production_environment
         load_production_environment(str(args.env_file.resolve()))
-    elif os.environ.get("APP_ENV") == "production":
+    elif env_str("APP_ENV") == "production":
         # Docker (deploy v3): the container already runs with the validated production environment.
         from production import validate_environment
         try:
-            validate_environment(os.environ)
+            validate_environment(process_env())
         except ValueError as exc:
             print(f"offsite: production environment invalid ({exc})")
             return 2
@@ -582,7 +582,7 @@ def main(argv=None) -> int:
 
 def _restore(config: OffsiteConfig, target: Path, snapshot: str) -> str:
     """Restore into an EMPTY scratch dir outside BACKUP_DIR/MEDIA_DIR, then re-verify the run's checksum contract."""
-    from offsite_backup import _SourceError, _load_source_run
+    from offsite_backup import SourceError, load_source_run
     target = target.resolve()
     for protected in (config.backup_dir, Path(env_str("MEDIA_DIR", "") or config.backup_dir)):
         protected = protected.resolve()
@@ -600,8 +600,8 @@ def _restore(config: OffsiteConfig, target: Path, snapshot: str) -> str:
     if len(runs) != 1:
         return "source_invalid"
     try:
-        verified = _load_source_run(target, runs[0])
-    except (_SourceError, OSError, ValueError):
+        verified = load_source_run(target, runs[0])
+    except (SourceError, OSError, ValueError):
         return "source_invalid"
     print(f"restored run {verified.run_id}: {len(verified.files)} files verified (sha256)")
     return "success"
