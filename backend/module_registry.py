@@ -54,6 +54,7 @@ from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from modules.life_admin import integrations as life_admin_integrations
 from modules.tasks import integrations as tasks_integrations  # MRK-233
+from modules.quizzes import integrations as quizzes_integrations  # MRK-239
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
@@ -185,6 +186,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search", "today", "ai_context"}),
               entity_types=frozenset({"personal_task"}), context_areas=frozenset({"tasks"}), api_prefixes=("/tasks",),
               integrations=tasks_integrations.INTEGRATIONS, event_types=frozenset(tasks_integrations.EVENTS)),
+    # MRK-239: procvičovací testy z materiálů (docs/quizzes.md). Skóre a slabá témata počítá kód, bez ai_context.
+    ModuleDef("quizzes", "Testy", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search"}),
+              entity_types=frozenset({"quiz_question", "quiz_attempt"}), api_prefixes=("/quizzes",),
+              integrations=quizzes_integrations.INTEGRATIONS, event_types=frozenset(quizzes_integrations.EVENTS)),
     _planned("projects", "Projekty"),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),
