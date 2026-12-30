@@ -3593,6 +3593,32 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28c) MRK-248 – Nastavení → Historie doručení podle zařízení (fáze, pokusy, bez obsahu)
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/settings", { width, height: 900 });
+  const card = page.locator("[data-delivery-history]");
+  await card.locator("[data-delivery-item]").first().waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`historie doručení ${label}: zařízení a tři doručení`,
+    (await card.locator("[data-delivery-device]").count()) === 1 && (await card.locator("[data-delivery-item]").count()) === 3);
+  check(`historie doručení ${label}: fáze odlišené`,
+    (await card.locator('[data-delivery-stage="opened"]').getByText("Otevřeno na zařízení", { exact: true }).count()) === 1
+    && (await card.locator('[data-delivery-stage="handed"]').getByText("Předáno push službě", { exact: true }).count()) >= 1
+    && (await card.locator('[data-delivery-stage="failed"]').getByText("Nedoručeno", { exact: true }).count()) === 1);
+  check(`historie doručení ${label}: přečteno v aplikaci zvlášť`,
+    (await card.locator('[data-delivery-stage="opened"] [data-delivery-read]').textContent())?.includes("ano") === true);
+  const retry = card.locator('[data-delivery-stage="handed"] [data-delivery-attempts]');
+  await retry.locator("summary").click();
+  check(`historie doručení ${label}: pokusy s opakováním a chybou`,
+    (await retry.textContent())?.includes("2. pokus · automatické opakování · předáno") === true
+    && (await retry.textContent())?.includes("odpověď služby 503") === true);
+  check(`historie doručení ${label}: důvod nedoručení česky`,
+    (await card.locator('[data-delivery-stage="failed"]').getByText("Důvod: vyčerpané pokusy (síť (Timeout))").count()) === 1);
+  check(`historie doručení ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await card.screenshot({ path: `${OUT}delivery-history-${label}.png` });
+  check(`historie doručení ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 28b) MRK-241 – Nastavení → Export dat: výběr modulu, období, stažení; Finance jen s PINem
 for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await fetch(`${MOCK_API}/__mock/exports/reset`);

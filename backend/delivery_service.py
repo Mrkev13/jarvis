@@ -24,11 +24,13 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from sqlalchemy import and_, or_
+from sqlalchemy import delete as _sql_delete
 from sqlalchemy import update as _sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import webpush
+from delivery_models import DeliveryEvent
 from models import Delivery, Notification, PushSubscription
 from time_utils import utc_now
 from env_config import env_bool, env_str
@@ -50,6 +52,8 @@ MAX_AGE = timedelta(hours=12)  # starší připomínku už ven neposílat (zasta
 SENDING_STALE_AFTER = timedelta(minutes=10)
 PUSH_TTL_SECONDS = 12 * 3600
 BATCH = 50
+MANUAL_RETRY = "manual_retry"
+EVENT_RETENTION = timedelta(days=30)
 
 DEFAULT_PUSH_HOSTS = (
     "fcm.googleapis.com",
@@ -422,6 +426,7 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
     if provider is None:
         _finish(db, d, "skipped", now, error="channel_disabled")
         return "skipped"
+    manual = d.last_error == MANUAL_RETRY  # MRK-248: pokus po ručním opakování (requeue_failed)
     claimed = db.execute(
         _sql_update(Delivery)
         .where(Delivery.id == d.id, Delivery.status == "pending")
@@ -431,8 +436,10 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
     if claimed.rowcount != 1:
         return "skipped"  # jiný proces byl rychlejší
     db.refresh(d)
+    trigger = "first" if d.attempts <= 1 else ("manual_retry" if manual else "auto_retry")
     try:
-        result = provider.send(db, d.target_id, notification_message(n), d.dedupe_key)
+        # MRK-248: id doručení → service worker potvrdí zobrazení / kliknutí (POST /push/receipt)
+        result = provider.send(db, d.target_id, {**notification_message(n), "delivery_id": d.id}, d.dedupe_key)
     except Exception as exc:  # noqa: BLE001 - chyba providera = přechodná, zkusí se znovu
         db.rollback()
         result = DeliveryResult(False, error=f"exception:{type(exc).__name__}")
@@ -441,6 +448,7 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
     if result.ok:
         if sub is not None:
             sub.last_success_at, sub.failure_count = now, 0
+        _record_attempt(db, d, now, trigger, "sent")
         _finish(db, d, "sent", now, message_id=result.message_id)
         return "sent"
     if sub is not None:
@@ -448,16 +456,26 @@ def _deliver_one(db: Session, delivery_id: int, providers: dict[str, DeliveryPro
     if result.permanent:
         if result.target_gone and sub is not None:
             sub.disabled_at = now
+        _record_attempt(db, d, now, trigger, "failed", result.error or "permanent")
         _finish(db, d, "failed", now, error=result.error or "permanent")
         return "failed"
     if d.attempts >= MAX_ATTEMPTS:
+        _record_attempt(db, d, now, trigger, "failed", f"exhausted:{result.error or 'transient'}")
         _finish(db, d, "failed", now, error=f"exhausted:{result.error or 'transient'}")
         return "failed"
     delay = BACKOFF_SECONDS[min(d.attempts, len(BACKOFF_SECONDS)) - 1]
     if result.retry_after:
         delay = max(delay, min(int(result.retry_after), MAX_RETRY_AFTER))
+    _record_attempt(db, d, now, trigger, "retry", result.error or "transient")
     _finish(db, d, "pending", now, error=result.error or "transient", next_at=now + timedelta(seconds=delay))
     return "retry"
+
+
+def _record_attempt(db: Session, d: Delivery, now: datetime, trigger: str, outcome: str,
+                    error: str | None = None) -> None:
+    """MRK-248: řádek historie pokusu – commitne ho `_finish` spolu se stavem doručení (jedna transakce)."""
+    db.add(DeliveryEvent(delivery_id=d.id, kind="attempt", at=now, attempt=d.attempts, trigger=trigger,
+                         outcome=outcome, error=error[:120] if error else None))
 
 
 def process_deliveries(db: Session, providers: list[DeliveryProvider], now: datetime | None = None) -> dict:
@@ -490,7 +508,15 @@ def run_delivery_cycle(db: Session, providers: list[DeliveryProvider] | None = N
     now = now or utc_now()
     enqueued = enqueue_deliveries(db, providers, now)
     stats = process_deliveries(db, providers, now)
-    return {"enqueued": enqueued, **stats}
+    return {"enqueued": enqueued, **stats, "pruned": prune_events(db, now)}
+
+
+def prune_events(db: Session, now: datetime | None = None) -> int:
+    """MRK-248: omezená retence historie doručení – starší než EVENT_RETENTION se maže."""
+    now = now or utc_now()
+    res = db.execute(_sql_delete(DeliveryEvent).where(DeliveryEvent.at < now - EVENT_RETENTION))
+    db.commit()
+    return int(res.rowcount or 0)
 
 
 def retryable_failed(db: Session, now: datetime | None = None) -> list[Delivery]:
@@ -524,7 +550,8 @@ def requeue_failed(db: Session, now: datetime | None = None) -> int:
     result = db.execute(
         _sql_update(Delivery)
         .where(Delivery.id.in_(ids), Delivery.status == "failed")
-        .values(status="pending", next_attempt_at=now)
+        # MRK-248: značka pro historii – další pokus se zapíše jako „ruční opakování“
+        .values(status="pending", next_attempt_at=now, last_error=MANUAL_RETRY)
         .execution_options(synchronize_session=False)
     )
     return int(result.rowcount or 0)

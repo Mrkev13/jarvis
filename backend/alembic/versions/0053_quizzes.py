@@ -4,14 +4,14 @@ MRK-239: procvičovací testy z materiálů – tabulky `quiz_questions` (otázk
 materiál, revize), `quiz_attempts` (pokus a skóre) a `quiz_attempt_items` (kopie otázky v okamžiku testu + odpověď).
 Jen nové tabulky, nic existujícího se nemění; downgrade je zahodí.
 
-Revision ID: 0051_quizzes
-Revises: 0050_personal_tasks
+Revision ID: 0053_quizzes
+Revises: 0052_flashcards
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0051_quizzes"
-down_revision = "0050_personal_tasks"
+revision = "0053_quizzes"
+down_revision = "0052_flashcards"
 branch_labels = None
 depends_on = None
 
