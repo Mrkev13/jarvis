@@ -224,7 +224,7 @@ class ActivityLogUtilityTests(unittest.TestCase):
         self.assertIn(BACKEND_DIR, _sys.path)
 
     def test_10_parse_iso_dt_datetimes(self):
-        from main import _parse_iso_dt
+        from overview_router import parse_iso_dt as _parse_iso_dt
         self.assertIsNone(_parse_iso_dt(None))
         self.assertIsNone(_parse_iso_dt(""))
         got = _parse_iso_dt("2026-01-15T10:32:00")
@@ -260,7 +260,7 @@ class ActivityListEndpointTestCase(unittest.TestCase):
                                summary=f"Row {i}", user_context="t", dedupe_key=f"e:{i}"))
         db.commit()
         db.close()
-        self.patch = mock.patch("main.SessionLocal", Session)
+        self.patch = mock.patch("database.SessionLocal", Session)
         self.patch.start()
 
     def tearDown(self):
@@ -268,7 +268,7 @@ class ActivityListEndpointTestCase(unittest.TestCase):
         self.engine.dispose()
 
     def test_multiple_areas_comma_separated(self):
-        from main import activity_list
+        from overview_router import activity_list
 
         res = activity_list(area="finance,work")
         self.assertEqual(res["total"], 3)
@@ -277,7 +277,7 @@ class ActivityListEndpointTestCase(unittest.TestCase):
         self.assertEqual(activity_list(area=" , ")["total"], 5)
 
     def test_date_range_utc_bounds(self):
-        from main import activity_list
+        from overview_router import activity_list
 
         # 2. 10. 10:00 UTC až 3. 10. 10:00 UTC (konce včetně)
         res = activity_list(from_date="2026-10-02T10:00:00.000Z", to_date="2026-10-03T10:00:00.000Z")
@@ -285,7 +285,7 @@ class ActivityListEndpointTestCase(unittest.TestCase):
 
     def test_aware_bounds_compare_as_naive_utc(self):
         """Regrese: aware hranice se porovnávaly v časové zóně DB, ne v UTC (posun Pražského dne o 1–2 h)."""
-        from main import _parse_iso_dt, activity_list
+        from overview_router import parse_iso_dt as _parse_iso_dt, activity_list
 
         self.assertEqual(_parse_iso_dt("2026-10-03T00:00:00+02:00"), datetime(2026, 10, 2, 22, 0))
         self.assertIsNone(_parse_iso_dt("2026-10-03T00:00:00Z").tzinfo)

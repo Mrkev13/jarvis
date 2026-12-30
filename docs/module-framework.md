@@ -178,7 +178,7 @@ line of defence.
 
 **No edits needed** (verified by Habits):
 - **Aggregators:** `search_service`, `today_service`, `context_service`, `quick_add_service`, `scheduler_service`,
-  `main.py` (routes and `dashboard_get`).
+  `main.py` (routes) and `overview_router.py` (`dashboard_get`, MRK-224).
 - **Frontend shared lists:** `lib/navigation.ts`, `lib/search.ts`, `lib/today.ts`, `hooks/useTodayActions.ts`,
   `app/today/page.tsx`, `lib/dashboardLayout.ts`, `app/page.tsx`, `lib/areas.ts`.
 

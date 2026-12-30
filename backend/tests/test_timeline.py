@@ -229,6 +229,7 @@ def test_day_timeline_api(db, source, monkeypatch):
     from fastapi.testclient import TestClient
     import database
     import main
+    import overview_router
     load(db, source, event('lecture', '20261012T100000', '20261012T113000', 'Lecture'))
     monkeypatch.setattr(main, 'SessionLocal', lambda: db)
     monkeypatch.setattr(database, 'SessionLocal', lambda: db)
@@ -237,7 +238,7 @@ def test_day_timeline_api(db, source, monkeypatch):
     try:
         with patch.object(main, 'auth_enabled', return_value=True), patch.object(main, 'validate_session_token', return_value=None):
             assert client.get('/timeline/day?date=2026-10-12').status_code == 401
-        with patch.object(main, 'auth_enabled', return_value=False), patch.object(main, 'current_access', return_value=ModuleAccess({})):
+        with patch.object(main, 'auth_enabled', return_value=False), patch.object(main, 'current_access', return_value=ModuleAccess({})), patch.object(overview_router, 'current_access', return_value=ModuleAccess({})):
             ok = client.get('/timeline/day?date=2026-10-12&min_minutes=60')
             assert ok.status_code == 200
             body = ok.json()
@@ -248,7 +249,7 @@ def test_day_timeline_api(db, source, monkeypatch):
             assert client.get('/timeline/day?date=2026-10-12&free_blocks=false').json()['free_blocks'] == []
             for bad in ['', '?date=nope', '?date=2026-13-01', '?date=2026-10-12&min_minutes=1', '?date=2026-10-12&min_minutes=9999']:
                 assert client.get('/timeline/day' + bad).status_code == 422, bad
-        with patch.object(main, 'auth_enabled', return_value=False), patch.object(main, 'current_access', return_value=ModuleAccess({'calendar': False})):
+        with patch.object(main, 'auth_enabled', return_value=False), patch.object(main, 'current_access', return_value=ModuleAccess({'calendar': False})), patch.object(overview_router, 'current_access', return_value=ModuleAccess({'calendar': False})):
             assert client.get('/timeline/day?date=2026-10-12').json()['timed_items'] == []
     finally:
         client.close()

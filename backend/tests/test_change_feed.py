@@ -21,6 +21,7 @@ import ai  # noqa: E402
 import auth_service  # noqa: E402
 import change_feed as cf  # noqa: E402
 import domain_events as de  # noqa: E402
+import database  # noqa: E402
 import main  # noqa: E402
 import module_registry as mr  # noqa: E402
 import school_service  # noqa: E402
@@ -254,15 +255,15 @@ class EndpointTestCase(_FeedCase):
 
     def setUp(self):
         super().setUp()
-        self._orig = (auth_service.SessionLocal, main.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
+        self._orig = (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
                       auth_service._failed_attempts)
-        auth_service.SessionLocal = main.SessionLocal = tools.SessionLocal = self.Session
+        auth_service.SessionLocal = main.SessionLocal = database.SessionLocal = tools.SessionLocal = self.Session
         auth_service._failed_attempts = {}
         auth_service.AUTH_PIN_HASH = bcrypt.hashpw(self.PIN.encode(), bcrypt.gensalt(rounds=4)).decode()
         self.client = TestClient(main.app)
 
     def tearDown(self):
-        (auth_service.SessionLocal, main.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
+        (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, tools.SessionLocal, auth_service.AUTH_PIN_HASH,
          auth_service._failed_attempts) = self._orig
         super().tearDown()
 

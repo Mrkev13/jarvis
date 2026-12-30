@@ -27,7 +27,9 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import auth_service  # noqa: E402
+import database  # noqa: E402
 import main  # noqa: E402
+import overview_router  # noqa: E402
 import module_registry as mr  # noqa: E402
 import quick_add_service as qa  # noqa: E402
 import scheduler_service  # noqa: E402
@@ -210,7 +212,7 @@ class AggregatorPurityTestCase(unittest.TestCase):
             self._assert_pure(name, self._file(name))
 
     def test_dashboard_endpoint_is_module_free(self):
-        self._assert_pure("main.dashboard_get", inspect.getsource(main.dashboard_get))
+        self._assert_pure("overview_router.dashboard_get", inspect.getsource(overview_router.dashboard_get))
 
     def test_context_service_keeps_only_global_policy(self):
         # Globální implikovaná pravidla („plán" → škola, cíle…) odkazují na oblasti jménem – to je politika, ne data.
@@ -337,18 +339,18 @@ class FakeModuleEndToEndTestCase(unittest.TestCase):
             qa.to_tool_call(self.db, "alpha_meal", {"title": "x"}, now_utc=NOW, access=_access(alpha=False))
 
     def test_dashboard_and_scheduler(self):
-        orig = (auth_service.SessionLocal, main.SessionLocal, auth_service.AUTH_PIN_HASH)
-        auth_service.SessionLocal = main.SessionLocal = self.Session
+        orig = (auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, auth_service.AUTH_PIN_HASH)
+        auth_service.SessionLocal = main.SessionLocal = database.SessionLocal = self.Session
         auth_service.AUTH_PIN_HASH = ""
         try:
-            with patch.object(main, "current_access", return_value=_access()), \
-                    patch.object(main, "generate_plan", return_value={"actions": [], "summary": ""}):
+            with patch.object(overview_router, "current_access", return_value=_access()), \
+                    patch.object(overview_router, "generate_plan", return_value={"actions": [], "summary": ""}):
                 on = TestClient(main.app).get("/dashboard").json()
-            with patch.object(main, "current_access", return_value=_access(alpha=False)), \
-                    patch.object(main, "generate_plan", return_value={"actions": [], "summary": ""}):
+            with patch.object(overview_router, "current_access", return_value=_access(alpha=False)), \
+                    patch.object(overview_router, "generate_plan", return_value={"actions": [], "summary": ""}):
                 off = TestClient(main.app).get("/dashboard").json()
         finally:
-            auth_service.SessionLocal, main.SessionLocal, auth_service.AUTH_PIN_HASH = orig
+            auth_service.SessionLocal, main.SessionLocal, database.SessionLocal, auth_service.AUTH_PIN_HASH = orig
         self.assertEqual(on["alpha"], {"count": 1})
         self.assertIn("alpha", off)
         self.assertIsNone(off["alpha"], "klíč zůstává, hodnota prázdná")
