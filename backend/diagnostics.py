@@ -96,3 +96,9 @@ def system_diagnostics():
         return JSONResponse(collect(db, health), headers={"Cache-Control": "no-store"})
     finally:
         db.close()
+
+
+# MRK-258: Nastavení → Limity AI (`/ai/budget`) – počítadla AI patří k diagnostice; main.py se nemění.
+from ai_budget_router import router as _ai_budget_router  # noqa: E402
+
+router.include_router(_ai_budget_router)
