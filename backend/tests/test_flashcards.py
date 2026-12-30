@@ -153,6 +153,42 @@ class FlashcardServiceTestCase(unittest.TestCase):
             service.review_card(self.db, c.id, grade="good", expected_reviews=1, today=TODAY)
         self.assertEqual(err.exception.status, 409)
 
+    def test_concurrent_review_of_same_version_writes_once(self):
+        """Review P2: dvě session načtou stejnou verzi (reviews_total=0) – zapíše se jen první, druhá dostane 409."""
+        import tempfile
+        from sqlalchemy import create_engine
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        engine = create_engine(f"sqlite+pysqlite:///{tmp.name}/fc.db")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(bind=engine)
+        S = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+        with S() as setup:
+            deck = service.save_deck(setup, None, name="Souběh")
+            cid = service.save_card(setup, None, deck_id=deck.id, front="a", back="b", today=TODAY).id
+            setup.commit()
+        a, b = S(), S()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        real_schedule = service.schedule
+
+        def interleave(*args):
+            # b už prošel kontrolou verze (reviews_total=0); než zapíše, a ohodnotí a commitne stejnou verzi
+            with patch.object(service, "schedule", real_schedule):
+                service.review_card(a, cid, grade="good", expected_reviews=0, today=TODAY)
+                a.commit()
+            return real_schedule(*args)
+
+        with patch.object(service, "schedule", side_effect=interleave), \
+                self.assertRaises(service.FlashcardError) as err:
+            service.review_card(b, cid, grade="easy", expected_reviews=0, today=TODAY)
+        self.assertEqual(err.exception.status, 409)
+        b.rollback()
+        with S() as check:
+            card = service.get_card(check, cid)
+            self.assertEqual((card.reviews_total, card.interval_days), (1, 1), "plán odpovídá jen prvnímu hodnocení")
+            self.assertEqual(check.query(FlashcardReview).count(), 1, "historie má jen jeden řádek")
+
     def test_editing_text_keeps_schedule_and_two_edits_are_both_audited(self):
         c = self.card()
         service.review_card(self.db, c.id, grade="easy", expected_reviews=0, today=TODAY)
