@@ -2,6 +2,7 @@
  * AI asistent (Roadmap 4C): čisté pomocné funkce chatu – mapování odpovědí API, texty chyb, druh zprávy.
  * Sémantika /chat, /conversations a pending akcí se nemění. Testy: aiChat.test.mjs.
  */
+import type { AnswerSources } from "./answerSources.ts";
 import { parseApiInstant } from "./format.ts";
 
 export type ChatRole = "user" | "assistant";
@@ -14,6 +15,8 @@ export type ChatMessage = {
   content: string;
   createdAt: number;
   plannerCard?: PlannerCardLike | null;
+  /** MRK-257: ověřené zdroje a chybějící data (jen čerstvá odpověď – v historii se neukládají). */
+  sources?: AnswerSources | null;
   /** MRK-168: id zprávy v DB (odpověď jde nahlásit) a zda už je nahlášená. */
   serverId?: number;
   reported?: boolean;
