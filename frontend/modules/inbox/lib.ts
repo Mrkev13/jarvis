@@ -65,10 +65,11 @@ export interface ConvertForm {
 
 const firstLine = (text: string) => (text.trim().split(/\r?\n/)[0] ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 
-/** Výchozí formulář převodu podle návrhu (návrh je jen předvyplnění – uživatel může cokoli změnit). */
-export function convertForm(item: InboxItem): ConvertForm {
+/** Výchozí formulář převodu podle návrhu (jen předvyplnění). Výchozí cíl: Připomínky jsou jádro (vždy dostupné); Úkoly jsou přepínatelný modul. */
+export function convertForm(item: InboxItem, tasksOn = true): ConvertForm {
   const s = item.suggestion;
-  if (s?.target === "reminder") {
+  if (s?.target === "reminder" || !tasksOn) {
+    if (s?.target !== "reminder") return { target: "reminder", title: firstLine(item.text), dueOn: "", dueLocal: "" };
     return { target: "reminder", title: s.title ?? firstLine(item.text), dueOn: "", dueLocal: s.due_local ?? "" };
   }
   return { target: "personal_task", title: s?.target === "personal_task" ? s.title : firstLine(item.text), dueOn: "", dueLocal: "" };
@@ -110,4 +111,10 @@ export function itemMeta(item: InboxItem): string {
 export function suggestionLabel(s: InboxSuggestion | undefined): string | null {
   if (!s) return null;
   return s.target === "quick_add" ? "Návrh: zařadit přes Rychlé přidání" : `Návrh: ${s.label}`;
+}
+
+/** Cílový odkaz `/inbox?item=N` → id (kladné celé číslo), jinak null. */
+export function targetItemId(raw: string | null): number | null {
+  if (!raw || !/^[1-9][0-9]{0,8}$/.test(raw)) return null;
+  return Number(raw);
 }

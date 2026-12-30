@@ -10,6 +10,7 @@ nemění. Slabá témata = úspěšnost posledních odpovědí na otázky témat
 """
 from __future__ import annotations
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from activity_service import log_activity
@@ -350,25 +351,34 @@ def finish_attempt(db: Session, attempt_id: int, answers: list[dict], *,
             raise QuizError(422, "Na otázku je víc odpovědí.")
         given[item_id] = ans
     now = utc_now()
-    correct = 0
+    results: dict[int, tuple] = {}  # item_id → (given_choice, given_text, is_correct); nejdřív jen vyhodnotit
     for item in items.values():
         ans = given.get(item.id) or {}
-        item.answered_at = now
         if item.kind == "choice":
             choice = ans.get("choice")
             if choice is not None and not 0 <= int(choice) < len(item.choices or []):
                 raise QuizError(422, "Neplatná možnost.")
-            item.given_choice = None if choice is None else int(choice)
-            item.is_correct = item.given_choice is not None and item.given_choice == item.correct_choice
+            choice = None if choice is None else int(choice)
+            results[item.id] = (choice, None, choice is not None and choice == item.correct_choice)
         else:
             text = str(ans.get("text") or "").strip()
-            item.given_text = text[:MAX_TEXT] or None
-            item.is_correct = ans.get("self_correct") is True
-        correct += int(item.is_correct)
-    a.status = "finished"
-    a.finished_at = now
-    a.correct_count = correct
-    a.score_pct = round(100 * correct / a.question_count) if a.question_count else 0
+            results[item.id] = (None, text[:MAX_TEXT] or None, ans.get("self_correct") is True)
+    correct = sum(int(r[2]) for r in results.values())
+    score = round(100 * correct / a.question_count) if a.question_count else 0
+    # Atomický přechod in_progress → finished: souběžné dokončení téhož pokusu projde jen jednou (druhé 409
+    # dřív, než zapíše položky nebo událost) – uložený výsledek se už nepřepíše.
+    res = db.execute(
+        update(QuizAttempt)
+        .where(QuizAttempt.id == a.id, QuizAttempt.status == "in_progress")
+        .values(status="finished", finished_at=now, correct_count=correct, score_pct=score)
+        .execution_options(synchronize_session=False)
+    )
+    if res.rowcount != 1:
+        raise QuizError(409, "Test už je dokončený.")
+    db.refresh(a)
+    for item in items.values():
+        item.answered_at = now
+        item.given_choice, item.given_text, item.is_correct = results[item.id]
     db.flush()
     append_domain_event(
         db, event_type="quizzes.attempt.finished", aggregate_type="attempt", aggregate_id=a.id,
