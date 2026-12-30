@@ -291,7 +291,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["*"], expose_headers=["Content-Disposition", "X-Export-Rows"],  # MRK-241: název a počet exportu
 )
 
 from health_router import router as health_router

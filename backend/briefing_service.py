@@ -23,6 +23,7 @@ from llm_budget import estimate_tokens
 from models import DailyBriefing, Notification
 from module_registry import all_contributions
 from planner_guard import build_evidence, ungrounded_items
+import review_status  # MRK-260
 from structured_llm import (
     BUDGET_TEXT, StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object,
     request_params as _structured_params,
@@ -66,6 +67,7 @@ ERROR_TEXT = {
     "provider": "AI služba neodpověděla – zkusím to později.",
     "invalid_response": "AI vrátila neplatnou odpověď – zkusím to znovu.",
     "grounding_rejected": "AI odpověď neodpovídala datům – zkusím to znovu.",
+    review_status.INTERRUPTED: review_status.INTERRUPTED_TEXT,  # MRK-260
     "internal": "Interní chyba při sestavení přehledu.",
     "output_limit": "AI nestihla odpověď v limitu délky – zkusím to později (nebo ručně).",
     "schema_error": "AI nedodržela formát odpovědi – zkusím to později.",
@@ -433,22 +435,23 @@ def payload(db: Session, now: datetime | None = None) -> dict:
     now = now or utc_now()
     today = to_local(now).date()
     row = get_for_date(db, today)
+    status, error_category = review_status.visible_status(row, now, STALE_GENERATING)  # MRK-260
     out = {
         "date": today.isoformat(),
         "enabled": briefing_enabled(),
         "scheduled_time": briefing_time().strftime("%H:%M"),
-        "status": row.status if row else "missing",
+        "status": status,
         "briefing": None,
         "generated_at": None,
         "generated_label": None,
         "trigger": row.trigger if row else None,
         "regenerated_count": int(row.regenerated_count or 0) if row else 0,
-        "error_category": row.error_category if row else None,
+        "error_category": error_category,
         "error_text": None,
         "fallback": None,
     }
-    if row and row.error_category:
-        out["error_text"] = ERROR_TEXT.get(row.error_category.split(":")[-1], ERROR_TEXT["internal"])
+    if error_category:
+        out["error_text"] = ERROR_TEXT.get(error_category.split(":")[-1], ERROR_TEXT["internal"])
     if row and row.content and row.generated_at:
         out["briefing"] = _clean_visible(json.loads(row.content))
         out["generated_at"] = row.generated_at.isoformat() + "Z"

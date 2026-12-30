@@ -116,3 +116,10 @@ export function taskMeta(t: Task): string {
 
 /** Prázdná hláška pohledu. */
 export const emptyText = (view: TaskView): string => VIEW_OPTIONS.find((v) => v.value === view)?.empty ?? "";
+
+/** `?task=` z cílového odkazu → id úkolu (jen kladné celé číslo, jinak null). */
+export function targetTaskId(raw: string | null): number | null {
+  if (!raw || !/^\d{1,9}$/.test(raw)) return null;
+  const id = Number(raw);
+  return id > 0 ? id : null;
+}

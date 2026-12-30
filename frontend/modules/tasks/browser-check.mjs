@@ -94,7 +94,13 @@ const isoIn = (days) => {
   const { ctx, page, errors } = await open("/today");
   const body = await page.locator("main").innerText();
   check("today: úkol s termínem dnes je v Dnes", body.includes("Zavolat pojišťovně kvůli autu"));
-  check("today: úkol s připomínkou není dvakrát", (body.match(/Vyzvednout balík/g) || []).length <= 1, String((body.match(/Vyzvednout balík/g) || []).length));
+  // Duplicita = úkol i jeho připomínka jako dvě položky Dnes. Text stránky se počítat nedá: večer Dnes ukazuje
+  // tutéž připomínku ještě v náhledu zítřka (jedna položka, dvě místa).
+  const today = await api("/today");
+  const ids = new Set(["timeline", "attention", "priorities", "upcoming"].flatMap((k) => today[k] ?? [])
+    .filter((i) => /Vyzvednout balík/.test(i.title ?? "")).map((i) => i.id));
+  check("today: úkol s připomínkou je jen jednou (jako připomínka)", ids.size === 1 && [...ids][0].startsWith("reminder:"), [...ids].join("|"));
+  check("today: připomínka úkolu je na stránce", body.includes("Vyzvednout balík"));
   const btn = page.getByRole("button", { name: "Hotovo: Zavolat pojišťovně kvůli autu" });
   check("today: akce Hotovo", (await btn.count()) === 1);
   await page.screenshot({ path: OUT + "tasks-today.png", fullPage: true });
@@ -114,6 +120,17 @@ const isoIn = (days) => {
   check("hledání: úkol nalezen", hits.results.some((r) => r.type === "personal_task"), JSON.stringify(hits.results.map((r) => r.type)));
   const { ctx, page } = await open(hits.results[0].href);
   check("hledání: odkaz vede na řádek úkolu", (await page.locator('[data-search-target^="task-"]').count()) >= 1);
+  await ctx.close();
+}
+
+// 3b) regrese (review #274): přímý odkaz na úkol mimo Dnes otevře jeho záložku (Nadcházející)
+{
+  const future = (await api("/tasks?view=upcoming")).tasks[0];
+  const { ctx, page, errors } = await open(`/tasks?task=${future.id}`);
+  await page.locator(`[data-search-target="task-${future.id}"]`).waitFor({ timeout: 5000 }).catch(() => undefined);
+  check("odkaz: budoucí úkol je v DOM", (await page.locator(`[data-search-target="task-${future.id}"]`).count()) === 1, future.title);
+  check("odkaz: aktivní záložka Nadcházející", (await page.getByRole("tab", { selected: true }).innerText()).includes("Nadcházející"));
+  check("odkaz: bez chyb JS", errors.length === 0, errors.join(" | "));
   await ctx.close();
 }
 

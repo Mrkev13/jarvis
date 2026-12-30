@@ -80,6 +80,13 @@ def tasks_goal_options():
     return _run(go)
 
 
+@router.get("/{task_id}")
+def task_get(task_id: int):
+    """Jeden úkol i s pohledem (`bucket`) – cílový odkaz `/tasks?task={id}` z hledání, Dnes a briefingu podle něj
+    otevře správnou záložku (i Nadcházející / Hotovo / Archiv)."""
+    return _run(lambda db: _out(db, service.get_task(db, task_id)))
+
+
 @router.post("")
 def task_create(body: TaskWrite, source: str | None = None):
     return _run(lambda db: _out(db, service.create_task(db, _values(db, body), remind_at_local=body.remind_at_local,

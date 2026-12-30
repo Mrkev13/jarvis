@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { emptyTaskForm, emptyText, estimateLabel, taskBody, taskForm, taskMeta } from "./lib.ts";
+import { emptyTaskForm, emptyText, estimateLabel, targetTaskId, taskBody, taskForm, taskMeta } from "./lib.ts";
 import { TASKS_UI } from "./manifest.ts";
 import { MODULES, MODULE_UI } from "../../lib/modules.ts";
 import { NAV_PAGES } from "../../lib/navigation.ts";
@@ -46,4 +46,9 @@ test("manifest: navigace, oblast, akce Dnes splní úkol přes endpoint modulu",
   assert.ok(NAV_PAGES.some((p) => p.href === "/tasks" && p.module === "tasks"));
   assert.equal(areaMeta("tasks").label, "Úkoly");
   assert.equal(TASKS_UI.todayActions.personal_task.complete.path, "/tasks/{id}/complete?source=today");
+});
+
+test("cílový odkaz ?task=: jen kladné celé id (regrese review #274)", () => {
+  assert.equal(targetTaskId("12"), 12);
+  for (const bad of [null, "", "0", "-1", "1.5", "abc", "1e3", "12345678901"]) assert.equal(targetTaskId(bad), null, String(bad));
 });

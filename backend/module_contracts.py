@@ -384,6 +384,35 @@ class BriefingSource:
     build: Callable[[BriefingRequest], list[BriefingItem]]
 
 
+# ---------- Export osobních dat (MRK-241) ----------
+
+@dataclass(frozen=True)
+class ExportRequest:
+    """Období exportu: `start`/`end` = pražské dny (včetně obou), `start_utc`/`end_utc` = naive UTC interval
+    [start, end) pro DateTime sloupce. Bez období jsou všechny čtyři None (celá historie)."""
+    db: Any
+    start: date | None = None
+    end: date | None = None
+    start_utc: datetime | None = None
+    end_utc: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ExportDataset:
+    """Jedna tabulka exportu modulu (docs/data-export.md).
+
+    `columns` je allowlist – export vypíše jen tyto klíče a v tomto pořadí (tokeny, PIN, hashe, interní klíče ani
+    URL zdrojů sem nepatří). `rows(req)` vrací dicty s hodnotami str/int/float/bool/date/datetime (naive = UTC)/None,
+    stabilně seřazené. `period_field` = podle čeho se filtruje období (None = celý seznam, např. předměty).
+    `finance=True` = jen samostatný autorizovaný export Finance, nikdy běžný export ani AI (MRK-60)."""
+    key: str
+    label: str
+    columns: tuple[str, ...]
+    rows: Callable[[ExportRequest], Iterable[dict]]
+    period_field: str | None = None
+    finance: bool = False
+
+
 # ---------- stav integrací (MRK-247) ----------
 
 
@@ -431,6 +460,7 @@ class ModuleIntegrations:
     hourly: tuple[ScheduledStep, ...] = ()
     watch_rules: tuple[WatchRule, ...] = ()  # MRK-170: Proactive Engine
     changes: tuple[ChangeSource, ...] = ()
+    exports: tuple[ExportDataset, ...] = ()  # MRK-241: export osobních dat
     timeline: tuple[TimelineSource, ...] = ()
     briefing: tuple[BriefingSource, ...] = ()  # MRK-232: Denní přehled
     connectors: tuple[Connector, ...] = ()  # MRK-247: stav a čerstvost externích integrací
@@ -455,6 +485,7 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "hourly": None,
     "watch_rules": None,
     "changes": None,
+    "exports": None,
     "timeline": "today",
     "briefing": "today",
     "connectors": None,
