@@ -8,6 +8,7 @@ from datetime import date, datetime
 import quick_add_text as qt
 from context_format import fmt_num, short
 from goal_history_service import compute_goal_progress_and_value
+from export_datasets import WORK_EXPORTS
 from models import Goal, WorkSession
 from module_contracts import (
     ChangeSource, activity_changes,
@@ -205,6 +206,7 @@ def timer_event_change(event, title):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=WORK_EXPORTS,  # MRK-241
     routers=(work_timer_router.router,),  # MRK-240: časovač směny
     changes=(ChangeSource("work", areas=frozenset({"work"}),
                           from_activity=activity_changes({"work_session": "/work?session={id}"}, "/work"),

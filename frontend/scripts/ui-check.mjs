@@ -3619,6 +3619,50 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28b) MRK-241 – Nastavení → Export dat: výběr modulu, období, stažení; Finance jen s PINem
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  await fetch(`${MOCK_API}/__mock/exports/reset`);
+  const { ctx, page, errors } = await open("/settings", { width, height: 900 });
+  const card = page.locator("[data-export-card]");
+  const select = card.locator("[data-export-module]");
+  await select.waitFor({ timeout: 4000 }).catch(() => undefined);
+  const options = await select.locator("option").allTextContents();
+  check(`export ${label}: moduly + Finance zvlášť (s PINem)`, options.length === 4 && options[3] === "Finance (s PINem)", options.join(" | "));
+  check(`export ${label}: bez PINu u běžného modulu`, (await card.locator("[data-export-pin]").count()) === 0);
+  await card.locator("[data-export-from]").fill("2027-02-01");
+  await card.locator("[data-export-to]").fill("2027-01-01");
+  check(`export ${label}: obrácené období = chyba a tlačítko vypnuté`,
+    (await card.getByText("Začátek období je po jeho konci.").count()) === 1 && (await card.locator("[data-export-download]").isDisabled()));
+  await card.locator("[data-export-from]").fill("");
+  await select.selectOption("school");
+  const dl = page.waitForEvent("download", { timeout: 5000 }).catch(() => null);
+  await card.locator("[data-export-download]").click();
+  const download = await dl;
+  check(`export ${label}: stažení se jménem ze serveru`, download?.suggestedFilename() === "standa-hub-school-20270110-090000.zip", download?.suggestedFilename());
+  check(`export ${label}: hláška s počtem záznamů`, await eventually(async () => (await card.locator("[data-export-done]").textContent())?.includes("12 záznamů"), 4000));
+  await select.selectOption("finance");
+  check(`export ${label}: Finance ukáže pole PIN`, (await card.locator("[data-export-pin]").count()) === 1);
+  await card.locator("[data-export-download]").click();
+  check(`export ${label}: Finance bez PINu nic neodešle`, (await card.locator("[data-export-error]").textContent()) === "Export Finance vyžaduje PIN.");
+  await card.locator("[data-export-pin]").fill("1111");
+  await card.locator("[data-export-download]").click();
+  check(`export ${label}: špatný PIN = chyba`, await eventually(async () => (await card.locator("[data-export-error]").textContent()) === "Nesprávný PIN.", 4000));
+  await card.locator("[data-export-pin]").fill("4821");
+  const dl2 = page.waitForEvent("download", { timeout: 5000 }).catch(() => null);
+  await card.locator("[data-export-download]").click();
+  check(`export ${label}: Finance po PINu stáhne`, (await dl2)?.suggestedFilename()?.startsWith("standa-hub-finance-") === true);
+  const calls = (await (await fetch(`${MOCK_API}/__mock/exports`)).json()).calls;
+  check(`export ${label}: Finance jen přes autorizovaný endpoint`,
+    calls.filter((c) => c.module === "finance").every((c) => c.authorized) && calls.filter((c) => c.module === "finance").length === 2,
+    JSON.stringify(calls));
+  check(`export ${label}: běžný export bez PINu`, calls.filter((c) => c.module === "school").every((c) => c.body.pin === undefined));
+  check(`export ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await card.locator("[data-export-pin]").fill("");
+  await card.screenshot({ path: `${OUT}export-${label}.png` });
+  check(`export ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 28a) MRK-184 – Jarvis → Osobnost: šest posuvníků, hotové profily, uložení, obnovení výchozích, budoucí sekce
 for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await fetch(`${MOCK}/__mock/personality/reset`);
@@ -3656,6 +3700,32 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check("osobnost desktop: Nastavení odkazuje na Nastavení Jarvise", (await link.count()) === 1);
   }
   check(`osobnost ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
+// 28a3) MRK-257 – zdroje v odpovědi Jarvise: klikatelné, stáří dat, výpočet vs. fakt, chybějící data, žádný cizí odkaz
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });
+  if (width > 500) {
+    await page.getByRole("complementary", { name: "Konverzace" }).getByRole("button", { name: "+ Nový chat" }).click();
+    await page.waitForTimeout(600);
+  }
+  await aiSend(page, "Kdy mám zápočet z fyziky?");
+  const box = page.locator("[data-answer-sources]").last();
+  check(`zdroje ${label}: pod odpovědí`, await eventually(() => box.isVisible(), 6000));
+  const links = box.getByRole("link");
+  check(`zdroje ${label}: 3 ověřené odkazy (cizí zahozen)`, (await links.count()) === 3, String(await links.count()));
+  const hrefs = await links.evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+  check(`zdroje ${label}: jen interní cesty`, hrefs.every((h) => /^\/(school|goals)\?/.test(h || "")), hrefs.join(","));
+  check(`zdroje ${label}: stáří a zastaralost`, (await box.innerText()).includes("aktualizováno 28. 12. 2026")
+    && (await box.locator("[data-source-stale]").count()) === 1 && (await box.innerText()).includes("možná zastaralé"));
+  check(`zdroje ${label}: výpočet odlišen`, (await box.innerText()).includes("Cíl · výpočet"));
+  check(`zdroje ${label}: chybějící data`, (await box.locator("[data-answer-missing]").innerText()).includes("připomínky"));
+  check(`zdroje ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await box.screenshot({ path: `${OUT}ai-sources-${label === "mobil" ? "mobile" : "desktop"}.png` });
+  await links.first().click();
+  check(`zdroje ${label}: odkaz otevře záznam`, await eventually(() => new URL(page.url()).pathname === "/school" && new URL(page.url()).searchParams.get("exam") === "1", 5000), page.url());
+  check(`zdroje ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
 
