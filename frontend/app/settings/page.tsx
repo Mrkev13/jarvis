@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import PushSettings from "@/components/PushSettings";
+import { DeliveryHistoryCard } from "@/components/DeliveryHistoryCard";
 import { DataExportCard } from "@/components/DataExportCard";
 import { ModuleSettings } from "@/components/modules/ModuleSettings";
 import { WatchRulesCard } from "@/components/WatchRulesCard";
@@ -78,6 +79,8 @@ export default function SettingsPage() {
               <li>Hotovo nebo Odložit 10 min jde rovnou z oznámení – appku nemusíš otevírat.</li>
             </ol>
           </Card>
+          {/* MRK-248: historie doručení podle zařízení */}
+          <DeliveryHistoryCard />
         </div>
         {/* MRK-250: přihlášené relace a spárované PC */}
         <SecuritySettings />

@@ -5,14 +5,14 @@ Googlu: deterministické ID události, skutečné iCalUID z Googlu, otisk obsahu
 `calendar_google_sync_state` (zapnuto, pozice ve frontě doménových událostí, poslední běh a úplné porovnání).
 Jen nové tabulky, nic existujícího se nemění; downgrade je zahodí.
 
-Revision ID: 0051_calendar_google_links
-Revises: 0050_personal_tasks
+Revision ID: 0054_calendar_google_links
+Revises: 0053_quizzes
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0051_calendar_google_links"
-down_revision = "0050_personal_tasks"
+revision = "0054_calendar_google_links"
+down_revision = "0053_quizzes"
 branch_labels = None
 depends_on = None
 
