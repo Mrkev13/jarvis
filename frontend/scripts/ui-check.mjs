@@ -3601,9 +3601,9 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   check(`historie doručení ${label}: zařízení a tři doručení`,
     (await card.locator("[data-delivery-device]").count()) === 1 && (await card.locator("[data-delivery-item]").count()) === 3);
   check(`historie doručení ${label}: fáze odlišené`,
-    (await card.locator('[data-delivery-stage="opened"]').getByText("Otevřeno na zařízení").count()) === 1
-    && (await card.locator('[data-delivery-stage="handed"]').getByText("Předáno push službě").count()) >= 1
-    && (await card.locator('[data-delivery-stage="failed"]').getByText("Nedoručeno").count()) === 1);
+    (await card.locator('[data-delivery-stage="opened"]').getByText("Otevřeno na zařízení", { exact: true }).count()) === 1
+    && (await card.locator('[data-delivery-stage="handed"]').getByText("Předáno push službě", { exact: true }).count()) >= 1
+    && (await card.locator('[data-delivery-stage="failed"]').getByText("Nedoručeno", { exact: true }).count()) === 1);
   check(`historie doručení ${label}: přečteno v aplikaci zvlášť`,
     (await card.locator('[data-delivery-stage="opened"] [data-delivery-read]').textContent())?.includes("ano") === true);
   const retry = card.locator('[data-delivery-stage="handed"] [data-delivery-attempts]');
