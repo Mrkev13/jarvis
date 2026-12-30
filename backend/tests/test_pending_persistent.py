@@ -70,11 +70,11 @@ class FSMTransitionTestCase(unittest.TestCase):
         Base.metadata.create_all(bind=self.engine)
         Session = sessionmaker(bind=self.engine, autocommit=False, autoflush=False)
         self.db = Session()
-        from ai import _finalize_pending_status, _confirm_pending_action_atomically, reject_pending, _check_pending_expired
+        from ai import _finalize_pending_status, _confirm_pending_action_atomically, reject_pending, check_pending_expired
         self._finalize = _finalize_pending_status
         self._atomic_confirm = _confirm_pending_action_atomically
         self._reject = reject_pending
-        self._check_expired = _check_pending_expired
+        self._check_expired = check_pending_expired
 
     def tearDown(self):
         self.db.close()
@@ -175,8 +175,8 @@ class RecoveryExpiredTestCase(unittest.TestCase):
         Base.metadata.create_all(bind=self.engine)
         Session = sessionmaker(bind=self.engine, autocommit=False, autoflush=False)
         self.db = Session()
-        from ai import _check_pending_expired
-        self._check_expired = _check_pending_expired
+        from ai import check_pending_expired
+        self._check_expired = check_pending_expired
 
     def tearDown(self):
         self.db.close()

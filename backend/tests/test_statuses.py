@@ -33,6 +33,11 @@ class CanonicalStatusesTestCase(unittest.TestCase):
         self.assertFalse(statuses.is_exam_open("passed"))
         self.assertTrue(statuses.is_goal_inactive("Paused"))
         self.assertFalse(statuses.is_goal_inactive("active"))
+        # MRK-221: WoT grind
+        self.assertTrue(statuses.is_grind_closed(" Done "))
+        self.assertTrue(statuses.is_grind_closed("cancelled"))
+        self.assertFalse(statuses.is_grind_closed("paused"))
+        self.assertFalse(statuses.is_grind_closed(None))
 
     def test_modules_share_the_canonical_sets(self):
         self.assertIs(read_queries.ASSIGNMENT_DONE_STATUSES, statuses.ASSIGNMENT_DONE_STATUSES)
@@ -78,3 +83,19 @@ class AutomaticGoalStatusTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IntegrationsUseCanonicalStatusesTestCase(unittest.TestCase):
+    """MRK-221: dashboard karty Finance / Práce a WoT berou stavy ze statuses.py, ne z vlastních literálů."""
+
+    def test_no_local_status_literals_left(self):
+        import inspect
+
+        import finance_integrations
+        import work_integrations
+        import wot_integrations
+        for module in (finance_integrations, work_integrations):
+            self.assertNotIn('("completed", "cancelled", "paused")', inspect.getsource(module))
+            self.assertIs(module.is_goal_inactive, statuses.is_goal_inactive)
+        self.assertNotIn('("completed", "done", "cancelled")', inspect.getsource(wot_integrations))
+        self.assertIs(wot_integrations.is_grind_closed, statuses.is_grind_closed)

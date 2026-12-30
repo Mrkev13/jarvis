@@ -2,16 +2,7 @@
   "_about": "MRK-219: současný architektonický dluh. Smí jen klesat – viz scripts/arch_check.py.",
   "rules": {
     "naive-time": {},
-    "private-import": {
-      "backend/change_feed.py": 2,
-      "backend/main.py": 2,
-      "backend/modules/calendar/timetable.py": 1,
-      "backend/modules/school/zip_import.py": 4,
-      "backend/offsite_restic.py": 4,
-      "backend/reminder_actions.py": 2,
-      "backend/scripts/check_moodle_ics_categories.py": 1,
-      "backend/wot_replay_service.py": 2
-    },
+    "private-import": {},
     "http-in-service": {
       "backend/ai.py": 7,
       "backend/upload_limits.py": 1

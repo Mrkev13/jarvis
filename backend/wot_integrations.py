@@ -19,6 +19,7 @@ import wot_stats_service
 import wot_weekly_report
 from text_utils import format_date_cz, format_num_cz, join_parts
 from time_utils import to_local
+from statuses import GRIND_ACTIVE, is_grind_closed, norm
 
 ROW_LIMIT = 500
 _PRIORITY = {"high": "vysoká priorita", "medium": "", "low": ""}
@@ -50,15 +51,14 @@ def get_wot_quick_status(db, limit: int = 2):
     status_rank = {"active": 0, "in_progress": 1, "paused": 2}
     active_grinds = []
     for g in grinds:
-        s = (g.status or "").lower()
-        if s in ("completed", "done", "cancelled"):
+        if is_grind_closed(g.status):  # MRK-221: kanonické stavy (statuses.py)
             continue
         active_grinds.append({
             "id": g.id,
             "tank": g.tank,
             "xp_remaining": float(g.xp_remaining or 0.0),
             "priority": g.priority or "medium",
-            "status": g.status or "active",
+            "status": g.status or GRIND_ACTIVE,
         })
     active_grinds.sort(key=lambda g: (
         pr_rank.get((g["priority"] or "").lower(), 3),
@@ -80,7 +80,7 @@ def get_wot_quick_status(db, limit: int = 2):
 def context_wot(req: ContextRequest) -> list[str]:
     db = req.db
     resources = ", ".join(f"{r.resource} {fmt_num(float(r.amount or 0))}" for r in db.query(WotResource).all())
-    grinds = [g for g in db.query(WotGrind).all() if (g.status or "").lower() == "active"]
+    grinds = [g for g in db.query(WotGrind).all() if norm(g.status) == GRIND_ACTIVE]
     grinds.sort(key=lambda g: PRIORITY_RANK.get((g.priority or "").lower(), 3))
     grind_items = [f"{short(g.tank, 25)} {fmt_num(float(g.xp_remaining or 0))} XP ({g.priority})" for g in grinds[:MAX_ITEMS]]
     return [f"WoT zdroje: {resources or 'žádné'}", f"WoT aktivní grindy: {list_or_none(grind_items, len(grinds))}",

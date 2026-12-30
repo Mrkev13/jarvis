@@ -149,7 +149,7 @@ def _store_pending_action(db, tool: str, arguments: dict, *, ttl_minutes: int = 
     return str(pa.id)
 
 
-def _get_pending_action(db, pending_id: str) -> dict | None:
+def get_pending_action(db, pending_id: str) -> dict | None:
     try:
         pid = int(pending_id)
     except (ValueError, TypeError):
@@ -171,7 +171,7 @@ def _get_pending_action(db, pending_id: str) -> dict | None:
     }
 
 
-def _check_pending_expired(db) -> int:
+def check_pending_expired(db) -> int:
     now = utc_now()
     stmt = (
         _sql_update(PendingAction)
@@ -262,7 +262,7 @@ def propose_undo_action(action_id: str) -> dict:
     """Tlačítko „Vrátit" v UI: z provedené akce udělá undo pending akci (stejné potvrzení jako ostatní)."""
     db = SessionLocal()
     try:
-        _check_pending_expired(db)
+        check_pending_expired(db)
         try:
             plan = TOOLS_BY_NAME["undo_change"].resolver(db, action_id=action_id)
         except MutationRefused as refused:
@@ -274,7 +274,7 @@ def propose_undo_action(action_id: str) -> dict:
         if origin in MANUAL_SOURCES:
             stored[PENDING_SOURCE_KEY] = origin
         pending_id = _store_pending_action(db, "undo_change", stored, ttl_minutes=30)
-        info = _get_pending_action(db, pending_id)
+        info = get_pending_action(db, pending_id)
         return {
             "ok": True,
             "pending_action": {
@@ -354,7 +354,7 @@ def prepare_write_action(db, fn_name: str, arguments: dict, *, source: str | Non
     if source:
         stored_arguments = {**stored_arguments, PENDING_SOURCE_KEY: source}
     action_id = _store_pending_action(db, fn_name, stored_arguments, ttl_minutes=30)
-    pending_info = _get_pending_action(db, action_id)
+    pending_info = get_pending_action(db, action_id)
     expires_at_iso = (
         pending_info["expires_at"].isoformat() if pending_info and pending_info.get("expires_at") else None
     )
@@ -743,7 +743,7 @@ def ask_ai(messages):
     request_failed = False  # MRK-85: metrika požadavku
     trace = AnswerTrace()  # MRK-168: souhrn rozhodnutí k odpovědi (jen názvy, žádná data)
     try:
-        _check_pending_expired(db)
+        check_pending_expired(db)
 
         now = now_local()
         date_block = current_date_block(now)
@@ -888,7 +888,7 @@ def ask_ai(messages):
         raise
     finally:
         # MRK-85: nejdřív uvolnit transakci chatu (close = rollback necommitnutého, např. UPDATE bez commitu
-        # v _check_pending_expired) – jinak drží zámek SQLite a oddělený zápis metriky níž by čekal/selhal.
+        # v check_pending_expired) – jinak drží zámek SQLite a oddělený zápis metriky níž by čekal/selhal.
         db.close()
         log_request_summary(
             call_log, tool_rounds, _elapsed_ms(request_started),
@@ -910,7 +910,7 @@ def execute_confirm_action(action_id: str):
     """Actually execute a previously-confirmed WRITE tool call using its stored action_id."""
     db = SessionLocal()
     try:
-        _check_pending_expired(db)
+        check_pending_expired(db)
 
         try:
             stored = _confirm_pending_action_atomically(db, action_id)

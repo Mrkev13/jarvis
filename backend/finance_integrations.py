@@ -27,6 +27,7 @@ from modules.finance.models import FinanceAccount, FinanceCategory
 from modules.finance.service import active_transactions, totals_minor
 from text_utils import clip, finance_category_label_cz, fold_text, format_czk_cz, format_date_cz, format_num_cz, join_parts
 from time_utils import to_local, today_local
+from statuses import is_goal_inactive
 
 SEARCH_LIMIT = 50  # MRK-66: v SQL, nejnovější první – ne 500 řádků do Pythonu
 SEARCH_TOKENS = 6
@@ -92,8 +93,7 @@ def get_finance_with_goal(db, today: date | None = None):
     active_goal = None
     balance = income - expenses
     for g in goal_row:
-        s = (g.status or "").lower()
-        if s in ("completed", "cancelled", "paused"):
+        if is_goal_inactive(g.status):  # MRK-221: kanonické stavy (statuses.py)
             continue
         progress, current_value = compute_goal_progress_and_value(db, g, today=today)
         active_goal = {

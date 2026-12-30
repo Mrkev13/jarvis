@@ -373,7 +373,7 @@ _ACTION_TITLES = {
 
 # ===== 1) návrh: vyhledání cíle a sestavení plánu =====
 
-def _snapshot(entity: EntityDef, obj) -> dict:
+def entity_snapshot(entity: EntityDef, obj) -> dict:
     return {attr: _plain(getattr(obj, attr, None)) for attr in entity.snapshot_attrs}
 
 
@@ -407,7 +407,7 @@ def _candidate(entity: EntityDef, obj) -> dict:
     return {"id": obj.id, "label": entity.describe(obj)}
 
 
-def _find_targets(db: Session, entity: EntityDef, action: str, target: dict) -> list:
+def find_targets(db: Session, entity: EntityDef, action: str, target: dict) -> list:
     if not isinstance(target, dict):
         raise MutationRefused("invalid_target", "target musí být objekt s popisem záznamu")
     words = [w for w in fold_text(str(target.get("text") or "")).split() if len(w) >= 2]
@@ -562,7 +562,7 @@ def resolve_mutation(db: Session, entity: str, action: str, target: dict, change
         # „Označ jako hotové" posílá model často jako update {status: done} – je to přesně dokončení
         # (stejná DB změna), takže platí jeho pravidla: dávka, přeskočení už hotových, náhled „Dokončit".
         action = ACTION_COMPLETE
-    objs = _find_targets(db, ent, action, target or {})
+    objs = find_targets(db, ent, action, target or {})
 
     items = []
     for obj in objs:
@@ -588,7 +588,7 @@ def resolve_mutation(db: Session, entity: str, action: str, target: dict, change
         "version": 1,
         "entity": ent.name,
         "action": action,
-        "targets": [{"id": o.id, "snapshot": _snapshot(ent, o)} for o, _ in items],
+        "targets": [{"id": o.id, "snapshot": entity_snapshot(ent, o)} for o, _ in items],
         "changes": {k: _plain(v) for k, v in parsed.items()},
         "preview": preview,
     }
@@ -652,7 +652,7 @@ def _apply_one(db: Session, ent: EntityDef, action: str, obj, changes: dict, use
         except memory_service.MemoryError as exc:
             raise StaleTarget(str(exc)) from None
         db.flush()
-        return {"new_id": new.id, "new_snapshot": _snapshot(ent, new)}
+        return {"new_id": new.id, "new_snapshot": entity_snapshot(ent, new)}
 
     if action == ACTION_DELETE:
         delta = {attr: {"old": _plain(getattr(obj, attr, None)), "new": None} for attr in ent.snapshot_attrs}
@@ -710,7 +710,7 @@ def apply_mutation_plan(plan: dict, user_context: str = "manual") -> dict:
             obj = db.get(ent.model, int(t["id"]))
             if obj is None:
                 raise StaleTarget(f"{ent.label} (id {t['id']}) mezitím zmizel – nic jsem nezměnil.")
-            if _snapshot(ent, obj) != t.get("snapshot"):
+            if entity_snapshot(ent, obj) != t.get("snapshot"):
                 raise StaleTarget(f"{ent.label} (id {t['id']}) se od návrhu změnil – nic jsem nezměnil.")
             objs.append(obj)
         undo_items = []
@@ -720,7 +720,7 @@ def apply_mutation_plan(plan: dict, user_context: str = "manual") -> dict:
             item = {"id": int(t["id"]), "label": label, "before": t.get("snapshot"), **effects}
             if action != ACTION_DELETE or ent.name == "memory":
                 db.flush()
-                item["after"] = _snapshot(ent, obj)
+                item["after"] = entity_snapshot(ent, obj)
             undo_items.append(item)
         undo = build_undo_record(plan, ent, action, undo_items)
         db.commit()
@@ -834,7 +834,7 @@ def _undo_item(db: Session, ent: EntityDef, action: str, item: dict, *, apply: b
 
     if obj is None:
         raise StaleTarget(f"{ent.label} (id {item['id']}) mezitím zmizel – nic jsem nevrátil.")
-    if _snapshot(ent, obj) != item.get("after"):
+    if entity_snapshot(ent, obj) != item.get("after"):
         raise StaleTarget(f"{ent.label} (id {item['id']}) se od změny upravil – nic jsem nevrátil.")
     # Jen starší záznamy (před MRK-60 úprava práce měnila navázaný příjem); nové plány linked_income nemají.
     linked = item.get("linked_income")
@@ -872,10 +872,10 @@ def _undo_supersede(db: Session, ent: EntityDef, old, item: dict, *, apply: bool
     mezitím nenahradilo)."""
     if old is None:
         raise StaleTarget(f"{ent.label} (id {item['id']}) mezitím zmizel – nic jsem nevrátil.")
-    if _snapshot(ent, old) != item.get("after"):
+    if entity_snapshot(ent, old) != item.get("after"):
         raise StaleTarget(f"{ent.label} (id {item['id']}) se od nahrazení upravil – nic jsem nevrátil.")
     new = db.get(Memory, int(item.get("new_id") or 0))
-    if new is None or new.supersedes_id != old.id or _snapshot(ent, new) != item.get("new_snapshot"):
+    if new is None or new.supersedes_id != old.id or entity_snapshot(ent, new) != item.get("new_snapshot"):
         raise StaleTarget("Nová vzpomínka se od nahrazení změnila nebo zmizela – nic jsem nevrátil.")
     if db.query(Memory.id).filter(Memory.supersedes_id == new.id).first() is not None:
         raise StaleTarget("Novou vzpomínku už nahradila další – nic jsem nevrátil.")

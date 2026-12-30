@@ -60,7 +60,7 @@ def _text(component, name, maximum, *, required=False):
 MAX_COURSE_REF = 100
 
 
-def _course_ref(component):
+def parse_course_ref(component):
     """MRK-76: Moodle exports the course short name as CATEGORIES. Exactly one distinct value → that value; none,
     several or an oversized one → None (no guessing). Never fails the event."""
     try:
@@ -183,7 +183,7 @@ def _event(component, default_timezone):
                        starts_at, ends_at, all_day, starts_on, ends_on, event_timezone,
                        'cancelled' if cancelled else 'active', rrule.to_ical().decode('ascii') if rrule else None,
                        json.dumps(recurrence_metadata, sort_keys=True) if recurrence_metadata else None,
-                       sequence, updated, _course_ref(component))
+                       sequence, updated, parse_course_ref(component))
 
 
 def parse_ics(data: bytes, default_timezone: str = 'Europe/Prague') -> ParseResult:
