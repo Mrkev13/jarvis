@@ -56,7 +56,7 @@ Podrobnosti a klasifikace: `docs/architecture-audit.md` (L1–L12, R1–R10). Kr
 - **L8** kopírované in-memory DB setupy v 33 testech → helper pro nové testy.
 - **L9** `datetime.utcnow()` (deprecated v Pythonu 3.12) → `time_utils.utc_now()` jedním mechanickým krokem.
 - ~~**L10** nepoužívané endpointy `GET /ai/confirm/{id}` a `POST /ai/execute`~~ – smazané v MRK-222.
-- **L12** sjednotit default `DATABASE_URL` (database.py nemá žádný, backup/alembic mají sqlite).
+- ~~**L12** sjednotit default `DATABASE_URL`~~ – hotovo v MRK-223 (`env_config.database_url()`; aplikace bez ní nenastartuje).
 - ~~**L13** zbývající privátní importy mezi moduly~~ – hotovo v MRK-221 (veřejná jména, hlídá `scripts/arch_check.py`).
 - **L14** natvrdo zapsané stavy v `main.py`: cíle `("completed", "cancelled", "paused")` (2×, duplikát
   `GOAL_INACTIVE_STATUSES`) a WoT grind `("completed", "done", "cancelled")` → `statuses.py`.

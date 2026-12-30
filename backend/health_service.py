@@ -1,5 +1,4 @@
 """Bounded read-only operational health; public output contains no errors or paths."""
-import os
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -10,7 +9,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.pool import NullPool
 
-from env_config import env_bool
+from env_config import env_bool, process_env
 from models import BackupLog
 from monitoring_service import BACKUP_MAX_AGE_SECONDS, backup_state, version_metadata
 
@@ -97,7 +96,7 @@ def collect_health(engine, scheduler, *, backup_enabled=False, now=None, version
 @lru_cache(maxsize=1)
 def runtime_version():
     # Validate build-supplied metadata using MRK-26's allowlist, then freeze for this process.
-    return version_metadata(os.environ)
+    return version_metadata(process_env())
 
 
 @lru_cache(maxsize=1)

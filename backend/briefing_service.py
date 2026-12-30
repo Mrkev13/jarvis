@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from datetime import date, datetime, time as dtime, timedelta
@@ -28,7 +27,7 @@ from structured_llm import (
     request_params as _structured_params,
 )
 from time_utils import local_day_bounds_utc, to_local, utc_now
-from env_config import env_bool
+from env_config import env_bool, env_str
 
 logger = logging.getLogger("standa_hub.briefing")
 if not logger.handlers:
@@ -124,7 +123,7 @@ def briefing_enabled() -> bool:
 
 
 def briefing_time() -> dtime:
-    raw = os.environ.get("DAILY_BRIEFING_TIME", "07:00").strip()
+    raw = env_str("DAILY_BRIEFING_TIME", "07:00")
     m = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", raw)
     return dtime(int(m.group(1)), int(m.group(2))) if m else dtime(7, 0)
 

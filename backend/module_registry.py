@@ -34,7 +34,6 @@ Frontend stav čte za běhu z GET /modules (žádné build-time flagy).
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass
@@ -54,7 +53,7 @@ from modules.wow import integrations as wow_integrations
 from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from core_integrations import CORE_INTEGRATIONS
-from env_config import parse_flag
+from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
 
 log = logging.getLogger(__name__)
@@ -214,7 +213,7 @@ def env_override(module: ModuleDef, env: Mapping[str, str | None]) -> bool | Non
 def resolve_states(modules: Iterable[ModuleDef] = MODULES, env: Mapping[str, str | None] | None = None,
                    overrides: Mapping[str, bool] | None = None) -> dict[str, ModuleState]:
     """Kanonický resolver A2: prostředí > databáze > manifest. `env`/`overrides` = testy; jinak proces a DB."""
-    env = os.environ if env is None else env
+    env = process_env() if env is None else env
     overrides = db_overrides() if overrides is None else overrides
     out: dict[str, ModuleState] = {}
     for m in modules:

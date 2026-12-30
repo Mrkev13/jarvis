@@ -15,6 +15,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from env_config import media_dir as env_media_dir
+
 FOLDER = 'study-materials'
 STORED_NAME_RE = re.compile(r'^[0-9a-f]{64}\.(pdf|pptx|docx|txt)$')
 CONTENT_TYPES = {
@@ -32,7 +34,7 @@ class StorageError(ValueError):
 
 
 def media_dir() -> Path:
-    return Path(os.environ.get('MEDIA_DIR', './media'))
+    return Path(env_media_dir())
 
 
 def _folder() -> Path:
