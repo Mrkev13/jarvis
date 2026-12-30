@@ -37,6 +37,7 @@ from mutation_service import (
 from modules.computer.ai_actions import (
     execute_computer_command, propose_manage_computer,
 )
+from modules.tasks.ai_actions import execute_add_task, execute_manage_task, propose_add_task, propose_manage_task
 from reminder_actions import (
     execute_add_reminder,
     execute_manage_reminder,
@@ -63,6 +64,7 @@ AREA_NOTIFICATIONS, AREA_WOT, AREA_MFF = "notifications", "wot", "mff"
 AREA_MEMORY, AREA_ACTIVITY = "memory", "activity"
 AREA_REMINDERS = "reminders"
 AREA_COMPUTER = "computer"  # MRK-157: Jarvis na PC (modules/computer)
+AREA_TASKS = "tasks"  # MRK-233: osobní úkoly (modules/tasks)
 AREA_SCHOOL_MATERIALS = "school_materials"  # MRK-44: context area of the School module (study materials)
 
 
@@ -104,6 +106,7 @@ _NUM = {"type": "number"}
 _BOOL = {"type": "boolean"}
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
 _PRIORITY = {"type": "string", "enum": ["high", "medium", "low"]}
+_TASK_PRIORITY = {"type": "string", "enum": ["low", "normal", "high"]}
 _MEMORY_CATEGORY = {"type": "string", "enum": ["preference", "decision", "context", "routine", "constraint", "plan"]}
 _MEMORY_AREA = {"type": "string", "description": "general, wot, finance, school, work, mff, personal, fitness, hobby, travel"}
 # Filtrované read tooly (read_queries.py): výsledek {items,total,returned,truncated}; default 20 položek.
@@ -517,6 +520,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ["action"],
         func=execute_computer_command, resolver=propose_manage_computer, areas=[AREA_COMPUTER],
     ),
+    # MRK-233: osobní úkoly (ne školní) – návrh → potvrzení; id úkolů nese CURRENT STATE sekce modulu
+    _write("add_task", "Prepare a personal to-do, not school (user confirms).",
+           {"title": _STR, "due_on": _DATE, "priority": _TASK_PRIORITY, "note": _STR, "estimate_minutes": _INT,
+            "remind_at_local": _STR}, ["title"], func=execute_add_task, resolver=propose_add_task, areas=[AREA_TASKS]),
+    _write("manage_task", "Prepare a change of a personal to-do (user confirms).",
+           {"action": {"type": "string", "enum": ["update", "complete", "reopen", "archive", "restore", "set_reminder"]},
+            "target": {"type": "object", "properties": {"id": _INT, "text": _STR}, "additionalProperties": False},
+            "title": _STR, "due_on": _DATE, "clear_due": _BOOL, "priority": _TASK_PRIORITY, "note": _STR,
+            "estimate_minutes": _INT, "remind_at_local": _STR}, ["action", "target"], func=execute_manage_task,
+           resolver=propose_manage_task, write_intent="mutate", areas=[AREA_TASKS]),
     _write(
         "undo_change",
         "Prepare undoing a recently confirmed edit/delete/completion from stored data (user confirms).",

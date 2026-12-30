@@ -145,7 +145,7 @@ class RouteSelectionTestCase(unittest.TestCase):
         self.assertEqual(_names(route) & WRITE_NAMES, CREATE_NAMES)
         mutate = route_tools(["smaž to"])
         self.assertEqual(mutate.reason, REASON_WRITE_UNKNOWN)
-        self.assertEqual(_names(mutate) & WRITE_NAMES, {"modify_records", "manage_reminder"})
+        self.assertEqual(_names(mutate) & WRITE_NAMES, {"modify_records", "manage_reminder", "manage_task"})
 
     def test_supersede_wording_routes_to_modify_records(self):
         # MRK-111: „X nahrazuje Y“ = nahrazení vzpomínky přes modify_records (supersede), ne nová vzpomínka navíc
@@ -184,8 +184,18 @@ class RouteSelectionTestCase(unittest.TestCase):
         ):
             with self.subTest(msg):
                 route = route_tools([msg])
-                self.assertEqual(_names(route) & WRITE_NAMES, {"modify_records"})
+                # MRK-233: samotné „úkol" je víceznačné (Škola i osobní úkoly) → model dostane i manage_task
+                expected = {"modify_records", "manage_task"} if "kol" in msg else {"modify_records"}
+                self.assertEqual(_names(route) & WRITE_NAMES, expected)
                 self.assertIn(area_tool, route.names)
+
+    def test_personal_task_routing(self):
+        # MRK-233: osobní úkol – vytvoření jen add_task (ne školní úkol), úprava manage_task
+        names = _names(route_tools(["přidej osobní úkol vyřídit pojištění do pátku"]))
+        self.assertIn("add_task", names)
+        self.assertNotIn("manage_task", names)
+        self.assertIn("manage_task", _names(route_tools(["označ osobní úkol pojištění jako hotový"])))
+        self.assertNotIn("add_task", _names(route_tools(["kolik hodin jsem dnes pracoval?"])))
 
     def test_mutation_tool_not_exposed_for_questions_or_creates(self):
         for msg in ("mám hotové všechny úkoly?", "kolik jsem utratil za oběd?", "přidej výdaj 300 Kč za oběd",

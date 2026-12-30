@@ -114,6 +114,8 @@ AI_TOOL_LABELS_CZ = {
     "add_reminder": "Přidána připomínka",
     "manage_reminder": "Upravená připomínka",
     "manage_computer": "Příkaz pro počítač",
+    "add_task": "Přidán osobní úkol",
+    "manage_task": "Upravený osobní úkol",
     "undo_change": "Vrácená změna",
 }
 

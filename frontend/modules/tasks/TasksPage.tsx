@@ -1,0 +1,247 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Button,
+  Card,
+  CardHeader,
+  ConfirmDialog,
+  ContentContainer,
+  EmptyState,
+  EntityList,
+  EntityRow,
+  ErrorState,
+  FormField,
+  fieldClass,
+  HudLabel,
+  LoadingState,
+  PageHeader,
+  StatusBadge,
+  Tabs,
+} from "@/components/ui";
+import { useApiResource } from "@/hooks/useApiResource";
+import { apiJson, errorMessage, jsonBody } from "@/lib/api";
+import { staggerStyle } from "@/lib/motion";
+import {
+  emptyTaskForm,
+  emptyText,
+  PRIORITY_OPTIONS,
+  taskBody,
+  taskForm,
+  taskMeta,
+  VIEW_OPTIONS,
+  type Task,
+  type TaskForm,
+  type TasksPayload,
+  type TaskView,
+} from "./lib";
+
+/**
+ * Osobní úkoly (MRK-233): obecný seznam mimo školu – název, termín, priorita, poznámka, odhad, volitelný cíl
+ * a připomínka. Pohledy Dnes / Nadcházející / Hotovo / Archiv. Nic se nemaže – archivace jde vrátit.
+ * Úkol s termínem se ukáže i v Dnes (s připomínkou jen jednou – jako připomínka).
+ */
+export default function TasksPage() {
+  const [view, setView] = useState<TaskView>("today");
+  const res = useApiResource<TasksPayload>(`/tasks?view=${view}`);
+  const goals = useApiResource<{ goals: { id: number; title: string }[] }>("/tasks/goals");
+  const [form, setForm] = useState<TaskForm>(() => emptyTaskForm());
+  const [editing, setEditing] = useState<Task | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Task | null>(null);
+
+  async function act(t: Task, action: "complete" | "reopen" | "archive" | "restore") {
+    setBusyId(t.id);
+    setActionError(null);
+    try {
+      await apiJson(`/tasks/${t.id}/${action}`, jsonBody("POST", { expected_updated_at: t.version }));
+      await res.reload();
+    } catch (err) {
+      setActionError(errorMessage(err, "Akce se nepovedla."));
+      await res.reload();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startEdit(t: Task) {
+    setEditing(t);
+    setForm(taskForm(t));
+  }
+
+  function cancelEdit() {
+    setEditing(null);
+    setForm(emptyTaskForm());
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    let body: Record<string, unknown>;
+    try {
+      body = taskBody(form, editing?.version);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    setSaving(true);
+    setActionError(null);
+    try {
+      await apiJson(editing ? `/tasks/${editing.id}` : "/tasks", jsonBody(editing ? "PUT" : "POST", body));
+      cancelEdit();
+      await res.reload();
+    } catch (err) {
+      setActionError(errorMessage(err, "Uložení se nepovedlo."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function renderTask(t: Task, idx: number) {
+    const busy = busyId === t.id;
+    const done = t.status === "done";
+    return (
+      <EntityRow
+        key={t.id}
+        searchTarget={`task-${t.id}`}
+        style={staggerStyle(idx)}
+        className="motion-card"
+        tone={t.overdue ? "danger" : t.due_label === "dnes" && !done ? "warning" : "neutral"}
+        muted={done || t.archived}
+        busy={busy}
+        title={<span data-testid="task-title">{t.title}</span>}
+        badges={
+          <>
+            {t.overdue ? <StatusBadge tone="danger" dot>po termínu</StatusBadge> : null}
+            {t.priority === "high" ? <StatusBadge tone="warning">vysoká priorita</StatusBadge> : null}
+            {t.priority === "low" ? <StatusBadge tone="neutral">nízká priorita</StatusBadge> : null}
+            {done ? <StatusBadge tone="success" dot>hotovo</StatusBadge> : null}
+          </>
+        }
+        meta={<span data-testid="task-meta">{taskMeta(t)}{t.note ? ` · ${t.note}` : ""}</span>}
+        actions={
+          t.archived ? (
+            <Button size="sm" variant="ghost" disabled={busy} aria-label={`Obnovit úkol: ${t.title}`} onClick={() => void act(t, "restore")}>
+              Obnovit
+            </Button>
+          ) : (
+            <>
+              {done ? (
+                <Button size="sm" variant="ghost" busy={busy} busyLabel="Ukládám…" aria-label={`Znovu otevřít: ${t.title}`} onClick={() => void act(t, "reopen")}>
+                  Znovu otevřít
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" busy={busy} busyLabel="Ukládám…" aria-label={`Hotovo: ${t.title}`} onClick={() => void act(t, "complete")}>
+                  <span aria-hidden="true">✓</span> Hotovo
+                </Button>
+              )}
+              {!done ? (
+                <Button size="sm" variant="ghost" disabled={busy} aria-label={`Upravit úkol: ${t.title}`} onClick={() => startEdit(t)}>
+                  Upravit
+                </Button>
+              ) : null}
+              <Button size="sm" variant="ghost" disabled={busy} aria-label={`Archivovat úkol: ${t.title}`} onClick={() => setArchiveTarget(t)}>
+                Archivovat
+              </Button>
+            </>
+          )
+        }
+      />
+    );
+  }
+
+  const data = res.data;
+  const tabs = VIEW_OPTIONS.map((v) => ({ value: v.value, label: v.label, count: data?.counts[v.value] }));
+
+  return (
+    <ContentContainer>
+      <PageHeader
+        eyebrow={<HudLabel>Modul · úkoly</HudLabel>}
+        title="Úkoly"
+        subtitle="Osobní věci k vyřízení mimo školu. Co má termín, uvidíš i v Dnes."
+      />
+
+      {actionError ? <ErrorState message={actionError} /> : null}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <div className="min-w-0 space-y-4">
+          <Tabs id="tasks-view" label="Pohled na úkoly" items={tabs} value={view} onChange={setView} className="max-w-full flex-wrap" />
+          <div role="tabpanel" id="tasks-view-panel" aria-labelledby={`tasks-view-${view}`}>
+            {res.loading && !data ? (
+              <LoadingState lines={4} label="Načítám úkoly…" />
+            ) : res.status === "error" || !data ? (
+              <ErrorState message={res.error} onRetry={() => void res.reload()} />
+            ) : data.tasks.length ? (
+              <EntityList label={`Úkoly – ${VIEW_OPTIONS.find((v) => v.value === view)?.label}`}>{data.tasks.map(renderTask)}</EntityList>
+            ) : (
+              <EmptyState compact>{emptyText(view)}</EmptyState>
+            )}
+          </div>
+        </div>
+
+        <Card as="section" aria-labelledby="task-form">
+          <CardHeader as="h2" title={<span id="task-form">{editing ? "Upravit úkol" : "Nový úkol"}</span>} />
+          <form onSubmit={(e) => void submit(e)} className="space-y-3">
+            <FormField label="Název">
+              {(p) => <input {...p} value={form.title} maxLength={200} placeholder="Zavolat pojišťovně, koupit lístky…" onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} className={fieldClass} />}
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Termín" hint="Nepovinné">
+                {(p) => <input {...p} type="date" value={form.dueOn} onChange={(e) => setForm((f) => ({ ...f, dueOn: e.target.value }))} className={fieldClass} />}
+              </FormField>
+              <FormField label="Priorita">
+                {(p) => (
+                  <select {...p} value={form.priority} onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value as TaskForm["priority"] }))} className={fieldClass}>
+                    {PRIORITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                )}
+              </FormField>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Odhad (min)" hint="Nepovinné">
+                {(p) => <input {...p} inputMode="numeric" value={form.estimate} placeholder="30" onChange={(e) => setForm((f) => ({ ...f, estimate: e.target.value }))} className={fieldClass} />}
+              </FormField>
+              <FormField label="Cíl" hint="Nepovinné">
+                {(p) => (
+                  <select {...p} value={form.goalId} onChange={(e) => setForm((f) => ({ ...f, goalId: e.target.value }))} className={fieldClass}>
+                    <option value="">Bez cíle</option>
+                    {(goals.data?.goals ?? []).map((g) => <option key={g.id} value={String(g.id)}>{g.title}</option>)}
+                  </select>
+                )}
+              </FormField>
+            </div>
+            {!editing ? (
+              <FormField label="Připomenout" hint="Nepovinné – připomínka se splní spolu s úkolem">
+                {(p) => <input {...p} type="datetime-local" value={form.remindAt} onChange={(e) => setForm((f) => ({ ...f, remindAt: e.target.value }))} className={fieldClass} />}
+              </FormField>
+            ) : null}
+            <FormField label="Poznámka" hint="Nepovinné">
+              {(p) => <textarea {...p} rows={2} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} className={fieldClass} />}
+            </FormField>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" busy={saving} busyLabel="Ukládám…" className="flex-1">
+                {editing ? "Uložit změny" : "Přidat úkol"}
+              </Button>
+              {editing ? <Button variant="ghost" onClick={cancelEdit}>Zrušit</Button> : null}
+            </div>
+          </form>
+        </Card>
+      </div>
+
+      <ConfirmDialog
+        open={archiveTarget !== null}
+        title="Archivovat úkol?"
+        message={archiveTarget ? `${archiveTarget.title} zmizí ze seznamu i z Dnes a jeho připomínka se zruší. Nic se nemaže a jde to obnovit.` : undefined}
+        confirmLabel="Archivovat"
+        cancelLabel="Ponechat"
+        busyLabel="Archivuji…"
+        onConfirm={async () => {
+          if (archiveTarget) await act(archiveTarget, "archive");
+          setArchiveTarget(null);
+        }}
+        onCancel={() => setArchiveTarget(null)}
+      />
+    </ContentContainer>
+  );
+}

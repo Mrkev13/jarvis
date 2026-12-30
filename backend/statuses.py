@@ -54,3 +54,9 @@ MEMORY_SETTABLE_STATUSES = ("considered", "confirmed", "cancelled")
 MEMORY_INVALID_STATUSES = ("cancelled", "superseded")
 # MRK-111: odkud vzpomínka je (Memory.source); NULL = vznikla před MRK-111 (neznámý zdroj)
 MEMORY_SOURCES = ("chat", "manual", "import")
+# MRK-233: osobní úkol (PersonalTask.status). Archivace je zvlášť (`archived_at`), ne stav. Úkol s navázanou
+# připomínkou, která je hotová, je hotový i bez vlastního `done` (stav se odvozuje, nikdy nekopíruje).
+TASK_OPEN = "open"
+TASK_DONE = "done"
+TASK_STATUSES = (TASK_OPEN, TASK_DONE)
+TASK_PRIORITIES = ("low", "normal", "high")

@@ -1,0 +1,49 @@
+// MRK-233: Osobní úkoly – formulář, texty řádků a manifest (registr bez centrálních úprav).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { emptyTaskForm, emptyText, estimateLabel, taskBody, taskForm, taskMeta } from "./lib.ts";
+import { TASKS_UI } from "./manifest.ts";
+import { MODULES, MODULE_UI } from "../../lib/modules.ts";
+import { NAV_PAGES } from "../../lib/navigation.ts";
+import { areaMeta } from "../../lib/areas.ts";
+
+const task = {
+  id: 7, title: "Zavolat pojišťovně", status: "open", priority: "high", priority_label: "vysoká", due_on: "2027-01-11",
+  due_label: "zítra", overdue: false, note: "číslo smlouvy v mailu", estimate_minutes: 90, goal_id: 3, goal_title: "Pořádek",
+  reminder: { id: 4, status: "scheduled", due_local: "11.01. 09:00" }, done_via_reminder: false, completed_at: null,
+  archived: false, bucket: "upcoming", version: "2027-01-10T08:00:00",
+};
+
+test("form → body: povinný název, odhad celé minuty, připomínka jen při založení, verze při úpravě", () => {
+  assert.throws(() => taskBody(emptyTaskForm()), /Doplň název/);
+  const created = taskBody({ ...emptyTaskForm(), title: "  Koupit   mléko ", estimate: "30", remindAt: "2027-01-11T08:00" });
+  assert.deepEqual(created, { title: "Koupit mléko", priority: "normal", due_on: null, note: null, estimate_minutes: 30,
+    goal_id: null, remind_at_local: "2027-01-11T08:00" });
+  assert.throws(() => taskBody({ ...emptyTaskForm(), title: "x", estimate: "1,5" }), /Odhad/);
+  assert.throws(() => taskBody({ ...emptyTaskForm(), title: "x", estimate: "0" }), /Odhad/);
+  const edited = taskBody({ ...taskForm(task), remindAt: "2027-01-12T08:00" }, task.version);
+  assert.equal(edited.expected_updated_at, task.version);
+  assert.equal(edited.remind_at_local, undefined, "připomínka se při úpravě nemění");
+  assert.deepEqual([edited.goal_id, edited.due_on, edited.estimate_minutes], [3, "2027-01-11", 90]);
+});
+
+test("texty řádku", () => {
+  assert.deepEqual([30, 60, 90, null].map(estimateLabel), ["30 min", "1 h", "1 h 30 min", null]);
+  assert.equal(taskMeta(task), "termín zítra · odhad 1 h 30 min · cíl Pořádek · připomínka 11.01. 09:00");
+  assert.equal(taskMeta({ ...task, due_label: null, estimate_minutes: null, goal_title: null, reminder: null }), "bez termínu");
+  assert.equal(taskMeta({ ...task, due_label: null, estimate_minutes: null, goal_title: null,
+    reminder: { id: 4, status: "done", due_local: "x" }, done_via_reminder: true }), "hotovo přes připomínku");
+  assert.equal(taskMeta({ ...task, due_label: "po termínu (8. 1. 2027)", estimate_minutes: null, goal_title: null, reminder: null }),
+    "po termínu (8. 1. 2027)");
+  assert.match(emptyText("today"), /Na dnes nic/);
+});
+
+test("manifest: navigace, oblast, akce Dnes splní úkol přes endpoint modulu", () => {
+  assert.equal(MODULE_UI.tasks, TASKS_UI);
+  const m = MODULES.find((x) => x.id === "tasks");
+  assert.ok(m.implemented && m.routes.includes("/tasks"));
+  assert.ok(NAV_PAGES.some((p) => p.href === "/tasks" && p.module === "tasks"));
+  assert.equal(areaMeta("tasks").label, "Úkoly");
+  assert.equal(TASKS_UI.todayActions.personal_task.complete.path, "/tasks/{id}/complete?source=today");
+});

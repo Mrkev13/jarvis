@@ -58,7 +58,9 @@ class TokenEstimatorTestCase(unittest.TestCase):
 # MRK-44 (2 read tooly studijních materiálů, zkrácené popisy) ~5 110 → strop 5 150; routované requesty je dostanou
 # jen u studijních dotazů (oblast school_materials).
 # MRK-111 (akce supersede, stav vzpomínky v save_memory, pravidlo „zvažováno“) ~5 205 → strop 5 250.
-FULL_TOOL_SET_MAX_FIXED_TOKENS = 5250
+# MRK-233 (add_task + manage_task, zkrácené popisy, 1 řádek pravidla) ~5 520 → strop 5 550; routované requesty je
+# dostanou jen u osobních úkolů (oblast tasks).
+FULL_TOOL_SET_MAX_FIXED_TOKENS = 5550
 
 
 class FixedOverheadBudgetTestCase(unittest.TestCase):
