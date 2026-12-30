@@ -299,6 +299,8 @@ from upload_limits import read_body_limited  # noqa: E402  (MRK-87)
 import error_handlers  # noqa: E402  (MRK-222: doménové výjimky → HTTP)
 error_handlers.install(app)
 app.include_router(health_router)
+from auth_sessions import router as auth_sessions_router  # noqa: E402  MRK-250: přihlášené relace
+app.include_router(auth_sessions_router)
 from ui_preferences import router as ui_preferences_router  # MRK-78: rozložení Řídicího centra na serveru
 app.include_router(ui_preferences_router)
 from overview_router import router as overview_router  # noqa: E402  (MRK-224: Řídicí centrum, změny, osa, Aktivita)
