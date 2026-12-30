@@ -53,6 +53,7 @@ from modules.wow import integrations as wow_integrations
 from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from modules.life_admin import integrations as life_admin_integrations
+from modules.flashcards import integrations as flashcards_integrations
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
@@ -179,6 +180,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search", "today"}),
               entity_types=frozenset({"life_subscription", "life_document"}), api_prefixes=("/life-admin",),
               integrations=life_admin_integrations.INTEGRATIONS, event_types=frozenset(life_admin_integrations.EVENTS)),
+    # MRK-238: studijní kartičky a opakování (docs/flashcards.md). Deterministický plán, bez ai_context.
+    ModuleDef("flashcards", "Kartičky", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "today"}),
+              entity_types=frozenset({"flashcard_deck", "flashcard"}), api_prefixes=("/flashcards",),
+              integrations=flashcards_integrations.INTEGRATIONS, event_types=frozenset(flashcards_integrations.EVENTS)),
     _planned("projects", "Projekty"),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),

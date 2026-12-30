@@ -1001,9 +1001,9 @@ class JarvisSetting(Base):
 # Jeden řádek na modul: registrace tabulek do Base pro Alembic, create_all v testech a kontrolu driftu schématu.
 from modules.habits.models import Habit, HabitEntry  # noqa: E402
 from modules.life_admin.models import LifeDocument, LifeSubscription  # noqa: E402  (MRK-34)
+from modules.flashcards.models import Flashcard, FlashcardDeck, FlashcardReview  # noqa: E402  (MRK-238)
 from modules.calendar.models import CalendarSource, CalendarEvent  # noqa: E402
 from integration_models import IntegrationSyncState  # noqa: E402  (MRK-247)
-
 from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  # noqa: E402
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry  # noqa: E402
 from modules.wow.models import WowCharacter, WowCollectionSnapshot, WowWish  # noqa: E402  (MRK-127, MRK-128)
@@ -1019,7 +1019,7 @@ install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, FlashcardDeck, Flashcard, FlashcardReview)
 
 
 class DomainEvent(Base):
