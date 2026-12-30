@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, or_
 
 import memory_service
+import export_datasets
+import export_service
 import quick_add_text as qt
 import reminder_service as rs
 from context_format import MAX_ITEMS, WEEKDAYS, list_or_none, short
@@ -318,6 +320,8 @@ def context_timeline(req: ContextRequest) -> list[str]:
 
 
 CORE_INTEGRATIONS = ModuleIntegrations(
+    exports=export_datasets.CORE_EXPORTS,  # MRK-241: export osobních dat (+ REST /exports)
+    routers=(export_service.router,),
     timeline=(TimelineSource("reminders", 10, timeline_reminders),),
     # MRK-28: změny jádra (system.* je provoz, ne změna pro člověka – ten change_feed vyřadí jako šum)
     changes=(

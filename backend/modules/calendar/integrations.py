@@ -12,6 +12,7 @@ from modules.calendar.occurrences import MAX_OCCURRENCES, get_calendar_occurrenc
 from modules.calendar.router import router
 from time_utils import APP_TZ, to_local
 from today_types import TodayItem, UPCOMING_DAYS
+from modules.calendar.exports import EXPORTS
 
 
 def _occurrences(db, start, end):
@@ -180,4 +181,5 @@ INTEGRATIONS = ModuleIntegrations(
                              'calendar.event.source_missing': 'Událost zmizela ze zdroje',
                              'calendar.event.restored': 'Událost je zpět ve zdroji'})),),
     routers=(router,),
+    exports=EXPORTS,  # MRK-241
 )

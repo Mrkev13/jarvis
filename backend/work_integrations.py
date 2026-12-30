@@ -8,6 +8,7 @@ from datetime import date, datetime
 import quick_add_text as qt
 from context_format import fmt_num, short
 from goal_history_service import compute_goal_progress_and_value
+from export_datasets import WORK_EXPORTS
 from models import Goal, WorkSession
 from module_contracts import (
     ChangeSource, activity_changes,
@@ -198,6 +199,7 @@ def work_display(f: dict, ctx: dict, today) -> dict:
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=WORK_EXPORTS,  # MRK-241
     changes=(ChangeSource("work", areas=frozenset({"work"}),
                           from_activity=activity_changes({"work_session": "/work?session={id}"}, "/work")),),
     search=(SearchSource("work", 50, search_work),),

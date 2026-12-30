@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import PushSettings from "@/components/PushSettings";
+import { DataExportCard } from "@/components/DataExportCard";
 import { ModuleSettings } from "@/components/modules/ModuleSettings";
 import { WatchRulesCard } from "@/components/WatchRulesCard";
 import { MenuSettings } from "@/components/MenuSettings";
@@ -59,6 +60,8 @@ export default function SettingsPage() {
             ))}
           </ul>
         </Card>
+        {/* MRK-241: export osobních dat po modulech (CSV/JSON); Finance jen s PINem */}
+        <DataExportCard />
         {/* MRK-80: upozornění na telefon patří do Nastavení (dřív na stránce Připomínky) */}
         <div id="push" data-settings-push="" className="scroll-mt-24 space-y-3">
           <PushSettings />
