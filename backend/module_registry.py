@@ -53,6 +53,7 @@ from modules.fitness import integrations as fitness_integrations
 from modules.wow import integrations as wow_integrations
 from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
+from modules.life_admin import integrations as life_admin_integrations
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
@@ -172,6 +173,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "ai_context"}), context_areas=frozenset({"computer"}),
               api_prefixes=("/devices", "/device"), integrations=computer_integrations.INTEGRATIONS,
               event_types=frozenset(computer_integrations.EVENTS)),
+    # MRK-34: Life Admin – předplatná a doklady s platností (docs/life-admin.md). Bez ai_context: částky do AI nejdou.
+    ModuleDef("life_admin", "Předplatné a doklady", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "today"}),
+              entity_types=frozenset({"life_subscription", "life_document"}), api_prefixes=("/life-admin",),
+              integrations=life_admin_integrations.INTEGRATIONS, event_types=frozenset(life_admin_integrations.EVENTS)),
     _planned("projects", "Projekty"),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),
