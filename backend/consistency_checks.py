@@ -19,7 +19,7 @@ from typing import Callable
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import exists, func, not_, or_, select
+from sqlalchemy import exists, func, literal, not_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 import database
@@ -89,11 +89,21 @@ def _reminders_unknown_status(db):
     return select(Reminder.id).where(not_(Reminder.status.in_(REMINDER_STATUSES)))
 
 
+SUPERSEDE_MAX_DEPTH = 500  # pojistka rekurze: delší řetězec nahrazení osobní paměť nemá
+
+
 def _memories_self_supersede(db):
-    other = aliased(Memory)
-    return select(Memory.id).where(Memory.supersedes_id.isnot(None), or_(
-        Memory.supersedes_id == Memory.id,
-        exists().where(other.id == Memory.supersedes_id, other.supersedes_id == Memory.id)))
+    """Vzpomínka, ze které se po vazbách `supersedes_id` dojde zpět k ní samé (cyklus libovolné délky ≤ limit).
+    Rekurzivní CTE: každý krok jde po jediné vazbě, končí návratem na start, koncem řetězce nebo limitem hloubky."""
+    m = aliased(Memory)
+    walk = (select(Memory.id.label("start"), Memory.supersedes_id.label("cur"), literal(1).label("depth"))
+            .where(Memory.supersedes_id.isnot(None))
+            .cte("supersede_walk", recursive=True))
+    walk = walk.union_all(
+        select(walk.c.start, m.supersedes_id, walk.c.depth + 1)
+        .join(m, m.id == walk.c.cur)
+        .where(m.supersedes_id.isnot(None), walk.c.cur != walk.c.start, walk.c.depth < SUPERSEDE_MAX_DEPTH))
+    return select(walk.c.start).where(walk.c.cur == walk.c.start).distinct()
 
 
 def _goals_progress_range(db):

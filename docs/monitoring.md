@@ -163,7 +163,7 @@ does not enforce itself (no foreign key, a cross-column state, or a duplicate th
 | `deliveries_sent_without_time` | a `sent` delivery has `sent_at` |
 | `delivery_events_orphan` | delivery history belongs to an existing delivery |
 | `reminders_unknown_status` | reminder status is one of scheduled / fired / done / cancelled |
-| `memories_supersede_cycle` | a memory never supersedes itself (directly or in a two-step cycle) |
+| `memories_supersede_cycle` | following `supersedes_id` never leads back to the same memory (a cycle of any length; a recursive CTE with a depth limit of 500) |
 | `goals_progress_range` | goal progress is 0–100 |
 | `work_sessions_invalid` | a work session has 0 < hours ≤ 24 and a rate ≥ 0 |
 

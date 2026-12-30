@@ -110,6 +110,20 @@ def test_self_supersede_is_found(db):
     assert _by_key(cc.run_checks(db, cc.CORE_CHECKS))["memories_supersede_cycle"]["sample_ids"] == [m.id]
 
 
+def test_long_supersede_cycle_is_found_but_chain_and_tail_are_not(db):
+    """Codex P2: cyklus délky ≥ 3 (1→2→3→1). Řetězec bez cyklu a vzpomínka, která do cyklu jen vede, se neoznačí."""
+    ms = [Memory(content=f"m{i}") for i in range(7)]
+    db.add_all(ms)
+    db.flush()
+    a, b, c, tail, x, y, z = ms
+    a.supersedes_id, b.supersedes_id, c.supersedes_id = b.id, c.id, a.id  # cyklus délky 3
+    tail.supersedes_id = a.id                                             # do cyklu jen vede
+    x.supersedes_id, y.supersedes_id = y.id, z.id                         # řetězec bez cyklu
+    db.commit()
+    check = _by_key(cc.run_checks(db, cc.CORE_CHECKS))["memories_supersede_cycle"]
+    assert (check["status"], check["count"], check["sample_ids"]) == ("issues", 3, sorted([a.id, b.id, c.id]))
+
+
 def test_sample_is_limited_but_count_is_full(db):
     for i in range(cc.SAMPLE_LIMIT + 5):
         db.add(Goal(area="general", title=f"g{i}", progress=-1))
