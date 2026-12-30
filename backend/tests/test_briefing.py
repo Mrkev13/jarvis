@@ -281,6 +281,16 @@ class GenerateTestCase(BriefingTestBase):
             t += timedelta(hours=1)
         self.assertEqual(len(llm.calls), bs.MAX_SCHEDULER_ATTEMPTS)
         self.assertEqual(self.q(lambda db: bs.run_scheduled(db, now=t, llm=llm)), "gave_up")
+        # MRK-259: „gave_up“ už job nehlásí jako selhání při každé kontrole (/health by zůstal degraded)
+        from scheduler_health import JobTracker
+
+        tracker = JobTracker()
+        job = tracker.tracked("standa_hub_briefing")(scheduler_service._run_briefing_job.__wrapped__)
+        with patch.object(scheduler_service, "SessionLocal", self.Session), patch.object(scheduler_service, "tracker", tracker), \
+                patch.object(bs, "run_scheduled", lambda db, now=None, llm=None: "gave_up"):
+            for _ in range(5):
+                job()
+        self.assertEqual(tracker.snapshot("standa_hub_briefing")["consecutive_failures"], 0)
         self.gen(FakeLLM(), now=t, trigger="manual")  # ručně jde vždy
         self.assertEqual(self.row().status, "ready")
 

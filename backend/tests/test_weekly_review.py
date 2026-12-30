@@ -633,9 +633,46 @@ class SchedulerTestCase(WeeklyTestBase):
         t = SUN19
         for _ in range(3):
             t += timedelta(hours=3, minutes=1)
-            self.assertEqual(self.tick(t, llm), "retried")
+            self.assertEqual(self.tick(t, llm), "failed")  # MRK-259: nepovedený pokus = „failed“
         self.assertEqual(self.tick(t + timedelta(hours=4), llm), "gave_up")
         self.assertEqual(len(llm.calls), 4)
+
+    def test_gave_up_does_not_keep_scheduler_degraded(self):
+        """MRK-259 (regrese z produkce 30. 12.): po vyčerpaných pokusech každá další kontrola vracela „gave_up“, job ji
+        hlásil jako selhání (254× za sebou) → /health degraded → zablokované nasazení. Selhání hlásí jen pokus, který
+        opravdu selhal; konstatování „vzdáno“ ani čekání na retry ne."""
+        from scheduler_health import JobTracker
+
+        llm = FakeLLM(*[wr.WeeklyReviewError("provider")] * 10)
+        tracker = JobTracker()
+        times = iter([SUN19 + timedelta(minutes=15 * i) for i in range(200)])
+        orig = wr.run_scheduled
+
+        def run(db, now=None, llm_=None):
+            return orig(db, now=next(times), llm=llm)
+
+        job = tracker.tracked("standa_hub_weekly_review")(scheduler_service._run_weekly_review_job.__wrapped__)
+        with patch.object(scheduler_service, "SessionLocal", self.Session), patch.object(scheduler_service, "tracker", tracker), \
+                patch.object(wr, "run_scheduled", run):
+            for _ in range(60):  # 15 h kontrol každých 15 min: 4 pokusy, pak jen „gave_up“
+                job()
+        self.assertEqual(len(llm.calls), wr.MAX_SCHEDULER_ATTEMPTS)
+        snap = tracker.snapshot("standa_hub_weekly_review")
+        self.assertEqual(snap["consecutive_failures"], 0)
+        self.assertEqual(snap["status"], "ok")
+        self.assertIsNotNone(snap["last_failure_at"], "skutečné nepovedené pokusy se hlásily")
+        self.assertEqual(self.row().status, "failed", "na stránce zůstává chyba a ruční Vygenerovat")
+
+    def test_failed_attempts_in_a_row_still_warn(self):
+        from scheduler_health import JobTracker
+
+        tracker = JobTracker()
+        job = tracker.tracked("standa_hub_weekly_review")(scheduler_service._run_weekly_review_job.__wrapped__)
+        with patch.object(scheduler_service, "SessionLocal", self.Session), patch.object(scheduler_service, "tracker", tracker), \
+                patch.object(wr, "run_scheduled", lambda db, now=None, llm=None: "failed"):
+            for _ in range(3):
+                job()
+        self.assertEqual(tracker.snapshot("standa_hub_weekly_review")["status"], "warning")
 
     def test_stuck_generation_recovers(self):
         self.add(WeeklyReview(week_start=W, status="generating", trigger="scheduler", attempts=1, grounding_fixes=0,
