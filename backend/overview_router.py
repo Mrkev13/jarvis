@@ -17,6 +17,8 @@ import database
 from domain_events import now_utc
 from models import ActivityLog
 from module_registry import all_contributions, current_access
+from modules.school.exam_prep import PrepError
+from modules.school.exam_summary import build_summary as build_exam_summary
 from notifications_service import list_notifications, notifications_summary
 from planner_service import generate_plan
 from timeline_service import get_day_timeline
@@ -222,5 +224,18 @@ def activity_detail(item_id: int):
             "user_context": r.user_context,
             "dedupe_key": r.dedupe_key,
         }
+    finally:
+        db.close()
+
+
+# MRK-266: souhrn přípravy na zkoušku – skládá příspěvky `study_progress` víc modulů přes registr (modul Škola
+# registr importovat nesmí), proto žije v jádře. Cesta pod /school → vypnutá Škola = 404 (`require_module_available`).
+@router.get("/school/exam-prep/{exam_id}/summary")
+def exam_prep_summary(exam_id: int):
+    db = database.SessionLocal()
+    try:
+        return build_exam_summary(db, current_access(), exam_id)
+    except PrepError as error:
+        raise HTTPException(status_code=error.status, detail={"code": error.code, "message": str(error)}) from None
     finally:
         db.close()

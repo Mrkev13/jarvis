@@ -2851,6 +2851,23 @@ for (const width of [1366, 390]) {
   } else {
     await page.screenshot({ path: `${OUT}school-exam-prep-mobile.png`, fullPage: true });
   }
+  // MRK-266: souhrn přípravy v kartě zkoušky (plán + kartičky + testy po tématech, jen čtení)
+  const summary = panel.getByTestId("exam-summary");
+  check(`souhrn ${width}: plán, kartičky a testy`, await eventually(async () => /Plán: \d\/\d bloků/.test(await summary.innerText())
+    && (await summary.getByRole("group", { name: "Souhrn: Kartičky" }).count()) === 1
+    && (await summary.getByRole("group", { name: "Souhrn: Testy" }).count()) === 1, 5000));
+  check(`souhrn ${width}: neznámé téma označené`, (await summary.getByRole("list", { name: "Témata" }).locator("li", { hasText: "Integrály" }).innerText()).includes("Bez kartiček a otázek")
+    && (await summary.getByRole("list", { name: "Témata" }).locator("li", { hasText: "Posloupnosti" }).innerText()).includes("Mimo témata plánu"));
+  check(`souhrn ${width}: starší pokusy testů zůstávají`, (await summary.getByRole("list", { name: "Starší výsledky: Testy" }).locator("li").count()) === 2);
+  check(`souhrn ${width}: odkaz na kartičky`, (await summary.getByRole("link", { name: "Kartičky" }).getAttribute("href")) === "/flashcards?deck=1");
+  check(`souhrn ${width}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width < 800) {
+    await summary.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-exam-summary-mobile.png` });
+  } else {
+    await summary.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-exam-summary-desktop.png` });
+  }
   check(`příprava ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }

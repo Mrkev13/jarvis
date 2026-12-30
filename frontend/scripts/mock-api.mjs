@@ -1676,6 +1676,38 @@ createServer(async (req, res) => {
   if (url.pathname === "/school/exam-prep" && req.method === "GET") {
     return respond(200, Object.fromEntries(Object.keys(schoolState.prep).map((id) => [id, prepView(Number(id)).status])), 80);
   }
+  // MRK-266: souhrn přípravy – plán z prepView, kartičky a testy jen u předmětu 1 (syntetické, tvar jako backend)
+  const summaryMatch = /^\/school\/exam-prep\/(\d+)\/summary$/.exec(url.pathname);
+  if (summaryMatch && req.method === "GET") {
+    const id = Number(summaryMatch[1]);
+    if (!schoolState.exams.some((e) => e.id === id)) return respond(404, { detail: { code: "not_found", message: "Zkouška neexistuje." } });
+    const v = prepView(id);
+    const plan = v.settings ? (() => {
+      const done = v.status.done_hours, need = v.settings.hours_needed, rest = Math.max(0, need - done);
+      return { state: v.status.state, label: v.status.label, blocks_done: v.status.done, blocks_total: v.status.total, behind: v.status.behind,
+        hours_needed: need, done_hours: done, remaining_hours: rest, text: `${done} h z ${need} h odučeno, zbývá ${rest} h` };
+    })() : null;
+    const rich = v.exam.subject_id === 1;
+    const sources = rich ? [
+      { key: "flashcards", label: "Kartičky", href: "/flashcards?deck=1", untopiced: "2 kartičky, 1 k opakování", history: [],
+        metrics: [{ label: "Kartičky", value: "14" }, { label: "K opakování", value: "5" }, { label: "Nové (ještě neopakované)", value: "3" }, { label: "Opakování za 7 dní", value: "9" }] },
+      { key: "quizzes", label: "Testy", href: "/quizzes", untopiced: null,
+        metrics: [{ label: "Dokončené testy", value: "2" }, { label: "Poslední test", value: "7/10 (70 %)" }, { label: "Odpovědi k předmětu", value: "11/20 správně" }],
+        history: [{ label: "10. 10. 2026", value: "7/10 (70 %)" }, { label: "3. 10. 2026", value: "4/10 (40 %)" }] },
+    ] : [];
+    const blocksFor = (t) => { const mine = v.blocks.filter((b) => b.topic === t); return mine.length ? `${mine.filter((b) => b.done).length}/${mine.length} bloků splněno` : null; };
+    const topics = rich ? [
+      { topic: "Limity", in_plan: true, matched: true, plan_text: blocksFor("Limity"), entries: [
+        { source: "flashcards", label: "Kartičky", text: "8 kartiček, 3 k opakování", weak: false },
+        { source: "quizzes", label: "Testy", text: "2/5 naposledy správně (40 %)", weak: true }] },
+      { topic: "Derivace", in_plan: true, matched: true, plan_text: blocksFor("Derivace"), entries: [
+        { source: "flashcards", label: "Kartičky", text: "4 kartičky, 1 k opakování", weak: false }] },
+      { topic: "Integrály", in_plan: true, matched: false, plan_text: blocksFor("Integrály"), entries: [] },
+      { topic: "Posloupnosti", in_plan: false, matched: true, plan_text: null, entries: [
+        { source: "quizzes", label: "Testy", text: "5/5 naposledy správně (100 %)", weak: false }] },
+    ] : [];
+    return respond(200, { exam: v.exam, days_left: 4, days_left_label: "zbývají 4 dny", plan, sources, topics, unavailable: [] }, 120);
+  }
   const prepMatch = /^\/school\/exam-prep\/(\d+)(\/apply)?$/.exec(url.pathname);
   if (prepMatch) {
     const id = Number(prepMatch[1]);
