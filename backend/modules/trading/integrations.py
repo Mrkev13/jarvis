@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from module_contracts import ModuleIntegrations
 from notifications_service import TRADING_RULE
+from modules.trading.connector import CONNECTOR
 from modules.trading.router import router
 
-INTEGRATIONS = ModuleIntegrations(routers=(router,), watch_rules=(TRADING_RULE,))
+INTEGRATIONS = ModuleIntegrations(routers=(router,), watch_rules=(TRADING_RULE,), connectors=(CONNECTOR,))

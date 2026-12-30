@@ -52,8 +52,17 @@ def materials_list(subject_id: int | None = Query(default=None, ge=1), course_id
 
 @router.post('/sync')
 def materials_sync():
-    """Commits per course inside the service; a failed course is rolled back on its own."""
-    return _run(service.sync_materials)
+    """Commits per course inside the service; a failed course is rolled back on its own. MRK-247: the outcome goes
+    to the integration status (own short transaction)."""
+    from modules.school.connector import record_sync
+    try:
+        stats = _run(service.sync_materials)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        record_sync(None, detail.get('category', 'materials_operation_failed'))
+        raise
+    record_sync(stats)
+    return stats
 
 
 @router.post('/import-zip')

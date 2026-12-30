@@ -6,6 +6,7 @@ from module_contracts import (
     ChangeSource, ContextSection, EntityRef, ModuleIntegrations, SearchSource, TimelineItem, TimelineSource, TodaySource,
     event_changes,
 )
+from modules.calendar.connectors import CONNECTORS
 from modules.calendar.models import CalendarEvent
 from modules.calendar.free_blocks import get_free_blocks
 from modules.calendar.occurrences import MAX_OCCURRENCES, get_calendar_occurrences, local_window
@@ -168,6 +169,7 @@ def timeline_free_blocks(req, min_minutes):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    connectors=CONNECTORS,  # MRK-247: stav a čerstvost feedů ICS
     search=(SearchSource('calendar', 85, search_events),),
     today=(TodaySource('calendar', 35, timeline=timeline, upcoming=upcoming),
            TodaySource('calendar_free_block', 36, timeline=next_free_block_today, upcoming=next_free_block_upcoming)),

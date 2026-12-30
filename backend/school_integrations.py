@@ -15,6 +15,7 @@ import export_datasets
 from context_format import MAX_ITEMS, WINDOW_DAYS, list_or_none, short
 from models import Assignment, Exam, Goal, Subject
 from modules.school import integrations as materials
+from modules.school import connector as school_connector
 from modules.school import exam_prep, progress
 from modules.school.attendance_prompt import prompt_attendance
 from modules.school import watch as school_watch
@@ -475,5 +476,6 @@ INTEGRATIONS = ModuleIntegrations(
         QuickAddKind("assignment", parse_school, _school_tool_call("assignment"), _school_display("assignment"),
                      context=quick_add_context, output=quick_add_output),
     ),
+    connectors=(school_connector.CONNECTOR,),  # MRK-247: stav synchronizace materiálů z Moodlu
     routers=(*materials.ROUTERS, school_moodle.router),  # MRK-42 /school/materials, MRK-76 /school/moodle-deadlines
 )

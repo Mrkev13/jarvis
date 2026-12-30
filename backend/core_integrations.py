@@ -29,6 +29,7 @@ from statuses import REMINDER_ACTIVE_STATUSES
 from text_utils import format_date_cz, join_parts
 from time_utils import APP_TZ, local_day_bounds_utc, local_to_utc, now_local, to_local
 from today_types import UPCOMING_DAYS, TodayItem
+from evening_review_router import router as evening_review_router  # MRK-256
 
 ROW_LIMIT = 500  # na tabulku (search_service.ROW_LIMIT)
 
@@ -321,7 +322,6 @@ def context_timeline(req: ContextRequest) -> list[str]:
 
 CORE_INTEGRATIONS = ModuleIntegrations(
     exports=export_datasets.CORE_EXPORTS,  # MRK-241: export osobních dat (+ REST /exports)
-    routers=(export_service.router,),
     timeline=(TimelineSource("reminders", 10, timeline_reminders),),
     # MRK-28: změny jádra (system.* je provoz, ne změna pro člověka – ten change_feed vyřadí jako šum)
     changes=(
@@ -352,4 +352,5 @@ CORE_INTEGRATIONS = ModuleIntegrations(
         QuickAddRule(60, "reminder", detect_reminder_time),
     ),
     quick_add_kinds=(QuickAddKind("reminder", parse_reminder, reminder_tool_call, reminder_display),),
+    routers=(export_service.router, evening_review_router),  # MRK-241 export, MRK-256 Denní uzávěrka (jádro, ne modul)
 )

@@ -15,7 +15,7 @@ a agregátory, které registr používají.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Callable, Iterable
 
 # ---------- vyhledávání (search_service) ----------
@@ -413,6 +413,38 @@ class ExportDataset:
     finance: bool = False
 
 
+# ---------- stav integrací (MRK-247) ----------
+
+
+@dataclass(frozen=True)
+class ConnectorStatus:
+    """Co o synchronizaci víme – jen časy (naive UTC), kód kategorie chyby a počty, nikdy URL, klíč ani odpověď.
+
+    `last_error` = kód posledního NEúspěšného pokusu (None = poslední pokus prošel). `last_success_at` posouvá jen
+    úspěch; z něj se počítá čerstvost (`integration_status.classify`)."""
+    configured: bool
+    last_success_at: datetime | None = None
+    last_attempt_at: datetime | None = None
+    last_error: str | None = None
+    consecutive_failures: int = 0
+    next_run_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Connector:
+    """Externí zdroj dat modulu. `status(db, now)` jen čte (bez sítě); `retry(db, now)` (volitelné) = bezpečná
+    READ-ONLY úloha (znovu načíst z externí služby do vlastní cache), zapisuje jen do session (commit dělá
+    agregátor spolu s Aktivitou) a vrací počet dotčených položek. `max_age` = starší poslední úspěch je zastaralý.
+    `schedule` = manual | hourly | on_view (jen popisek, kdy se data obnovují)."""
+    key: str
+    label: str
+    schedule: str
+    max_age: timedelta
+    status: Callable[[Any, datetime], ConnectorStatus]
+    href: str
+    retry: Callable[[Any, datetime], int] | None = None
+
+
 # ---------- souhrn příspěvků modulu ----------
 
 
@@ -431,6 +463,7 @@ class ModuleIntegrations:
     exports: tuple[ExportDataset, ...] = ()  # MRK-241: export osobních dat
     timeline: tuple[TimelineSource, ...] = ()
     briefing: tuple[BriefingSource, ...] = ()  # MRK-232: Denní přehled
+    connectors: tuple[Connector, ...] = ()  # MRK-247: stav a čerstvost externích integrací
     # REST modulu (fastapi.APIRouter). main.py připojí routery VŠECH modulů; vypnutý modul hlídá
     # main.require_module_available (404 podle `api_prefixes`) a auth platí stejně jako pro ostatní cesty.
     routers: tuple[Any, ...] = ()
@@ -455,5 +488,6 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "exports": None,
     "timeline": "today",
     "briefing": "today",
+    "connectors": None,
     "routers": None,
 }
