@@ -5280,6 +5280,48 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
 }
 
+// MRK-267: tisknutelný týdenní plán – bez rámu aplikace, jen GET, bez financí a poznámek, A4, prázdný týden
+{
+  const methods = [];
+  const { ctx, page, errors } = await open("/today/print?week=2026-10-05", {
+    width: 1366, height: 900, setup: (p) => p.on("request", (r) => { if (r.url().startsWith("http://127.0.0.1:8000/")) methods.push(r.method()); }),
+  });
+  const sheet = page.locator("[data-print-sheet]");
+  await page.getByTestId("print-footer").waitFor({ timeout: 5000 });
+  check("tisk týdne: bez navigace a Jarvise", (await page.locator("aside, [data-jarvis-lane]").count()) === 0);
+  check("tisk týdne: rozsah týdne česky", (await page.getByTestId("print-range").innerText()) === "5. 10. – 11. 10. 2026");
+  check("tisk týdne: 7 dní", (await sheet.locator("[data-print-day]").count()) === 7);
+  const text = await sheet.innerText();
+  check("tisk týdne: práce bez sazby, výdělku a popisu", text.includes("Klient XYZ") && !/Workshop|2437|375|Kč/.test(text), text.slice(0, 300));
+  check("tisk týdne: nedostupný zdroj označen", (await page.getByTestId("print-footer").innerText()).includes("Nedostupné"));
+  check("tisk týdne: jen čtení (GET)", methods.length > 0 && methods.every((m) => m === "GET" || m === "OPTIONS"), methods.join(","));
+  await page.emulateMedia({ media: "print" });
+  check("tisk týdne: lišta se netiskne", !(await page.locator("[data-print-toolbar]").isVisible()));
+  check("tisk týdne: bílé pozadí v tisku", (await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(255, 255, 255)");
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: false });
+  const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
+  check("tisk týdne: vejde se na 1 list A4", pages === 1, String(pages));
+  await page.emulateMedia({ media: "screen" });
+  await page.screenshot({ path: `${OUT}today-print-desktop.png`, fullPage: true });
+  check("tisk týdne: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page, errors } = await open("/today/print?week=2031-01-06", { width: 390, height: 844 });
+  await page.getByTestId("print-footer").waitFor({ timeout: 5000 });
+  check("tisk týdne mobil: prázdný týden", await page.getByTestId("print-empty").isVisible());
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check("tisk týdne mobil: bez vodorovného přetečení", overflow <= 1, String(overflow));
+  await page.screenshot({ path: `${OUT}today-print-mobile.png`, fullPage: true });
+  check("tisk týdne mobil: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open("/today", { width: 1366, height: 900 });
+  check("Dnes: odkaz na tisk týdne", (await page.getByRole("link", { name: "Tisk týdne" }).getAttribute("href")) === "/today/print");
+  await ctx.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);
