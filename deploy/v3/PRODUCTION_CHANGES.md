@@ -176,3 +176,30 @@ server_default dropped – the old application never inserts finance rules), all
 rehearsal on that backup (all OK) → journal `prepared → rehearsed → db_migrating → db_migrated → deploying → verifying →
 deployed` → `MIGRATION_DEPLOYMENT_OK`. Production database `0041_jarvis_settings` → `0046_ai_call_metrics`; backend and
 frontend recreated through the managed templates, both `healthy`. Timer started again (`active`).
+
+## 2026-12-30 – migrace release `b79e2b8` (0046 → 0047), zablokovaná zdravím scheduleru
+
+Why: release PR #255 (`main@eecc9fe`, Alembic `0046_ai_call_metrics` → `0047_life_admin`, MRK-34 Life Admin).
+The updater stopped on `BACKEND_HEALTH_FAILED` and the phone notification said „Nasazení se nepovedlo“ – not because
+of the migration: `/health` was `degraded` because the scheduler job `standa_hub_weekly_review` had been `warning` with
+254 consecutive failures since 2026-12-27 20:01 UTC. The weekly review for 21.–27. 12. had used its 4 scheduler
+attempts, and `run_scheduled` then returns `gave_up` on every 15-minute check. The job reports that as a new failure
+each time, so health stays degraded until the next week. Database, migrations (`0046`), backup and off-site
+(`fresh`, check `success`) were fine. Bug in application code (also on `main`), fix as a separate MRK.
+
+With the updater timer stopped: manual regeneration on `/review` put the row into `generating`. During that the
+scheduler check returns `in_progress` (success), so the failure count was reset and `/health` became `healthy`.
+The first `--check b79e2b8…` then ended `RELEASE_INVALID` (release directory not prepared yet – the updater had
+stopped on health before building it). One manual updater run (`systemctl start standa-hub-auto-update.service`) built
+the target (`RELEASE_CONTENT_VERIFIED`, `TARGET_IMAGE_PROVENANCE_VERIFIED`) and stopped as designed on
+`MIGRATION_HEAD_CHANGED` / `MANUAL_REVIEW_REQUIRED`.
+
+`deploy-migration-v3.sh --check b79e2b8…`: `PRODUCTION_DATABASE_AT_OLD_HEAD`, `MIGRATION_OPS_ADDITIVE`,
+`COMPOSE_HASHES_MATCH_RUNNING`, all rehearsal steps OK, `MIGRATION_PREFLIGHT_OK`, `NO_PRODUCTION_CHANGES`.
+
+`deploy-migration-v3.sh --apply b79e2b8…` (30 December 2026): fresh backup (`BACKUP_VERIFIED`) → rehearsal on that
+backup (all OK) → migrate → deploy backend and frontend → `MIGRATION_DEPLOYMENT_OK`. Production database
+`0046_ai_call_metrics` → `0047_life_admin`, `/health` `healthy` on commit `b79e2b8`. Timer started again (`active`).
+
+Follow-up: until the weekly review for 21.–27. 12. succeeds (or the next week's review is generated), the
+`gave_up` loop can make `/health` `degraded` again after 3 checks (~45 min) and block the next automatic deploy.
