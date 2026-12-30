@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 from tool_registry import MANUAL_ONLY_SPECS, READ_SPECS, TOOL_SPECS, TOOLS_BY_NAME, WRITE_SPECS
+import answer_sources  # MRK-257
 from activity_service import log_activity
 from finance_ai_policy import FINANCE_AREA
 from database import SessionLocal
@@ -720,6 +721,7 @@ def ask_ai(messages):
                     "answer": answer,
                     "pending_actions": all_pending_actions,
                     "trace": trace.as_dict(),
+                    **({} if all_pending_actions else answer_sources.collect(db, answer, api_messages)),  # MRK-257
                 }
 
             round_calls = _with_planner_memories(list(assistant_msg.tool_calls), called_tools)

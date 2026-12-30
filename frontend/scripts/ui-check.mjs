@@ -3561,6 +3561,32 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   await ctx.close();
 }
 
+// 28a3) MRK-257 – zdroje v odpovědi Jarvise: klikatelné, stáří dat, výpočet vs. fakt, chybějící data, žádný cizí odkaz
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });
+  if (width > 500) {
+    await page.getByRole("complementary", { name: "Konverzace" }).getByRole("button", { name: "+ Nový chat" }).click();
+    await page.waitForTimeout(600);
+  }
+  await aiSend(page, "Kdy mám zápočet z fyziky?");
+  const box = page.locator("[data-answer-sources]").last();
+  check(`zdroje ${label}: pod odpovědí`, await eventually(() => box.isVisible(), 6000));
+  const links = box.getByRole("link");
+  check(`zdroje ${label}: 3 ověřené odkazy (cizí zahozen)`, (await links.count()) === 3, String(await links.count()));
+  const hrefs = await links.evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+  check(`zdroje ${label}: jen interní cesty`, hrefs.every((h) => /^\/(school|goals)\?/.test(h || "")), hrefs.join(","));
+  check(`zdroje ${label}: stáří a zastaralost`, (await box.innerText()).includes("aktualizováno 28. 12. 2026")
+    && (await box.locator("[data-source-stale]").count()) === 1 && (await box.innerText()).includes("možná zastaralé"));
+  check(`zdroje ${label}: výpočet odlišen`, (await box.innerText()).includes("Cíl · výpočet"));
+  check(`zdroje ${label}: chybějící data`, (await box.locator("[data-answer-missing]").innerText()).includes("připomínky"));
+  check(`zdroje ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await box.screenshot({ path: `${OUT}ai-sources-${label === "mobil" ? "mobile" : "desktop"}.png` });
+  await links.first().click();
+  check(`zdroje ${label}: odkaz otevře záznam`, await eventually(() => new URL(page.url()).pathname === "/school" && new URL(page.url()).searchParams.get("exam") === "1", 5000), page.url());
+  check(`zdroje ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 28a2) MRK-168 – „Špatná odpověď“ v chatu (desktop i mobil) → Nastavení → Jarvis → Nahlášené odpovědi → test + scénář
 for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   const { ctx, page, errors } = await open("/ai", { width, height: width > 500 ? 900 : 844 });
