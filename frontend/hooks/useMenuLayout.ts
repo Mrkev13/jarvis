@@ -6,7 +6,7 @@ import {
   MENU_LAYOUT_STORAGE_KEY, MENU_PREFERENCE_PATH, normalizeMenuLayout, parseStoredMenuLayout, serializeMenuLayout,
   type MenuLayout,
 } from "@/lib/menuLayout";
-import { createMenuSync } from "@/lib/menuLayoutSync";
+import { createPreferenceSync } from "@/lib/preferenceSync";
 
 /**
  * MRK-228: vlastní pořadí a skupiny menu. Zdroj pravdy = server (`/preferences/menu_layout`, sdílené PC ↔ mobil),
@@ -62,8 +62,8 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-// Neodeslaná lokální úprava přežije výpadek i „Zkusit znovu“ (logika a testy: lib/menuLayoutSync.ts).
-const sync = createMenuSync({
+// Neodeslaná lokální úprava přežije výpadek i „Zkusit znovu“ (logika a testy: lib/preferenceSync.ts).
+const sync = createPreferenceSync({
   readRaw,
   writeRaw: writeLocal,
   fetchRemote: async () => (await apiJson<{ value: unknown }>(MENU_PREFERENCE_PATH))?.value,
