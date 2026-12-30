@@ -852,6 +852,30 @@ function ruleOut(b, current) {
 }
 const ruleSort = (a, b) => a.priority - b.priority || a.specificity - b.specificity || a.id - b.id;
 
+// MRK-270: tvar `GET /finance/overview/period` (overview.period_overview) – celé měsíce mezi od a do.
+function mockPeriod(kind, from, to) {
+  const keys = ["income_minor", "expenses_minor", "net_minor", "transfers_in_minor", "transfers_out_minor", "count"];
+  const months = [];
+  let [y, m] = from.slice(0, 7).split("-").map(Number);
+  const end = to.slice(0, 7);
+  while (`${y}-${String(m).padStart(2, "0")}` <= end && months.length < 36) {
+    const month = `${y}-${String(m).padStart(2, "0")}`;
+    const o = mockOverview(month);
+    months.push({ month, date_from: o.date_from, date_to: o.date_to, partial: false, future: month > "2026-10",
+      totals: o.totals, other_currencies: [] });
+    if (m === 12) { y += 1; m = 1; } else { m += 1; }
+  }
+  const totals = Object.fromEntries(keys.map((k) => [k, months.reduce((a, x) => a + x.totals[k], 0)]));
+  const busiest = months.find((x) => x.totals.count) ? mockOverview(months.find((x) => x.totals.count).month) : null;
+  return {
+    kind, year: kind === "year" ? Number(from.slice(0, 4)) : null, date_from: from, date_to: to, currency: "CZK", totals, months,
+    by_category: busiest?.by_category ?? [], largest_expenses: busiest?.largest_expenses ?? [],
+    other_currencies: totals.count ? [{ currency: "EUR", income_minor: 0, expenses_minor: 1000, net_minor: -1000,
+      transfers_in_minor: 0, transfers_out_minor: 0, count: 1 }] : [],
+    is_empty: totals.count === 0,
+  };
+}
+
 function mockOverview(month) {
   const [y, m] = month.split("-").map(Number);
   const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
@@ -1113,6 +1137,18 @@ createServer(async (req, res) => {
       financeImport.accounts.push(acc);
       return respond(200, acc, ACTION_DELAY_MS);
     }
+  }
+  // MRK-270: rok / vlastní období složené z měsíčních přehledů mock ledgeru (součet měsíců = součet období)
+  if (url.pathname === "/finance/overview/period" && req.method === "GET") {
+    const from = url.searchParams.get("from"), to = url.searchParams.get("to");
+    if (from || to) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "") || to < from) {
+        return respond(422, { detail: "Neplatné období." }, 80);
+      }
+      return respond(200, mockPeriod("custom", from, to), 120);
+    }
+    const year = /^\d{4}$/.test(url.searchParams.get("year") ?? "") ? Number(url.searchParams.get("year")) : 2026;
+    return respond(200, mockPeriod("year", `${year}-01-01`, `${year}-12-31`), 120);
   }
   // MRK-66: měsíční přehled z mock ledgeru (aktuální měsíc mocku = říjen 2026)
   if (url.pathname === "/finance/overview" && req.method === "GET") {
