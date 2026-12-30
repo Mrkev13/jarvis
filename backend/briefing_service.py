@@ -24,7 +24,7 @@ from models import DailyBriefing, Notification
 from module_registry import all_contributions
 from planner_guard import build_evidence, ungrounded_items
 from structured_llm import (
-    StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object,
+    BUDGET_TEXT, StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object,
     request_params as _structured_params,
 )
 from time_utils import local_day_bounds_utc, to_local, utc_now
@@ -48,7 +48,7 @@ MAX_SCHEDULER_ATTEMPTS = 4
 STALE_GENERATING = timedelta(minutes=10)
 ON_TIME_WINDOW = timedelta(minutes=30)  # později než tohle po nastaveném čase = „catchup"
 RETRY_DELAYS = {
-    "daily_limit": timedelta(hours=3),
+    "budget": timedelta(hours=3), "daily_limit": timedelta(hours=3),  # budget = limity AI v Hubu (MRK-258)
     "rate_limit": timedelta(minutes=15),
     "provider": timedelta(minutes=15),
     "invalid_response": timedelta(minutes=30),
@@ -61,7 +61,7 @@ RETRY_DELAYS = {
     "request_rejected": timedelta(hours=6),
 }
 ERROR_TEXT = {
-    "daily_limit": "AI má vyčerpaný denní limit – zkusím to později (nebo ručně).",
+    "budget": BUDGET_TEXT, "daily_limit": "AI má vyčerpaný denní limit – zkusím to později (nebo ručně).",
     "rate_limit": "AI je teď přetížená (limit za minutu) – zkusím to za chvíli.",
     "provider": "AI služba neodpověděla – zkusím to později.",
     "invalid_response": "AI vrátila neplatnou odpověď – zkusím to znovu.",
