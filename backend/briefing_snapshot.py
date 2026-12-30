@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -19,10 +20,13 @@ from sqlalchemy.orm import Session
 from goal_history_service import compute_goal_progress_and_value
 from llm_budget import estimate_tokens
 from finance_ai_policy import finance_goal_ids, is_finance_activity, is_finance_goal, is_finance_notification
+from module_contracts import BRIEFING_SECTIONS, BriefingRequest
 from models import ActivityLog, Assignment, Exam, Goal, Notification, Reminder
 from statuses import ASSIGNMENT_DONE_STATUSES, EXAM_OPEN_STATUSES, GOAL_INACTIVE_STATUSES, REMINDER_ACTIVE_STATUSES
 from time_utils import local_day_bounds_utc, to_local
 from text_utils import WEEKDAYS_CZ_SHORT, clip
+
+log = logging.getLogger(__name__)
 
 SECTION_ORDER = ("today", "overdue", "soon", "attention", "goals", "changes")
 SECTION_TITLES = {
@@ -177,6 +181,31 @@ def _reminder_due(r: Reminder) -> datetime:
     return r.snoozed_until if r.snoozed_until is not None and r.snoozed_until < r.due_at else r.due_at
 
 
+def module_items(db: Session, now_utc: datetime, today: date, access=None) -> list[tuple[str, Item]]:
+    """MRK-232: položky modulů (`ModuleIntegrations.briefing`) jako (sekce, Item). Vypnutý modul nepřispívá;
+    výjimka nebo neplatná položka jednoho zdroje přehled nesrazí (jen varování v logu, ostatní zdroje platí)."""
+    if access is None:
+        from module_registry import current_access  # líně: registr importuje providery modulů
+
+        access = current_access()
+    req = BriefingRequest(db=db, today=today, now=now_utc)
+    out: list[tuple[str, Item]] = []
+    for _owner, src in sorted(access.contributions("briefing"), key=lambda pair: pair[1].order):
+        try:
+            produced = list(src.build(req))
+        except Exception:  # noqa: BLE001 – izolace chyb modulu (stejně jako Dnes)
+            log.warning("briefing source %s failed", src.name, exc_info=True)
+            continue
+        for bi in produced:
+            kind = bi.ref.partition(":")[0]
+            if bi.section not in BRIEFING_SECTIONS or kind not in src.kinds or not bi.label:
+                log.warning("briefing source %s: invalid item %r skipped", src.name, bi.ref)
+                continue
+            out.append((bi.section, Item(bi.ref, kind, _short(bi.label), bi.when,
+                                         bi.date.isoformat() if bi.date else None, bi.url, bi.detail)))
+    return out
+
+
 def build_snapshot(
     db: Session,
     now_utc: datetime,
@@ -184,6 +213,7 @@ def build_snapshot(
     previous_refs: set[str] | None = None,
     changes_since: datetime | None = None,
     max_tokens: int = MAX_SNAPSHOT_TOKENS,
+    access=None,
 ) -> Snapshot:
     local = to_local(now_utc)
     today = local.date()
@@ -254,6 +284,10 @@ def build_snapshot(
             continue
         progress, current = compute_goal_progress_and_value(db, g, today=today)
         sections["goals"].append(Item(ref, "goal", _short(g.title), "", None, "/goals", f"{progress} %"))
+
+    # --- moduly (MRK-232) ---
+    for section, item in module_items(db, now_utc, today, access):
+        sections[section].append(item)
 
     # --- upozornění (jen typy, které nejsou duplicitou termínů výše) ---
     for n in (db.query(Notification)

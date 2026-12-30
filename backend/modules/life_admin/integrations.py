@@ -1,12 +1,12 @@
 """Příspěvky Life Admin (MRK-34) do globálních agregátorů – vyhledávání, Dnes, změny a REST.
 
 Bez AI kontextu a bez Rychlého přidání: předplatná nesou částky a ty do LLM nejdou (MRK-60). Denní přehled dostává
-jen termíny bez částek (`service.subscription_line` / `document_line` přes briefing_snapshot).
+jen termíny bez částek (`briefing_items`, MRK-232).
 """
 from __future__ import annotations
 
 from module_contracts import (
-    ChangeSource, activity_changes, event_changes,
+    BriefingItem, BriefingSource, ChangeSource, activity_changes, event_changes,
     EntityRef, ModuleIntegrations, SearchSource, TodaySource,
 )
 from modules.life_admin import service
@@ -72,7 +72,43 @@ def today_upcoming(c) -> list[TodayItem]:
     return subs + docs
 
 
+# ---------- Denní přehled (MRK-232) ----------
+# Jen název a termín – žádné částky ani měny (přehled jde do LLM, MRK-60).
+
+
+def _section(days: int, soon_days: int) -> str | None:
+    if days < 0:
+        return "overdue"
+    if days == 0:
+        return "today"
+    return "soon" if days <= soon_days else None
+
+
+def briefing_items(req) -> list[BriefingItem]:
+    out = []
+    for s in service.due_subscriptions(req.db, req.today):
+        days = (s.next_charge - req.today).days
+        section = _section(days, service.SOON_DAYS)
+        if section is None:
+            continue
+        when = (f"platba po termínu ({format_date_cz(s.next_charge)})" if days < 0
+                else f"platba {service.days_label(days)} ({format_date_cz(s.next_charge)})")
+        out.append(BriefingItem(section, f"life_subscription:{s.id}", f"Předplatné {s.name}", when, s.next_charge,
+                                f"/life-admin?subscription={s.id}"))
+    for d in service.due_documents(req.db, req.today):
+        days = (d.expires_on - req.today).days
+        verb = "platnost skončila" if days < 0 else "platnost končí"
+        # doklad v okně připomenutí patří do „brzy" (okno bývá delší než týden)
+        section = "overdue" if days < 0 else ("today" if days == 0 else "soon")
+        out.append(BriefingItem(section, f"life_document:{d.id}", f"{d.name} ({service.KIND_LABELS[d.kind]})",
+                                f"{verb} {service.days_label(days)} ({format_date_cz(d.expires_on)})", d.expires_on,
+                                f"/life-admin?document={d.id}"))
+    return out
+
+
 INTEGRATIONS = ModuleIntegrations(
+    briefing=(BriefingSource("life_admin", order=50, kinds=("life_subscription", "life_document"),
+                             build=briefing_items),),
     changes=(ChangeSource(
         "life_admin", areas=frozenset({"life_admin"}),
         from_event=event_changes({"subscription": "/life-admin?subscription={id}"},

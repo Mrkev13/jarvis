@@ -43,6 +43,7 @@ from goal_history_service import ensure_goal_progress_snapshot, compute_goal_pro
 from goals_events import emit_goal_completed, goal_reached
 from notifications_service import generate_notifications, list_notifications, notifications_summary, mark_read, mark_all_read, resolve
 from planner_service import generate_plan
+import work_service  # MRK-225: zápis směny (REST i AI)
 import reminder_service
 import delivery_service
 import briefing_service
@@ -1591,65 +1592,18 @@ def work_sessions_list():
 @app.post("/work/session")
 def add_work_session(request: WorkSessionRequest):
     db = SessionLocal()
-
     try:
-        item = WorkSession(
-            date=request.date,
-            hours=request.hours,
-            project=request.project,
-            description=request.description,
-            hourly_rate=request.hourly_rate,
-            sync_to_finance=False,  # MRK-60: příjem z práce do Finance nejde (skutečný cashflow = Finance import)
+        # MRK-225: stejná cesta zápisu jako potvrzená akce AI (tools.add_work_session)
+        item = work_service.create_work_session(
+            db, day=request.date, hours=request.hours, project=request.project, hourly_rate=request.hourly_rate,
+            description=request.description, user_context="manual",
         )
-        db.add(item)
-        db.flush()
-
-        earnings = round(item.hours * item.hourly_rate, 2)
-
-        work_summary = f"Práce {format_hours_cz(request.hours)}"
-        if request.project:
-            work_summary = f"{work_summary} – {request.project}"
-        if request.description:
-            work_summary = f"{work_summary} ({request.description})"
-        log_activity(
-            db, "work", "create", work_summary,
-            entity_type="WorkSession", entity_id=item.id,
-            delta=delta_dict(None, item, ["date", "hours", "project", "description", "hourly_rate", "sync_to_finance"]),
-            user_context="manual"
-        )
-
-        db.commit()
-        db.refresh(item)
-
-        goals = (
-            db.query(Goal)
-            .filter((Goal.tracking_type == "automatic") | (Goal.tracking_type == "Automatic"))
-            .filter(Goal.source.in_(["work_month_hours", "finance_balance"]))
-            .all()
-        )
-        changed = 0
-        for g in goals:
-            before_pct, _ = compute_goal_progress_and_value(db, g)
-            if ensure_goal_progress_snapshot(db, g):
-                after_pct, _ = compute_goal_progress_and_value(db, g)
-                if before_pct != after_pct:
-                    log_activity(
-                        db, "goals", "snapshot",
-                        f"Cíl '{g.title}' {before_pct}% → {after_pct}%",
-                        entity_type="Goal", entity_id=g.id,
-                        user_context="manual"
-                    )
-                changed += 1
-        if changed:
-            db.commit()
-
         return {
             "status": "ok",
             "id": item.id,
-            "earnings": earnings,
+            "earnings": work_service.earnings(item),
             "finance_transaction_id": item.finance_transaction_id,
         }
-
     finally:
         db.close()
 
