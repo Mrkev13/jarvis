@@ -1003,6 +1003,7 @@ from modules.habits.models import Habit, HabitEntry  # noqa: E402
 from modules.life_admin.models import LifeDocument, LifeSubscription  # noqa: E402  (MRK-34)
 from modules.tasks.models import PersonalTask  # noqa: E402  (MRK-233)
 from modules.calendar.models import CalendarSource, CalendarEvent  # noqa: E402
+from integration_models import IntegrationSyncState  # noqa: E402  (MRK-247)
 
 from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  # noqa: E402
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry  # noqa: E402
@@ -1019,7 +1020,7 @@ install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, PersonalTask)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask)
 
 
 class DomainEvent(Base):

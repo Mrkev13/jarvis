@@ -4,14 +4,14 @@ MRK-233: osobní úkoly mimo školu – tabulka `personal_tasks` (název, stav o
 odhad v minutách, volitelný cíl a navázaná připomínka; archivace `archived_at`). Jen nová tabulka, nic existujícího se
 nemění; downgrade ji zahodí.
 
-Revision ID: 0049_personal_tasks
-Revises: 0048_ai_usage_counters
+Revision ID: 0050_personal_tasks
+Revises: 0049_integration_sync_states
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0049_personal_tasks"
-down_revision = "0048_ai_usage_counters"
+revision = "0050_personal_tasks"
+down_revision = "0049_integration_sync_states"
 branch_labels = None
 depends_on = None
 

@@ -5,7 +5,7 @@ stránka `/tasks`, výchozí zapnutý (Nastavení → Moduly; vypnutí data nema
 
 ## Data
 
-Tabulka `personal_tasks` (migrace `0049_personal_tasks`): název, stav `open`/`done`, priorita `low`/`normal`/`high`,
+Tabulka `personal_tasks` (migrace `0050_personal_tasks`): název, stav `open`/`done`, priorita `low`/`normal`/`high`,
 termín (pražský den), poznámka, odhad v minutách, volitelný cíl (`goal_id`, jen nefinanční – MRK-60) a navázaná
 připomínka (`reminder_id`). Archivace = `archived_at` (nic se nemaže, jde obnovit).
 

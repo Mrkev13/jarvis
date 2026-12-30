@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { IconName } from "@/lib/icons";
 import Link from "next/link";
 import { JarvisAvatar } from "@/components/jarvis/JarvisAvatar";
+import { EveningReviewCard } from "@/components/today/EveningReviewCard";
 import { useOpenQuickAdd } from "@/components/quick-add/QuickAddProvider";
 import {
   AccentLine,
@@ -128,6 +129,8 @@ export default function TodayPage() {
           <Upcoming data={data} />
         </ActionsContext.Provider>
       )}
+      {/* MRK-256: večerní uzávěrka (vlastní dotaz – selhání nerozbije zbytek Dnes) */}
+      {resource.loading ? null : <EveningReviewCard onChanged={() => void resource.reload()} />}
     </ContentContainer>
   );
 }

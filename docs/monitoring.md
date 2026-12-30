@@ -120,8 +120,35 @@ while an active issue offers that action (otherwise 409 `nothing_to_retry`, unkn
 The action and its Activity row (`system`, `OpsRetry`) commit in one transaction. Everything else (backups, jobs,
 briefings, alerts) is diagnostics with a link only – no automatic destructive repair.
 
-Follow-ups build on the same contract: MRK-247 adds integration freshness sources (`source="integration"`), MRK-248
-the per-device delivery history next to `delivery_service`.
+Follow-ups build on the same contract: MRK-248 adds the per-device delivery history next to `delivery_service`.
+
+## Integration status and data freshness (MRK-247)
+
+`GET /system/integrations` (`backend/integration_status.py`, behind login) feeds the **Integrace** card on
+`/server#integrace`. One adapter for every external source instead of per-module logging: modules contribute
+`ModuleIntegrations.connectors` ([module-framework.md](module-framework.md)); a disabled module shows nothing.
+
+| Connector | Module | State from | Refresh | Safe retry |
+|---|---|---|---|---|
+| `calendar:moodle`, `calendar:google` | calendar | `integration_sync_states`, written by `POST /calendar/sync[/{key}]` | manual | ✓ `sync_source` (idempotent ICS import of that source only) |
+| `moodle_materials` | school | `integration_sync_states`, written by `POST /school/materials/sync` | manual | – (the sync owns per-course transactions) |
+| `trading` | trading | `integration_sync_states`, written by `GET /trading` | on page view | ✓ one read of the overview (nothing is written to standa-trading) |
+| `wot` | wot | `integration_sync_states`, written by the hourly mastery step | hourly | ✓ one forced read of the public API |
+| `wot_account` | wot | `wot_account_links` (`last_sync_at`, `last_error`, `status`) | hourly | – (a refresh may prolong the token – not read-only) |
+| `wow` | wow | `wow_characters` (`last_synced_at` = last success, `last_attempt_at`, `sync_status`) | hourly (6 h per character) | ✓ `sync_due(force)` |
+
+Table `integration_sync_states` (migration `0049_integration_sync_states`): `key`, `last_attempt_at`,
+`last_success_at`, `last_failure_at`, `last_error` (category code via `safe_code`, anything else → `error`),
+`consecutive_failures`. A failure moves only the attempt / failure time – **never** `last_success_at`. Freshness is
+computed from the last success: `failing` (last attempt failed, even if the old data are still within `max_age`),
+`stale` (last success older than `max_age`), `fresh`, `never`, `not_configured`. The router paths record in their own
+short transaction after the main one (so a rolled-back sync is still recorded); scheduled steps and retries record in
+the same session. No Activity row (telemetry, like `ai_call_metrics`); a failed write never breaks the sync.
+
+Output: fixed labels, times, `age_seconds`, error code, failures in a row, in-app link – never URLs, keys, tokens,
+hostnames or API responses. `failing` / `stale` sources also appear in Provozní chyby (`source="integration"`) and,
+where the connector offers it, can be re-fetched through `POST /system/errors/retry {"action": "connector:<key>"}`
+(same rules: only while the issue is active, Activity row in the same transaction).
 
 ## Deferred integration and System panel contract
 

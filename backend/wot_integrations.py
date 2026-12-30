@@ -5,6 +5,7 @@ from __future__ import annotations
 from context_format import MAX_ITEMS, PRIORITY_RANK, fmt_num, list_or_none, short
 from models import WotGrind, WotMilestone, WotReplay, WotResource
 import wot_account_service
+import wot_connectors
 import wot_mastery_service
 import wot_wargaming
 from module_contracts import (
@@ -142,6 +143,7 @@ def context_mastery(req: ContextRequest) -> list[str]:
 def hourly_mastery(db):
     client = wot_wargaming.client()
     out = wot_mastery_service.sync_all(db, client)  # hlavní účet a pak další účty
+    wot_connectors.note_primary(db, out.get("result"))  # MRK-247: stav integrace hlavního účtu
     # MRK-159: replaye jen s technickým tagem (z PC) dostanou lidský název; chyba API sync nezhorší
     out["replay_names"] = wot_mastery_service.fill_replay_tank_names(db, client)["filled"]
     return out
@@ -161,6 +163,7 @@ def tank_names(db):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    connectors=wot_connectors.CONNECTORS,  # MRK-247: stav Wargaming API
     changes=(ChangeSource("wot", areas=frozenset({"wot"}),
                           from_event=event_changes({"milestone": "/wot/milestones?milestone={id}"}, {wot_mastery_service.ACE_EVENT: "WoT: nové M"}),
                           from_activity=activity_changes({"wot_grind": "/wot?grind={id}",
