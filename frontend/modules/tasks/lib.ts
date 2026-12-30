@@ -5,6 +5,15 @@
 
 export type TaskView = "today" | "upcoming" | "done" | "archived";
 export type TaskPriority = "low" | "normal" | "high";
+/** MRK-263: „due" = termín a priorita, „urgency" = skupiny naléhavosti s vysvětlením (počítá backend). */
+export type TaskSort = "due" | "urgency";
+export type UrgencyKey = "overdue" | "soon" | "high" | "dated" | "undated";
+
+export interface TaskUrgency {
+  key: UrgencyKey;
+  rank: number;
+  label: string;
+}
 
 export interface Task {
   id: number;
@@ -25,11 +34,14 @@ export interface Task {
   archived: boolean;
   bucket: TaskView;
   version: string;
+  /** Jen u otevřených úkolů; hotové a archivované doporučení nemají. Starší backend pole nemá. */
+  urgency?: TaskUrgency | null;
 }
 
 export interface TasksPayload {
   date: string;
   view: TaskView;
+  sort?: TaskSort;
   counts: Record<TaskView, number>;
   tasks: Task[];
 }
@@ -122,4 +134,25 @@ export function targetTaskId(raw: string | null): number | null {
   if (!raw || !/^\d{1,9}$/.test(raw)) return null;
   const id = Number(raw);
   return id > 0 ? id : null;
+}
+
+export const SORT_OPTIONS: { value: TaskSort; label: string }[] = [
+  { value: "due", label: "Podle termínu" },
+  { value: "urgency", label: "Podle naléhavosti" },
+];
+
+/** Řazení dává smysl jen u otevřených úkolů (Dnes, Nadcházející); Hotovo a Archiv jsou vždy od nejnovějších. */
+export const sortableView = (view: TaskView): boolean => view === "today" || view === "upcoming";
+
+/** URL seznamu: `sort` posílá jen u otevřených pohledů a jen když není výchozí. */
+export function tasksUrl(view: TaskView, sort: TaskSort): string {
+  return sortableView(view) && sort === "urgency" ? `/tasks?view=${view}&sort=urgency` : `/tasks?view=${view}`;
+}
+
+/** Odznak naléhavosti: jen při řazení podle naléhavosti a jen u otevřeného úkolu. */
+export function urgencyBadge(t: Task, sort: TaskSort): { label: string; tone: "danger" | "warning" | "info" | "neutral" } | null {
+  if (sort !== "urgency" || !t.urgency) return null;
+  const tone = t.urgency.key === "overdue" ? "danger" : t.urgency.key === "soon" || t.urgency.key === "high" ? "warning"
+    : t.urgency.key === "dated" ? "info" : "neutral";
+  return { label: t.urgency.label, tone };
 }
