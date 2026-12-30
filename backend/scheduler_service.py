@@ -175,9 +175,11 @@ def _run_briefing_job() -> None:
     db = SessionLocal()
     try:
         state = run_scheduled(db)
-        if state == "gave_up":
+        # MRK-259: selhání = jen pokus, který právě selhal. „gave_up“ / „waiting“ jen konstatují stav po vyčerpaných
+        # pokusech – dřív se hlásily jako selhání při každé kontrole a /health zůstal degraded (zablokované nasazení).
+        if state == "failed":
             tracker.failed("standa_hub_briefing")
-        if state in ("generated", "retried"):
+        if state in ("generated", "retried", "failed"):
             print(f"[scheduler] daily briefing: {state}")
     except Exception:  # noqa: BLE001 - přehled nesmí shodit scheduler ani ostatní joby
         try:
@@ -197,9 +199,11 @@ def _run_weekly_review_job() -> None:
     db = SessionLocal()
     try:
         state = run_scheduled(db)
-        if state == "gave_up":
+        # MRK-259: selhání = jen pokus, který právě selhal. „gave_up“ / „waiting“ jen konstatují stav po vyčerpaných
+        # pokusech – dřív se hlásily jako selhání při každé kontrole a /health zůstal degraded (zablokované nasazení).
+        if state == "failed":
             tracker.failed("standa_hub_weekly_review")
-        if state in ("generated", "retried"):
+        if state in ("generated", "retried", "failed"):
             print(f"[scheduler] weekly review: {state}")
     except Exception:  # noqa: BLE001 - přehled nesmí shodit scheduler ani ostatní joby
         try:

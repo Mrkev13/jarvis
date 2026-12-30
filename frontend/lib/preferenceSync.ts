@@ -1,5 +1,6 @@
 /**
- * MRK-228: synchronizace rozložení menu se serverem (bez Reactu, aby šla testovat s falešným API a časovačem).
+ * Synchronizace uživatelské preference (localStorage ↔ `/preferences/{key}`) bez Reactu, aby šla testovat
+ * s falešným API a časovačem. Používá ji menu (MRK-228) i rozložení Řídicího centra (MRK-231).
  *
  * Pravidla:
  * - lokální úprava se hned zapíše do lokální kopie a s krátkým zpožděním odešle (PUT, reset = DELETE);
@@ -7,7 +8,7 @@
  *   místo toho ji odešle znovu (Codex review #241: GET fail → PUT fail → retry GET nesmí vrátit staré menu);
  * - zápisy na server jdou po jednom; úprava během běžícího zápisu se odešle hned po něm (poslední verze vyhrává).
  */
-export type MenuSyncDeps = {
+export type PreferenceSyncDeps = {
   readRaw: () => string | null;
   writeRaw: (raw: string | null) => void;
   fetchRemote: () => Promise<unknown>;
@@ -18,9 +19,16 @@ export type MenuSyncDeps = {
   schedule: (fn: () => void, ms: number) => unknown;
   cancel: (handle: unknown) => void;
   delayMs?: number;
+  /**
+   * Server nic nemá, ale zařízení má lokální kopii → vrátí její normalizovanou podobu, která se převezme
+   * a odešle na server (první načtení po zavedení serverové preference). Bez funkce = výchozí stav i lokálně.
+   */
+  adoptLocal?: (localRaw: string) => string | null;
+  /** Načtení ze serveru skončilo (úspěchem i chybou) – stránka už nemusí čekat na server. */
+  onSettled?: () => void;
 };
 
-export type MenuSync = {
+export type PreferenceSync = {
   pull: () => Promise<void>;
   save: (raw: string | null) => void;
   retry: () => Promise<void>;
@@ -28,7 +36,7 @@ export type MenuSync = {
   hasUnsent: () => boolean;
 };
 
-export function createMenuSync(deps: MenuSyncDeps): MenuSync {
+export function createPreferenceSync(deps: PreferenceSyncDeps): PreferenceSync {
   const delay = deps.delayMs ?? 300;
   let pullState: "idle" | "running" | "done" | "failed" = "idle";
   let version = 0; // zvýší se při každé lokální úpravě
@@ -87,15 +95,30 @@ export function createMenuSync(deps: MenuSyncDeps): MenuSync {
       if (hasUnsent()) {
         // neodeslaná lokální úprava má přednost před (starším) stavem serveru
         schedulePush();
+        deps.onSettled?.();
         return;
       }
       const raw = deps.normalize(value);
-      if (raw !== deps.readRaw()) deps.writeRaw(raw); // server nic nemá = výchozí menu i na tomhle zařízení
+      const local = deps.readRaw();
+      if (raw === null && local !== null && deps.adoptLocal) {
+        const adopted = deps.adoptLocal(local);
+        if (adopted !== null) {
+          // rozložení z tohoto zařízení se převezme na server (jako neodeslaná úprava → přežije i výpadek)
+          version += 1;
+          if (adopted !== local) deps.writeRaw(adopted);
+          schedulePush();
+          deps.onError(false);
+          deps.onSettled?.();
+          return;
+        }
+      }
+      if (raw !== local) deps.writeRaw(raw); // server nic nemá = výchozí stav i na tomhle zařízení
       deps.onError(false);
     } catch {
       pullState = "failed";
       deps.onError(true);
     }
+    deps.onSettled?.();
   }
 
   function save(raw: string | null) {

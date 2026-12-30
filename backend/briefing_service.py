@@ -413,8 +413,8 @@ def run_scheduled(db: Session, now: datetime | None = None, llm=None) -> str:
     scheduled_at = datetime.combine(local.date(), briefing_time())
     late = local.replace(tzinfo=None) - scheduled_at > ON_TIME_WINDOW
     if row is None:
-        generate(db, trigger="catchup" if late else "scheduler", now=now, llm=llm)
-        return "generated"
+        row = generate(db, trigger="catchup" if late else "scheduler", now=now, llm=llm)
+        return "failed" if row is not None and row.status == "failed" else "generated"
     if row.status == "ready":
         return "exists"
     if row.status == "generating" and row.updated_at and now - row.updated_at < STALE_GENERATING:
@@ -423,8 +423,8 @@ def run_scheduled(db: Session, now: datetime | None = None, llm=None) -> str:
         return "gave_up"
     if row.next_retry_at and now < row.next_retry_at:
         return "waiting"
-    generate(db, trigger="retry", now=now, llm=llm)
-    return "retried"
+    row = generate(db, trigger="retry", now=now, llm=llm)
+    return "failed" if row is not None and row.status == "failed" else "retried"
 
 
 # ===== API výstup =====
