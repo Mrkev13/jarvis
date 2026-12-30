@@ -55,6 +55,12 @@ def inbox_list(view: str = "new"):
     return _run(lambda db: inbox_conversions.listing(db, view))
 
 
+@router.get("/{item_id}")
+def inbox_get(item_id: int):
+    """Jedna položka (cílový odkaz z hledání / Změn → stránka otevře pohled, ve kterém položka je)."""
+    return _run(lambda db: {"item": service.item_dict(service.get_item(db, item_id))})
+
+
 @router.post("")
 def inbox_capture(body: CaptureBody):
     def go(db):

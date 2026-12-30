@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { advanceQueue, cardBody, cardMeta, cardsLabel, deckBody, deckMeta, sourceLabel } from "./lib.ts";
+import { activeDeckId, advanceQueue, cardBody, cardMeta, cardsLabel, deckBody, deckMeta, sourceLabel } from "./lib.ts";
 
 const card = (over = {}) => ({
   id: 1, deck_id: 1, front: "Q", back: "A", topic: "Determinanty", material_id: null, material_title: null,
@@ -33,4 +33,13 @@ test("session queue: again goes to the end, other grades remove the card", () =>
   const again = advanceQueue(q, q[0], "again", { reviews_total: 1 });
   assert.deepEqual(again.map((c) => c.id), [2, 1]);
   assert.equal(again[1].reviews_total, 1, "další odpověď pošle aktuální počet opakování (stale check)");
+});
+
+test("activeDeckId: sada z odkazu na kartičku se po návratu na seznam zahodí (review #281)", () => {
+  const resolved = { card: "7", deck: 1 };
+  assert.equal(activeDeckId(null, "7", resolved), 1, "?card=7 otevře sadu kartičky");
+  assert.equal(activeDeckId(null, null, resolved), null, "Všechny sady → přehled, ne stará sada");
+  assert.equal(activeDeckId(null, "9", resolved), null, "jiná kartička čeká na vlastní sadu");
+  assert.equal(activeDeckId("3", "7", resolved), 3, "explicitní ?deck= má přednost");
+  assert.equal(activeDeckId(null, "7", null), null);
 });

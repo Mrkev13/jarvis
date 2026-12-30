@@ -103,6 +103,26 @@ class InboxServiceTestCase(unittest.TestCase):
         self.assertEqual(listing["items"][0]["result"]["href"], f"/tasks?task={task.id}")
         self.assertEqual(listing["counts"], {"new": 0, "processed": 1, "archived": 0})
 
+    def test_concurrent_convert_creates_one_result(self):
+        """Codex P2 (#284): dvě okna se stejnou verzí – druhé musí dostat 409 bez druhého úkolu i události."""
+        item, _ = self._capture("Zavolat do servisu")
+        other = self.Session()
+        try:
+            stale = other.get(InboxItem, item.id)  # druhé okno načetlo položku dřív, než první převod commitnul
+            version = service.stamp(stale)
+            inbox_conversions.to_task(self.db, item.id, expected_updated_at=version)
+            self.db.commit()
+            with self.assertRaises(service.InboxError) as err:
+                inbox_conversions.to_task(other, item.id, expected_updated_at=version)
+            self.assertEqual(err.exception.status, 409)
+            other.rollback()
+        finally:
+            other.close()
+        self.assertEqual(self.db.query(PersonalTask).count(), 1)
+        self.assertEqual(self.db.query(DomainEvent).filter_by(event_type="inbox.item.processed").count(), 1)
+        self.db.refresh(item)
+        self.assertEqual(item.result_id, self.db.query(PersonalTask).one().id)
+
     def test_failed_mark_rolls_back_the_created_record(self):
         item, _ = self._capture("Něco udělat")
         with patch("modules.inbox.service.append_domain_event", side_effect=RuntimeError("boom")):
@@ -185,6 +205,19 @@ class InboxAiActionsTestCase(unittest.TestCase):
             inbox_ai_actions.execute_manage_inbox(plan)
         self.assertEqual(self.Session().query(PersonalTask).count(), 1)
 
+    def test_confirm_after_module_disabled_is_stale(self):
+        """Codex P2 (#284): Inbox vypnutý mezi návrhem a potvrzením → StaleTarget, žádný zápis."""
+        plan = inbox_ai_actions.propose_manage_inbox(self.db, "archive", self.item.id)
+        with patch.object(mr, "current_access", return_value=ModuleAccess({"inbox": False})):
+            with self.assertRaises(StaleTarget):
+                inbox_ai_actions.execute_manage_inbox(plan)
+        fresh = self.Session()
+        try:
+            self.assertEqual(fresh.get(InboxItem, self.item.id).status, "new")
+            self.assertEqual(fresh.query(DomainEvent).filter_by(event_type="inbox.item.archived").count(), 0)
+        finally:
+            fresh.close()
+
     def test_stale_and_refusals(self):
         plan = inbox_ai_actions.propose_manage_inbox(self.db, "archive", self.item.id)
         service.set_archived(self.db, self.item.id, True)
@@ -240,6 +273,9 @@ class InboxApiTestCase(unittest.TestCase):
         self.assertEqual(self.client.post("/inbox/999/archive").status_code, 404)
         self.assertEqual(self.client.get("/inbox?view=nope").status_code, 422)
         self.assertEqual(self.client.get("/inbox?view=processed").json()["items"][0]["id"], item["id"])
+        # Codex P2 (#284): cílový odkaz – stránka zjistí stav položky a otevře správný pohled
+        self.assertEqual(self.client.get(f"/inbox/{item['id']}").json()["item"]["status"], "processed")
+        self.assertEqual(self.client.get("/inbox/999").status_code, 404)
 
     def test_convert_to_task_refused_when_tasks_disabled(self):
         item = self.client.post("/inbox", json={"text": "Něco"}).json()["item"]

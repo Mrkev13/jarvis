@@ -256,6 +256,32 @@ class ProjectionTestCase(ProjectionBase):
         self.assertEqual(self.sync()["reason"], "not_connected", "bez tokenu se nic nezkouší")
         self.assertIn("odvolán", " ".join(self.activity("google_disconnected")))
 
+    def test_scheduled_job_respects_disabled_calendar_module(self):
+        """Review #283: vypnutý modul Kalendář = naplánovaná synchronizace nic neodešle; po zapnutí dožene frontu."""
+        import scheduler_service
+        owner, job = next((o, j) for o, j in mr.all_contributions("interval_jobs") if j.name == "standa_hub_google_calendar")
+        self.assertEqual(owner, "calendar")
+
+        def run_job():
+            with patch("database.SessionLocal", self.Session):
+                return scheduler_service.run_interval_job(owner, job)
+        self.enable()
+        self.entry(weekday=3)
+        self.google.calls.clear()
+        mr.invalidate_cache()
+        self.addCleanup(mr.invalidate_cache)
+        with patch.object(mr, "SessionLocal", self.Session), \
+                patch.dict(os.environ, {"MODULE_CALENDAR_ENABLED": "false"}):
+            mr.invalidate_cache()
+            self.assertFalse(mr.current_access().allows_path("/calendar"))
+            self.assertFalse(run_job())
+        self.assertEqual(self.google.calls, [], "žádné volání Googlu při vypnutém modulu")
+        self.assertEqual(len(self.google.active()), 0)
+        with patch.object(mr, "SessionLocal", self.Session):
+            mr.invalidate_cache()
+            self.assertTrue(run_job())
+        self.assertEqual(len(self.google.active()), 1, "po zapnutí modulu se čekající hodina dopíše")
+
     def test_enable_requires_connection(self):
         gw.save_state({"calendar_id": CAL})
         with self.assertRaises(gw.GoogleWriteError) as err:
