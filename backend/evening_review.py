@@ -84,7 +84,7 @@ def save_settings(db, raw, *, now: datetime | None = None) -> dict:
     log_activity(db, "system", "update", f"Denní uzávěrka {state}", entity_type="JarvisSetting",
                  user_context="manual", delta={k: {"old": before[k], "new": settings[k]} for k in settings
                                                if before[k] != settings[k]},
-                 dedupe_key=f"jarvis-setting:{KEY}:{now:%Y-%m-%dT%H:%M}")
+                 dedupe_key=f"jarvis-setting:{KEY}:{now.isoformat()}")  # každá skutečná změna vlastní řádek
     return settings
 
 

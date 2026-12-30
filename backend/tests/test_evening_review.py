@@ -129,6 +129,18 @@ class SchedulerTestCase(EveningBase):
             self.assertEqual(scheduler_service.scheduler_snapshot()["status"], "disabled")
 
 
+class SettingsAuditTestCase(EveningBase):
+    def test_two_different_changes_in_one_minute_are_both_audited(self):
+        """Regrese (Codex review): audit klíč po minutách spolkl druhou změnu (vypnutí) ve stejné minutě."""
+        er.save_settings(self.db, {"enabled": True, "time": "20:30"}, now=local_to_utc(datetime(2026, 10, 10, 21, 30, 0)))
+        self.db.commit()
+        er.save_settings(self.db, {"enabled": False, "time": "20:30"}, now=local_to_utc(datetime(2026, 10, 10, 21, 30, 10)))
+        self.db.commit()
+        logs = [r.summary for r in self.db.query(ActivityLog).filter_by(entity_type="JarvisSetting").order_by(ActivityLog.id)]
+        self.assertEqual(logs, ["Denní uzávěrka zapnutá v 20:30", "Denní uzávěrka vypnutá"])
+        self.assertEqual(er.load_settings(self.db), {"enabled": False, "time": "20:30"})
+
+
 class SettingsApiTestCase(EveningBase):
     def client(self):
         import main
