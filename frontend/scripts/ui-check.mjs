@@ -1039,13 +1039,22 @@ async function searchCalls() {
   check("hledání: prázdný dotaz ukáže navigaci", (await dialog.getByRole("group", { name: "Navigace" }).getByRole("option").count()) === NAV_PAGES.length); // jádro + moduly z manifestu
   await page.screenshot({ path: `${OUT}search-empty.png` });
 
-  const first = async () => (await dialog.getByRole("option").first().innerText()).split("\n")[0];
+  const first = async () => (await dialog.getByRole("option").first().innerText().catch(() => "")).split("\n")[0];
+  // MRK-218: místo pevné pauzy čekat, až výsledek (debounce + fetch) opravdu dorazí – pomalý CI runner jinak občas selže
+  const until = async (fn, timeout = 5000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await page.waitForTimeout(50);
+    }
+    return false;
+  };
   await input.fill("prace");
-  await page.waitForTimeout(500);
+  await until(async () => (await first()) === "Práce");
   check("hledání: „prace“ najde stránku Práce (bez diakritiky)", (await first()) === "Práce", await first());
   await input.fill("test");
-  await page.waitForTimeout(500);
   const school = dialog.getByRole("group", { name: "Škola" });
+  await school.getByRole("option", { name: /^test Test · Fyzika/ }).first().waitFor({ timeout: 5000 }).catch(() => undefined);
   check("hledání: zkouška „test“ ve skupině Škola", (await school.getByRole("option", { name: /^test Test · Fyzika/ }).count()) === 1);
   for (const [q, re, group] of [
     ["tvp", /^TVP T 50\/51/, "World of Tanks"],
@@ -1055,12 +1064,12 @@ async function searchCalls() {
     ["kvetiny", /^Zalít květiny/, "Připomínky"],
   ]) {
     await input.fill(q);
-    await page.waitForTimeout(500);
     const hit = dialog.getByRole("group", { name: group }).getByRole("option", { name: re });
+    await hit.first().waitFor({ timeout: 5000 }).catch(() => undefined);
     check(`hledání: „${q}“ → ${group}`, (await hit.count()) === 1);
   }
   await input.fill("fyzika");
-  await page.waitForTimeout(500);
+  await dialog.getByRole("option", { name: /^test Test · Fyzika/ }).first().waitFor({ timeout: 5000 }).catch(() => undefined);
   check("hledání: více skupin a počet ve stavu", /\d+ výsled/.test(await dialog.getByRole("status").innerText()));
   await page.screenshot({ path: `${OUT}search-results.png` });
 
@@ -1074,13 +1083,13 @@ async function searchCalls() {
 
   // prázdný výsledek
   await input.fill("xyznic");
-  await page.waitForTimeout(600);
+  await dialog.getByText("Nic nenalezeno.", { exact: false }).first().waitFor({ timeout: 5000 }).catch(() => undefined);
   check("hledání: „Nic nenalezeno“", (await dialog.getByText("Nic nenalezeno.", { exact: false }).count()) >= 1);
   await page.screenshot({ path: `${OUT}search-none.png` });
 
   // šipky + Enter → přímo na záznam
   await input.fill("fyzika");
-  await page.waitForTimeout(500);
+  await dialog.getByRole("option", { name: /^test Test · Fyzika/ }).first().waitFor({ timeout: 5000 }).catch(() => undefined);
   const sel = async () => input.getAttribute("aria-activedescendant");
   const count = await dialog.getByRole("option").count();
   const a0 = await sel();
@@ -1093,7 +1102,7 @@ async function searchCalls() {
   const lastId = await dialog.getByRole("option").nth(count - 1).getAttribute("id");
   check("hledání: šipky mění vybraný řádek a cyklí", Boolean(a0) && a1 !== a0 && back === a0 && wrapped === lastId, `${count} řádků`);
   await input.fill("luna");
-  await page.waitForTimeout(500);
+  await dialog.getByRole("option", { name: /^Luna Snow/ }).first().waitFor({ timeout: 5000 }).catch(() => undefined);
   check("hledání: vybraný řádek má aria-selected", (await dialog.locator('[role="option"][aria-selected="true"]').count()) === 1);
   await input.press("Enter");
   await page.waitForURL("**/mff?character=*", { timeout: 5000 }).catch(() => undefined);
