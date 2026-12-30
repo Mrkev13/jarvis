@@ -3,7 +3,9 @@
    MRK-80: připomínka (kind "reminder") zůstane viset do odkliknutí, zavibruje, při stejném tagu upozorní znovu
    (renotify) a má akce Hotovo / Odložit 10 min. Adresu API dostane worker v query registrace (/sw.js?api=…),
    protože backend běží na jiném originu než frontend.
-   MRK-149: docházka (kind "attendance", subject_id, week_start) má akce Byl / Nebyl → PUT docházky přímo z oznámení. */
+   MRK-149: docházka (kind "attendance", subject_id, week_start) má akce Byl / Nebyl → PUT docházky přímo z oznámení.
+   MRK-248: zpráva nese delivery_id → worker potvrdí „zobrazeno“ a „kliknuto“ (POST /push/receipt, jen id a druh;
+   chyba potvrzení nikdy nezabrání zobrazení ani akci). */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
@@ -42,7 +44,8 @@ self.addEventListener("push", (event) => {
     tag,
     icon: "/icon-192.png",
     badge: "/icon-192.png",
-    data: { url: typeof data.url === "string" ? data.url : "/reminders", reminderId, attendance },
+    data: { url: typeof data.url === "string" ? data.url : "/reminders", reminderId, attendance,
+      deliveryId: positiveId(data.delivery_id) },
   };
   if (attendance && apiOrigin()) {
     options.actions = [
@@ -63,8 +66,27 @@ self.addEventListener("push", (event) => {
         : [],
     });
   }
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    self.registration.showNotification(title, options).then(() => receipt(options.data.deliveryId, "shown")),
+  );
 });
+
+/** MRK-248: potvrzení ze zařízení – jen kladné id doručení a druh; chyba (offline, odhlášeno) se tiše ignoruje. */
+async function receipt(deliveryId, kind) {
+  const api = apiOrigin();
+  const id = positiveId(deliveryId);
+  if (!api || !id) return;
+  try {
+    await fetch(`${api}/push/receipt`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ delivery_id: id, event: kind }),
+    });
+  } catch {
+    // potvrzení je jen diagnostika
+  }
+}
 
 /** Hotovo / Odložit přímo z oznámení (cookie relace, stejné endpointy jako aplikace). */
 async function reminderAction(action, reminderId) {
@@ -120,13 +142,15 @@ function openApp(path) {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
+  // MRK-248: potvrzení kliku běží souběžně s akcí – jedno waitUntil, ať worker neskončí dřív
+  const finish = (work) => event.waitUntil(Promise.all([receipt(data.deliveryId, "clicked"), work]));
   // Jen cesty v rámci aplikace – nikdy cizí URL z obsahu zprávy.
   const raw = data.url;
   const path = typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/reminders";
   const reminderId = positiveId(data.reminderId);
   const attendance = data.attendance ? attendanceRef(data.attendance.subjectId, data.attendance.week) : null;
   if (attendance && (event.action === "present" || event.action === "absent")) {
-    event.waitUntil(
+    finish(
       attendanceAction(attendance, event.action === "present").then((ok) =>
         // nepovedlo se (offline, odhlášeno, týden bez výuky…) → otevřít Školu, ať to jde zapsat ručně
         ok ? undefined : openApp(`/school?subject=${attendance.subjectId}`),
@@ -135,7 +159,7 @@ self.addEventListener("notificationclick", (event) => {
     return;
   }
   if (reminderId && (event.action === "done" || event.action === "snooze")) {
-    event.waitUntil(
+    finish(
       reminderAction(event.action, reminderId).then((ok) =>
         // nepovedlo se (offline, odhlášeno…) → otevřít Připomínky, ať to jde udělat ručně
         ok ? undefined : openApp(`/reminders?reminder=${reminderId}`),
@@ -143,5 +167,5 @@ self.addEventListener("notificationclick", (event) => {
     );
     return;
   }
-  event.waitUntil(openApp(path));
+  finish(openApp(path));
 });

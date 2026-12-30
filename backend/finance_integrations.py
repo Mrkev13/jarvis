@@ -10,6 +10,7 @@ from sqlalchemy import or_
 
 import quick_add_text as qt
 from goal_history_service import compute_goal_progress_and_value
+from export_datasets import FINANCE_EXPORTS
 from models import FinanceTransaction, Goal
 from module_contracts import (
     ChangeSource, activity_changes, event_changes,
@@ -280,6 +281,7 @@ def finance_event_change(event, title):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    exports=FINANCE_EXPORTS,  # MRK-241: jen samostatný autorizovaný export (finance=True)
     changes=(ChangeSource("finance", areas=frozenset({"finance"}),
                           from_event=finance_event_change,
                           from_activity=activity_changes({"finance_transaction": "/finance?transaction={id}"}, "/finance")),),

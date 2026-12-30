@@ -830,6 +830,11 @@ print(_hash_pin("123456"))
 - **Scheduler**: job `standa_hub_weekly_review` (`WEEKLY_REVIEW_CHECK_SECONDS`, default 900 s, první běh
   po startu). Claim přes podmíněný UPDATE, `generating` starší 10 min se převezme, max 4 pokusy, odstupy jako
   Phase F (denní limit 3 h, output_limit 6 h…). Chyba nikdy neovlivní připomínky ani Denní přehled.
+- **Bez cesty do slepé uličky (MRK-260)**: text AI, který neprojde kontrolou faktů (`grounding_rejected`), se
+  u prvního přehledu týdne nahradí přehledem z dat (`deterministic_content`, `ai_fallback: "grounding_rejected"`,
+  status `ready`, štítek „Náhled z dat – bez AI shrnutí“); u přegenerování zůstává předchozí verze. Řádek
+  zaseknutý v `generating` déle než `STALE_GENERATING` (pád / restart uprostřed volání) hlásí `payload` jako
+  `failed` / `interrupted` (u Denního přehledu stejně), takže stránka nabídne Vytvořit a `_claim` ho převezme.
 - **Notifikace**: jedna `weekly_review` na týden (dedupe `weekly_review:<pondělí>`, odkaz `/review`), jen
   u plánovaného/dohnaného přehledu. Web Push stávající frontou (`deliverable_types`, `WEEKLY_REVIEW_PUSH`).
 - **API** (session auth): `GET /weekly-review` (aktuální týden + deterministický náhled `fallback`),
@@ -897,6 +902,8 @@ print(_hash_pin("123456"))
 - **Nastavení** v `jarvis_settings` pod klíčem `evening_review` (`{enabled, time}`, výchozí zapnuto 21:00);
   `PUT /evening-review/settings` validuje HH:MM a zapisuje Aktivitu ve stejné transakci (beze změny = bez zápisu).
   `GET /evening-review` = nastavení + `due` + obsah. Router registruje jádro (`CORE_INTEGRATIONS.routers`).
+- **Scheduler**: job `standa_hub_google_calendar` (MRK-144, každých 5 min se `SCHEDULER_ENABLED`) promítá rozvrh do
+  Google kalendáře „Standa Hub“; bez připojení / vypnutý nic nedělá, po chybě prodleva (docs/google-calendar-write.md §10).
 - **Scheduler**: job `standa_hub_evening_review` (`EVENING_REVIEW_CHECK_SECONDS`, default 300 s) běží jen
   v už spuštěném scheduleru; po nastaveném čase **nejvýš jedna** notifikace `evening_review` za den
   (dedupe `evening_review:<datum>`, odkaz `/today#uzaverka`, včerejší se uzavře). `EVENING_REVIEW_ENABLED=false`
