@@ -73,3 +73,49 @@ class FakeProvider:
         if callable(outcome):
             return outcome(target_id)
         return outcome
+
+
+class FakeGoogleCalendar:
+    """MRK-143: fake Google OAuth + Calendar v3 (bez sítě). Tokeny jsou rozpoznatelné řetězce, aby šlo ověřit, že se
+    nikde neobjeví. `fail` = {metoda: kategorie chyby} pro další volání té metody."""
+
+    REFRESH = "1//refresh-SECRET-token"
+    ACCESS = "ya29.access-SECRET-token"
+
+    def __init__(self):
+        self.calendars: dict[str, str] = {}
+        self.calls: list[tuple] = []
+        self.fail: dict[str, str] = {}
+        self.revoked = False
+
+    def _maybe_fail(self, name):
+        from modules.calendar.google_write import GoogleError
+        category = self.fail.pop(name, None)
+        if category:
+            raise GoogleError(category)
+
+    def exchange_code(self, code, verifier):
+        self.calls.append(("exchange_code", code, bool(verifier)))
+        self._maybe_fail("exchange_code")
+        self.revoked = False
+        return self.REFRESH
+
+    def access_token(self, refresh_token):
+        from modules.calendar.google_write import GoogleError
+        self.calls.append(("access_token",))
+        self._maybe_fail("access_token")
+        if self.revoked or refresh_token != self.REFRESH:
+            raise GoogleError("invalid_grant")
+        return self.ACCESS
+
+    def calendar_exists(self, access, calendar_id):
+        self.calls.append(("calendar_exists", calendar_id))
+        self._maybe_fail("calendar_exists")
+        return calendar_id in self.calendars
+
+    def create_calendar(self, access, summary):
+        self.calls.append(("create_calendar", summary))
+        self._maybe_fail("create_calendar")
+        cal_id = f"hub{len(self.calendars) + 1}@group.calendar.google.com"
+        self.calendars[cal_id] = summary
+        return cal_id

@@ -495,14 +495,48 @@ class GenerateTestCase(WeeklyTestBase):
         [fc] = self.content()["forecasts"]
         self.assertNotRegex(fc["statement"], "stres|motivac")
 
-    def test_mostly_hallucinated_answer_is_rejected(self):
+    def test_mostly_hallucinated_answer_falls_back_to_data_only_review(self):
+        """MRK-260: text AI neprošel kontrolou faktů → uloží se přehled z dat (bez AI), ne trvalé „failed“
+        (produkce 30. 12.: týden s málo daty 2× po sobě grounding_rejected → /health degraded)."""
         self.seed_normal()
         bad = [{"ref": f"assignment:{900 + i}", "text": "x"} for i in range(4)]
         self.gen(FakeLLM(answer(wins=bad, concerns=bad, comparisons=[], next_week=[], forecasts=[], focus=[])))
         row = self.row()
-        self.assertEqual((row.status, row.error_category), ("failed", "grounding_rejected"))
-        self.assertIsNone(row.content)
-        self.assertEqual(self.notes(), [])
+        c = self.content()
+        self.assertEqual((row.status, row.error_category), ("ready", None))
+        self.assertEqual((c["ai_fallback"], c["deterministic"]), ("grounding_rejected", True))
+        self.assertNotIn("assignment:900", row.content, "nic z odmítnutého textu AI")
+        self.assertEqual(len(self.notes()), 1, "plánovaný přehled se oznámí jako každý jiný")
+        p = self.q(lambda db: wr.payload(db, SUN19 + timedelta(minutes=1)))
+        self.assertEqual((p["status"], p["review"]["ai_fallback"]), ("ready", "grounding_rejected"))
+
+    def test_rejected_regeneration_keeps_previous_ai_review(self):
+        self.seed_normal()
+        self.gen(FakeLLM(), trigger="manual")
+        before = self.row().content
+        bad = [{"ref": f"assignment:{900 + i}", "text": "x"} for i in range(4)]
+        self.gen(FakeLLM(answer(wins=bad, concerns=bad, comparisons=[], next_week=[], forecasts=[], focus=[])),
+                 now=SUN19 + timedelta(hours=1), trigger="manual", regenerate=True)
+        row = self.row()
+        self.assertEqual((row.status, row.error_category, row.content),
+                         ("ready", "regenerate_failed:grounding_rejected", before))
+
+    def test_interrupted_generating_is_shown_as_retryable(self):
+        """MRK-260: řádek zaseknutý v `generating` (restart uprostřed volání) se po 10 min hlásí jako přerušený
+        – stránka nabídne Vytvořit a ruční generování ho převezme."""
+        self.seed_normal()
+        ws = wr.due_week(SUN19)
+        self.q(lambda db: (db.add(WeeklyReview(week_start=ws, status="generating", trigger="manual", attempts=5,
+                                              grounding_fixes=0, regenerated_count=0, created_at=SUN19,
+                                              updated_at=SUN19)), db.commit()))
+        fresh = self.q(lambda db: wr.payload(db, SUN19 + timedelta(minutes=5)))
+        self.assertEqual(fresh["status"], "generating", "čerstvý běh se pořád hlásí jako běžící")
+        later = SUN19 + timedelta(minutes=30)
+        p = self.q(lambda db: wr.payload(db, later))
+        self.assertEqual((p["status"], p["error_category"]), ("failed", "interrupted"))
+        self.assertIn("přerušilo", p["error_text"])
+        self.gen(FakeLLM(), now=later, trigger="manual")
+        self.assertEqual(self.row().status, "ready")
 
     def test_malformed_json_is_invalid_response(self):
         self.seed_normal()
