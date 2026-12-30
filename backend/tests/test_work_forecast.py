@@ -75,6 +75,16 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(r["projection"]["free_days"], 19)
         self.assertEqual(r["estimate_total"]["hours"], round(4 + 6 + r["projection"]["hours"], 2))
 
+    def test_scenario_includes_shifts_entered_ahead(self):
+        """Codex P2: scénář „ještě N h do konce měsíce“ už zahrnuje zapsané budoucí směny – nepřičítat je znovu."""
+        shifts = [Shift(date(2026, 11, 5), 8, 100), Shift(date(2026, 11, 20), 10, 100)]
+        r = forecast(shifts, TODAY, scenario_hours=20)
+        self.assertEqual(r["scheduled_ahead"]["hours"], 10)
+        self.assertEqual(r["estimate_total"], {"hours": 28, "earnings": 2800, "basis": "scenario"})
+        r = forecast(shifts, TODAY)
+        self.assertEqual(r["estimate_total"]["hours"], round(8 + 10 + r["projection"]["hours"], 2),
+                         "bez scénáře se zapsané směny dál počítají jednou")
+
     def test_month_boundary_and_closed_or_future_month(self):
         shifts = [Shift(date(2026, 10, 31), 6, 200), Shift(date(2026, 11, 1), 3, 200)]
         r = forecast(shifts, TODAY)

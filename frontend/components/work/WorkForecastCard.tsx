@@ -60,15 +60,15 @@ export function WorkForecastCard({ version }: { version?: unknown }) {
           </dl>
           {f.scheduled_ahead.shifts ? (
             <p className="text-xs text-ink-2" data-forecast-ahead="">
-              Zapsáno dopředu: {formatHours(f.scheduled_ahead.hours)} ({formatCzkExact(f.scheduled_ahead.earnings)}) – v odhadu
-              započteno jednou.
+              Zapsáno dopředu: {formatHours(f.scheduled_ahead.hours)} ({formatCzkExact(f.scheduled_ahead.earnings)}) –{" "}
+              {f.scenario ? "zahrnuto ve scénáři." : "v odhadu započteno jednou."}
             </p>
           ) : null}
           <p className="text-xs text-ink-muted" data-forecast-basis="">{basisText(f)}</p>
           {f.status === "current" ? (
             <FormField
               label="Scénář: kolik hodin ještě odpracuješ do konce měsíce"
-              hint="Nech prázdné pro odhad podle dosavadního tempa."
+              hint="Včetně směn zapsaných dopředu. Nech prázdné pro odhad podle dosavadního tempa."
               error={invalid ? `Zadej číslo 0–${MAX_SCENARIO_HOURS}.` : undefined}
             >
               {(props) => (

@@ -708,6 +708,10 @@ for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
   await card.locator("[data-forecast-scenario]").fill("10");
   await card.getByText("Scénář: ještě 10 h × 220 Kč/h.").waitFor({ timeout: 4000 }).catch(() => undefined);
   check(`práce ${label}: scénář přepočítá odhad`, /Scénář: ještě 10 h × 220 Kč\/h\./.test(await card.locator("[data-forecast-basis]").innerText()));
+  check(`práce ${label}: scénář zahrnuje zapsané směny (bez dvojího započtení)`,
+    /zahrnuto ve scénáři/.test(await card.locator("[data-forecast-ahead]").innerText().catch(() => ""))
+    && /≈ 30 h celkem/.test(await card.locator("[data-forecast-estimate]").innerText().catch(() => "")),
+    await card.locator("[data-forecast-estimate]").innerText().catch(() => ""));
   await card.locator("[data-forecast-scenario]").fill("abc");
   check(`práce ${label}: neplatný scénář je hlášen`, /Zadej číslo 0–744/.test(await card.innerText()));
   check(`práce ${label}: odhad bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);

@@ -69,12 +69,14 @@ function workForecast(scenarioRaw) {
   const projection = { basis: "average", hours: 40, rate: 220, earnings: 8800, worked_days: 5, elapsed_days: 10,
     remaining_days: 20, free_days: 19, avg_hours_per_worked_day: 4, worked_day_share: 0.5 };
   const scenario = hours === null ? null : { basis: "scenario", hours, rate: 220, earnings: Math.round(hours * 220 * 100) / 100 };
-  const chosen = scenario || projection;
   return {
     month: "2026-11", status: "current", today: "2026-11-10", days_in_month: 30,
     actual: { hours: 20, earnings: 4240, shifts: 5, worked_days: 5, rates: [200, 220] },
     scheduled_ahead: { hours: 6, earnings: 1320, shifts: 1 }, last_rate: 220, projection, scenario,
-    estimate_total: { hours: 20 + 6 + chosen.hours, earnings: 4240 + 1320 + chosen.earnings, basis: chosen.basis },
+    // scénář už zahrnuje směny zapsané dopředu (6 h) – přičítají se jen k projekci průměrem
+    estimate_total: scenario
+      ? { hours: 20 + scenario.hours, earnings: 4240 + scenario.earnings, basis: "scenario" }
+      : { hours: 20 + 6 + projection.hours, earnings: 4240 + 1320 + projection.earnings, basis: "average" },
     is_estimate: true,
   };
 }

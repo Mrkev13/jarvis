@@ -102,11 +102,15 @@ def forecast(shifts: list[Shift], today: date, *, year: int | None = None, month
         scenario = {"basis": "scenario", "hours": round(scenario_hours, 2), "rate": rate,
                     "earnings": _money(scenario_hours * rate)}
 
-    chosen = scenario or projection
+    # Scénář = všechny hodiny, které ještě odpracuješ do konce měsíce, včetně směn zapsaných dopředu – nahrazuje
+    # je i projekci (jinak by se zapsané budoucí směny započetly dvakrát). Průměr = zapsané dopředu + volné dny.
     total = None
-    if chosen is not None:
-        total = {"hours": round(actual_hours + ahead_hours + chosen["hours"], 2),
-                 "earnings": _money(actual_earnings + ahead_earnings + chosen["earnings"]), "basis": chosen["basis"]}
+    if scenario is not None:
+        total = {"hours": round(actual_hours + scenario["hours"], 2),
+                 "earnings": _money(actual_earnings + scenario["earnings"]), "basis": "scenario"}
+    elif projection is not None:
+        total = {"hours": round(actual_hours + ahead_hours + projection["hours"], 2),
+                 "earnings": _money(actual_earnings + ahead_earnings + projection["earnings"]), "basis": "average"}
 
     return {
         "month": f"{year:04d}-{month:02d}", "status": status, "today": today.isoformat(),
