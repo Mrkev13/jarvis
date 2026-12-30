@@ -218,3 +218,18 @@ test('anySourceConfigured, connectedSources a syncNotice', () => {
     'Přidáno 3, změněno 1, zrušeno 0. Nepodařilo se načíst: Google Kalendář (uložené události zůstaly).');
   assert.ok(!calendar.syncNotice(partial, available).includes('feed_unavailable'));
 });
+
+// MRK-143: stav karty „Zápis do Google Kalendáře“
+test('googleWriteView: nenastaveno, nepřipojeno, odpojeno po invalid_grant, výpadek, připojeno', async () => {
+  const { googleWriteView } = await import('./lib.ts');
+  const base = { configured: true, connected: false, calendar_ready: false, calendar_name: 'Standa Hub', last_sync_at: null, last_check_at: null, error: null, error_text: null };
+  assert.equal(googleWriteView({ ...base, configured: false }).label, 'nenastaveno');
+  assert.equal(googleWriteView(base).label, 'nepřipojeno');
+  const revoked = googleWriteView({ ...base, error: 'invalid_grant', error_text: 'Google přístup odvolal nebo vypršel – připoj účet znovu.' });
+  assert.deepEqual([revoked.label, revoked.tone], ['odpojeno', 'danger']);
+  const down = googleWriteView({ ...base, connected: true, calendar_ready: true, error: 'unavailable', error_text: 'Google nedostupný – zkus to později.' });
+  assert.deepEqual([down.label, down.tone], ['Google nedostupný', 'warning']);
+  const ok = googleWriteView({ ...base, connected: true, calendar_ready: true });
+  assert.equal(ok.label, 'připojeno');
+  assert.match(ok.detail, /zatím nezapisují/);
+});
