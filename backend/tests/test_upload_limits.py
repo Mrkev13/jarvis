@@ -9,7 +9,7 @@ TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
-from fastapi import HTTPException  # noqa: E402
+from upload_limits import UploadTooLarge  # noqa: E402
 from starlette.requests import Request  # noqa: E402
 
 import replay_fixtures as fx  # noqa: E402
@@ -43,7 +43,7 @@ class ReadBodyLimitedTestCase(unittest.TestCase):
 
     def test_chunked_over_limit_stops_early(self):
         req, sent = _request([b"x" * 4] * 100)  # 400 B bez Content-Length
-        with self.assertRaises(HTTPException) as ctx:
+        with self.assertRaises(UploadTooLarge) as ctx:
             self.run_read(req, 10)
         self.assertEqual(ctx.exception.status_code, 413)
         self.assertEqual(ctx.exception.detail, {"error": "invalid_file", "message": "Moc velké."})
@@ -51,13 +51,13 @@ class ReadBodyLimitedTestCase(unittest.TestCase):
 
     def test_declared_length_over_limit_reads_nothing(self):
         req, sent = _request([b"x" * 50], headers=[("content-length", "50")])
-        with self.assertRaises(HTTPException):
+        with self.assertRaises(UploadTooLarge):
             self.run_read(req, 10)
         self.assertEqual(sent["n"], 0)
 
     def test_lying_content_length_is_still_capped(self):
         req, _ = _request([b"x" * 8] * 5, headers=[("content-length", "5")])
-        with self.assertRaises(HTTPException):
+        with self.assertRaises(UploadTooLarge):
             self.run_read(req, 10)
 
 

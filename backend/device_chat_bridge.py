@@ -6,7 +6,7 @@ Agent na PC (token zařízení) volá tytéž cesty jako chat v Hubu:
   v Hubu a naopak; historie, shrnutí, paměť i osobnost řeší `main.chat` → `ai.ask_ai` beze změny;
 - návrh změny (pending action) se jen ukáže jako karta s náhledem; zápis až po „Potvrdit“ přes
   `ai.execute_confirm_action` (stale check, provedení, audit „ai_confirm“, undo) – stejně jako v Hubu;
-- „Zrušit“ = `ai.reject_pending`.
+- „Zrušit“ = `pending_actions.reject_pending`.
 
 Finance do AI nejdou (MRK-60) – hlídá to `ask_ai` stejně jako v Hubu; tady se nic dalšího do LLM neposílá.
 Importy `main` / `ai` jsou líné (main importuje routery modulů → cyklus).
@@ -146,12 +146,11 @@ def confirm(action_id: str) -> dict:
 
 
 def reject(db, action_id: str) -> dict:
-    import ai
-    from fastapi import HTTPException
+    import pending_actions
 
-    ai.check_pending_expired(db)
+    pending_actions.check_pending_expired(db)
     try:
-        ai.reject_pending(db, str(action_id))
-    except HTTPException as exc:
+        pending_actions.reject_pending(db, str(action_id))
+    except pending_actions.PendingActionError as exc:
         raise ChatBridgeError(exc.status_code, "Návrh už neplatí." if exc.status_code == 409 else "Návrh nenalezen.")
     return {"ok": True, "text": "Návrh zrušen."}

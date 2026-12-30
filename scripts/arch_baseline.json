@@ -3,10 +3,7 @@
   "rules": {
     "naive-time": {},
     "private-import": {},
-    "http-in-service": {
-      "backend/ai.py": 7,
-      "backend/upload_limits.py": 1
-    },
+    "http-in-service": {},
     "env-outside-config": {
       "backend/ai.py": 2,
       "backend/auth_service.py": 2,
@@ -26,8 +23,8 @@
     }
   },
   "file-size": {
-    "backend/ai.py": 1043,
-    "backend/main.py": 3152,
+    "backend/ai.py": 921,
+    "backend/main.py": 3114,
     "backend/models.py": 1054,
     "backend/mutation_service.py": 1097,
     "backend/offsite_backup.py": 955,

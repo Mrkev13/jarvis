@@ -1,20 +1,21 @@
 import json
-import zlib
 import os
 import time
 import types
 from datetime import datetime, timedelta
 
 from dotenv import load_dotenv
-from fastapi import HTTPException
 from openai import OpenAI
-from sqlalchemy import update as _sql_update
 
 from tool_registry import MANUAL_ONLY_SPECS, READ_SPECS, TOOL_SPECS, TOOLS_BY_NAME, WRITE_SPECS
 from activity_service import log_activity
 from finance_ai_policy import FINANCE_AREA
 from database import SessionLocal
 from models import PendingAction
+from pending_actions import (  # MRK-222: stavový automat pending akcí
+    PendingActionError, audit_entity_id, check_pending_expired, claim_pending_action, finalize_executed_with_undo,
+    finalize_pending_status, get_pending_action,
+)
 from time_utils import now_local, utc_now
 from text_utils import WEEKDAYS_CZ, ai_action_label, ai_action_summary
 from context_service import CurrentContext, build_current_context
@@ -149,115 +150,6 @@ def _store_pending_action(db, tool: str, arguments: dict, *, ttl_minutes: int = 
     return str(pa.id)
 
 
-def get_pending_action(db, pending_id: str) -> dict | None:
-    try:
-        pid = int(pending_id)
-    except (ValueError, TypeError):
-        return None
-    pa = db.query(PendingAction).filter(PendingAction.id == pid).first()
-    if pa is None:
-        return None
-    try:
-        args = json.loads(pa.arguments) if pa.arguments else {}
-    except Exception:
-        args = {}
-    return {
-        "id": str(pa.id),
-        "tool": pa.tool,
-        "arguments": args,
-        "status": pa.status,
-        "created_at": pa.created_at,
-        "expires_at": pa.expires_at,
-    }
-
-
-def check_pending_expired(db) -> int:
-    now = utc_now()
-    stmt = (
-        _sql_update(PendingAction)
-        .where(PendingAction.status == "pending")
-        .where(PendingAction.expires_at.is_not(None))
-        .where(PendingAction.expires_at < now)
-        .values(status="expired")
-    )
-    result = db.execute(stmt)
-    affected = int(result.rowcount or 0)
-    if affected:
-        db.commit()
-    return affected
-
-
-def _audit_entity_id(action_id) -> int:
-    """Stabilní id pro audit: id PendingAction. (Dřív hash() – v Pythonu se mění s každým startem.)"""
-    try:
-        return int(action_id)
-    except (TypeError, ValueError):
-        return zlib.crc32(str(action_id).encode("utf-8")) % (10**8)
-
-
-def _confirm_pending_action_atomically(db, pending_id: str) -> dict | None:
-    try:
-        pid = int(pending_id)
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=404, detail="Pending action not found")
-    pa = db.query(PendingAction).filter(PendingAction.id == pid).first()
-    if pa is None:
-        raise HTTPException(status_code=404, detail="Pending action not found")
-    if pa.status != "pending":
-        raise HTTPException(status_code=409, detail="Pending already processed")
-    stmt = (
-        _sql_update(PendingAction)
-        .where(PendingAction.id == pid)
-        .where(PendingAction.status == "pending")
-        .values(status="executing")
-    )
-    result = db.execute(stmt)
-    if result.rowcount != 1:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Pending already processed")
-    # Claim se commitne hned (AGENTS.md §4.2): executor zapisuje ve vlastní session; kdyby proces spadl
-    # uprostřed, zůstane „executing" a start ho označí jako failed – akce se nedá potvrdit podruhé.
-    db.commit()
-    db.refresh(pa)
-    try:
-        args = json.loads(pa.arguments) if pa.arguments else {}
-    except Exception:
-        args = {}
-    return {
-        "id": str(pa.id),
-        "tool": pa.tool,
-        "arguments": args,
-        "status": pa.status,
-        "created_at": pa.created_at,
-        "expires_at": pa.expires_at,
-    }
-
-
-def _finalize_pending_status(db, pending_id: str, new_status: str):
-    try:
-        pid = int(pending_id)
-    except (ValueError, TypeError):
-        return
-    pa = db.query(PendingAction).filter(PendingAction.id == pid).first()
-    if pa:
-        pa.status = new_status
-        db.commit()
-
-
-def _finalize_executed_with_undo(db, pending_id: str, undo_record: dict) -> None:
-    pa = db.query(PendingAction).filter(PendingAction.id == int(pending_id)).first()
-    if pa is None:
-        return
-    try:
-        args = json.loads(pa.arguments) if pa.arguments else {}
-    except json.JSONDecodeError:
-        args = {}
-    args["undo"] = undo_record
-    pa.arguments = json.dumps(args, ensure_ascii=False, default=str)
-    pa.status = "executed"
-    db.commit()
-
-
 def propose_undo_action(action_id: str) -> dict:
     """Tlačítko „Vrátit" v UI: z provedené akce udělá undo pending akci (stejné potvrzení jako ostatní)."""
     db = SessionLocal()
@@ -301,20 +193,6 @@ def _stored_source(db, action_id) -> str | None:
     except (TypeError, ValueError):
         return None
     return args.get(PENDING_SOURCE_KEY) if isinstance(args, dict) else None
-
-
-def reject_pending(db, pending_id: str):
-    try:
-        pid = int(pending_id)
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=404, detail="Pending action not found")
-    pa = db.query(PendingAction).filter(PendingAction.id == pid).first()
-    if pa is None:
-        raise HTTPException(status_code=404, detail="Pending action not found")
-    if pa.status != "pending":
-        raise HTTPException(status_code=409, detail="Pending already processed")
-    pa.status = "rejected"
-    db.commit()
 
 
 def _message_to_dict(m):
@@ -913,8 +791,8 @@ def execute_confirm_action(action_id: str):
         check_pending_expired(db)
 
         try:
-            stored = _confirm_pending_action_atomically(db, action_id)
-        except HTTPException as he:
+            stored = claim_pending_action(db, action_id)
+        except PendingActionError as he:
             try:
                 origin = _stored_source(db, action_id)  # opakované potvrzení akce z Dnes / Rychlého přidání
                 log_activity(
@@ -922,7 +800,7 @@ def execute_confirm_action(action_id: str):
                     (f"Potvrzení akce #{action_id} selhalo: {he.detail}" if origin in MANUAL_SOURCES
                      else f"Potvrzení akce AI #{action_id} selhalo: {he.detail}"),
                     entity_type="PendingAction",
-                    entity_id=_audit_entity_id(action_id),
+                    entity_id=audit_entity_id(action_id),
                     user_context=origin if origin in MANUAL_SOURCES else "ai_confirm"
                 )
                 db.commit()
@@ -956,13 +834,13 @@ def execute_confirm_action(action_id: str):
 
         fn = WRITE_TOOL_FUNCTIONS.get(tool_name) or (MANUAL_ONLY_TOOL_FUNCTIONS.get(tool_name) if manual else None)
         if fn is None:
-            _finalize_pending_status(db, action_id, "failed")
+            finalize_pending_status(db, action_id, "failed")
             try:
                 log_activity(
                     db, "system", "error",
                     f"Neznámý write tool: {tool_name}",
                     entity_type="ToolRegistry",
-                    entity_id=_audit_entity_id(action_id),
+                    entity_id=audit_entity_id(action_id),
                     user_context="ai_confirm"
                 )
                 db.commit()
@@ -989,10 +867,10 @@ def execute_confirm_action(action_id: str):
             undo_record = result.pop("undo", None) if isinstance(result, dict) else None
             if undo_record is not None:
                 # Phase C: data pro vrácení se uloží do původní akce ve stejném commitu jako stav executed.
-                _finalize_executed_with_undo(db, action_id, undo_record)
+                finalize_executed_with_undo(db, action_id, undo_record)
                 result["undo_available"] = bool(undo_record.get("supported"))
             else:
-                _finalize_pending_status(db, action_id, "executed")
+                finalize_pending_status(db, action_id, "executed")
 
             # Rychlé přidání / Dnes: záznam do Aktivity zapsal sám tool (user_context=zdroj) – není to akce AI.
             if not manual:
@@ -1002,7 +880,7 @@ def execute_confirm_action(action_id: str):
                     log_activity(
                         db, "ai", "approve", summary,
                         entity_type=tool_name,
-                        entity_id=_audit_entity_id(action_id),
+                        entity_id=audit_entity_id(action_id),
                         user_context="ai_confirm"
                     )
                     db.commit()
@@ -1016,7 +894,7 @@ def execute_confirm_action(action_id: str):
                 "result": result,
             }
         except Exception as exc:
-            _finalize_pending_status(db, action_id, "failed")
+            finalize_pending_status(db, action_id, "failed")
             try:
                 # MRK-71: a failed Finance write (manual Quick Add) can carry amounts in the error text → log it under
                 # Finance, which AI activity/briefing/weekly filters exclude, instead of "system".
@@ -1026,7 +904,7 @@ def execute_confirm_action(action_id: str):
                     (f"{MANUAL_SOURCES[source]} – {ai_action_label(tool_name)}: {str(exc)[:120]}" if manual
                      else f"Akci AI se nepodařilo provést – {ai_action_label(tool_name)}: {str(exc)[:120]}"),
                     entity_type=tool_name,
-                    entity_id=_audit_entity_id(action_id),
+                    entity_id=audit_entity_id(action_id),
                     user_context=user_context
                 )
                 db.commit()
