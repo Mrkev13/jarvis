@@ -118,6 +118,23 @@ const api = async (p) => (await fetch(API + p)).json();
   await ctx.close();
 }
 
+// Codex P2 (#284): odkaz z hledání / Změn na zpracovanou a archivovanou položku otevře správný pohled
+{
+  const jpost = (p, body) => fetch(API + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const done = (await (await jpost("/inbox", { text: "Odkaz na zpracovanou položku", client_key: "check-link-done-1" })).json()).item;
+  await jpost(`/inbox/${done.id}/done`, {});
+  const arch = (await (await jpost("/inbox", { text: "Odkaz na archivovanou položku", client_key: "check-link-arch-1" })).json()).item;
+  await jpost(`/inbox/${arch.id}/archive`, {});
+  for (const [it, tab] of [[done, "Zpracované"], [arch, "Archiv"]]) {
+    const { ctx, page } = await open(`/inbox?item=${it.id}`);
+    const row = page.locator(`[data-search-target="item-${it.id}"]`);
+    await row.waitFor({ timeout: 5000 }).catch(() => undefined);
+    check(`odkaz ?item=: ${tab} – řádek načtený`, await row.count() === 1);
+    check(`odkaz ?item=: aktivní záložka ${tab}`, (await page.getByRole("tab", { selected: true }).innerText()).includes(tab));
+    await ctx.close();
+  }
+}
+
 await browser.close();
 const failed = results.filter((ok) => !ok).length;
 console.log(`\n${results.length - failed}/${results.length} kontrol prošlo`);

@@ -90,6 +90,11 @@ def execute_manage_inbox(plan: dict, user_context: str = "ai_confirm") -> dict:
         raise ValueError("Neplatná akce Inboxu")
     import inbox_conversions
 
+    from module_registry import current_access
+
+    # dostupnost se ověřuje znovu při potvrzení – modul mohl být mezi návrhem a potvrzením vypnut
+    if not current_access().is_available("inbox"):
+        raise StaleTarget("Modul Inbox je vypnutý – nic jsem nezměnil.")
     item_id, stamp, fields = int(plan["item_id"]), plan.get("stamp"), dict(plan.get("fields") or {})
     db = SessionLocal()
     try:

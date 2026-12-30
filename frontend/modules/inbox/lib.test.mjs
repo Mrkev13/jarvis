@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { captureBody, convertBody, convertForm, emptyText, itemMeta, newClientKey, suggestionLabel } from "./lib.ts";
+import { captureBody, convertBody, convertForm, emptyText, itemMeta, newClientKey, suggestionLabel, targetItemId } from "./lib.ts";
+import { createModuleAccess } from "../../lib/modules.ts";
 import { INBOX_UI } from "./manifest.ts";
 import { MODULES, MODULE_UI } from "../../lib/modules.ts";
 import { NAV_PAGES } from "../../lib/navigation.ts";
@@ -54,4 +55,16 @@ test("manifest: registr bez centrálních úprav, navigace ve skupině Další",
   assert.deepEqual(MODULES.find((m) => m.id === "inbox")?.routes, ["/inbox"]);
   const page = NAV_PAGES.find((p) => p.href === "/inbox");
   assert.equal(page?.group, "more");
+});
+
+test("Codex P2 (#284): připomínka je jádro – převod na ni jde i při vypnutých Úkolech", () => {
+  const item = { id: 1, text: "Zavolat\nvíc", url: null, source: "manual", status: "new", suggestion: null, version: "v" };
+  assert.equal(createModuleAccess({}).isAvailable("reminders"), false, "reminders není přepínatelný modul – nesmí se ptát přes access");
+  assert.equal(convertForm(item).target, "personal_task");
+  assert.deepEqual(convertForm(item, false), { target: "reminder", title: "Zavolat", dueOn: "", dueLocal: "" });
+});
+
+test("Codex P2 (#284): cílový odkaz ?item= → id", () => {
+  assert.equal(targetItemId("12"), 12);
+  for (const bad of [null, "", "0", "-3", "x", "1.5", "1234567890"]) assert.equal(targetItemId(bad), null);
 });
