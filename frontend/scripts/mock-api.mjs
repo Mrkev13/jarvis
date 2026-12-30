@@ -944,6 +944,17 @@ function readBody(req) {
   });
 }
 
+// MRK-250: přihlášené relace (Nastavení → Bezpečnost). `/__mock/sessions/reset` vrátí výchozí stav.
+function initialAuthSessions() {
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  return [
+    { id: 11, device: "Chrome · Windows", ip_address: "100.64.0.2", created_at: ago(60 * 26), last_seen_at: ago(0), expires_at: ago(-60 * 24 * 29), current: true },
+    { id: 12, device: "Safari · iPhone", ip_address: "100.64.0.3", created_at: ago(60 * 50), last_seen_at: ago(14), expires_at: ago(-60 * 24 * 28), current: false },
+    { id: 13, device: "Firefox · Linux", ip_address: null, created_at: ago(60 * 24 * 6), last_seen_at: ago(60 * 24 * 3), expires_at: ago(-60 * 24 * 24), current: false },
+  ];
+}
+let authSessions = initialAuthSessions();
+
 createServer(async (req, res) => {
   const url = new URL(req.url, "http://mock");
   if (req.method === "OPTIONS") return send(res, req, 204);
@@ -951,6 +962,23 @@ createServer(async (req, res) => {
   const body = req.method === "GET" ? null : await readBody(req);
   if (url.pathname === "/auth/session/validate") {
     return respond(200, { valid: sessionOf(req) !== "expired", auth_disabled: false });
+  }
+  if (url.pathname === "/__mock/sessions/reset") { authSessions = initialAuthSessions(); return respond(200, { ok: true }, 0); }
+  if (url.pathname === "/auth/sessions" && req.method === "GET") return respond(200, { auth_disabled: false, sessions: authSessions }, 120);
+  if (url.pathname === "/auth/sessions/revoke-others" && req.method === "POST") {
+    const n = authSessions.filter((s) => !s.current).length;
+    authSessions = authSessions.filter((s) => s.current);
+    return respond(200, { ok: true, revoked: n }, 200);
+  }
+  {
+    const m = url.pathname.match(/^\/auth\/sessions\/(\d+)\/revoke$/);
+    if (m && req.method === "POST") {
+      const row = authSessions.find((s) => s.id === Number(m[1]));
+      if (!row) return respond(404, { detail: { error: "not_found", message: "Relace neexistuje nebo už je odhlášená." } });
+      if (row.current && !body?.confirm_current) return respond(409, { detail: { error: "confirm_current", message: "Potvrď odhlášení." } });
+      authSessions = authSessions.filter((s) => s.id !== row.id);
+      return respond(200, { ok: true, revoked: row.id, current: row.current }, 200);
+    }
   }
   if (url.pathname === "/auth/login" && req.method === "POST") {
     if (body?.pin === "1234") {
