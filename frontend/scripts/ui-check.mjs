@@ -5280,6 +5280,70 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
 }
 
+// MRK-272: výběr seznamu v URL – Škola (druh / předmět / řazení) a Úkoly (pohled): reload, návrat, neplatné hodnoty, mobil
+for (const width of [1366, 390]) {
+  const label = width > 800 ? "desktop" : "mobil";
+  await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+  const { ctx, page, errors } = await open("/school?kind=exam&subject=1&sort=latest", { width, height: 900 });
+  const filter = page.getByRole("group", { name: "Filtr termínů" });
+  const rows = (prefix) => page.locator(`[data-search-target^="${prefix}-"]`).count();
+  const values = async () => (await filter.locator("select").evaluateAll((els) => els.map((e) => e.value))).join("|");
+  check(`url filtr ${label}: odkaz nastaví výběr`, await eventually(async () => (await values()) === "exam|1|latest", 5000), await values());
+  check(`url filtr ${label}: jen zkoušky předmětu`, (await rows("assignment")) === 0 && (await rows("moodle")) === 0
+    && (await rows("exam")) === 1, `${await rows("exam")} zkoušek`);
+  await page.reload({ waitUntil: "networkidle" });
+  check(`url filtr ${label}: reload výběr zachová`, await eventually(async () => (await values()) === "exam|1|latest", 5000));
+  await filter.getByLabel("Druh").selectOption("assignment");
+  check(`url filtr ${label}: změna jde do URL`, await eventually(async () => new URL(page.url()).searchParams.get("kind") === "assignment", 3000), page.url());
+  await page.goto(BASE + "/reminders", { waitUntil: "networkidle" });
+  await page.goBack({ waitUntil: "networkidle" });
+  check(`url filtr ${label}: návrat zpět zachová výběr`, await eventually(async () => (await values()) === "assignment|1|latest", 5000), await values());
+  await filter.getByRole("button", { name: "Zrušit filtr" }).click();
+  check(`url filtr ${label}: zrušit filtr nechá řazení`, await eventually(async () => new URL(page.url()).search === "?sort=latest", 3000), page.url());
+  await page.goto(BASE + "/school?kind=<b>&subject=999&sort=x", { waitUntil: "networkidle" });
+  check(`url filtr ${label}: neplatné hodnoty = výchozí`, await eventually(async () => (await values()) === "all||soonest", 5000), await values());
+  check(`url filtr ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width < 800) {
+    await filter.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-filter-mobile.png` });
+  } else {
+    await filter.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-filter-desktop.png` });
+  }
+  check(`url filtr ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const views = [];
+  const payload = (view) => ({ date: "2026-10-11", view, counts: { today: 1, upcoming: 1, done: 1, archived: 0 },
+    tasks: view === "archived" ? [] : [{ id: { today: 1, upcoming: 2, done: 3 }[view], title: `Úkol ${view}`, status: view === "done" ? "done" : "open",
+      priority: "normal", priority_label: "Normální", due_on: null, due_label: null, overdue: false, note: null, estimate_minutes: null,
+      goal_id: null, goal_title: null, reminder: null, done_via_reminder: false, completed_at: null, archived: false, bucket: view, version: "v1" }] });
+  const stubTasks = async (p) => {
+    await p.route(/:8000\/tasks\/goals$/, (r) => r.fulfill({ json: { goals: [] } }));
+    await p.route(/:8000\/tasks\/2$/, (r) => r.fulfill({ json: { task: payload("upcoming").tasks[0] } }));
+    await p.route(/:8000\/tasks\?view=/, (r) => { const v = new URL(r.request().url()).searchParams.get("view"); views.push(v); return r.fulfill({ json: payload(v) }); });
+  };
+  const { ctx, page, errors } = await open("/tasks?view=done", { width: 390, height: 844, setup: stubTasks });
+  const tab = (name) => page.getByRole("tab", { name: new RegExp(`^${name}`) });
+  check("url úkoly: ?view=done otevře Hotovo", await eventually(async () => (await tab("Hotovo").getAttribute("aria-selected")) === "true", 5000));
+  await tab("Nadcházející").click();
+  check("url úkoly: přepnutí jde do URL", await eventually(async () => new URL(page.url()).searchParams.get("view") === "upcoming", 3000), page.url());
+  await page.reload({ waitUntil: "networkidle" });
+  check("url úkoly: reload pohled zachová", await eventually(async () => (await tab("Nadcházející").getAttribute("aria-selected")) === "true", 5000));
+  await tab("Dnes").click();
+  check("url úkoly: výchozí pohled = čistá URL", await eventually(async () => new URL(page.url()).search === "", 3000), page.url());
+  await page.goto(BASE + "/tasks?view=__proto__", { waitUntil: "networkidle" });
+  check("url úkoly: neplatný pohled = Dnes", await eventually(async () => (await tab("Dnes").getAttribute("aria-selected")) === "true", 5000));
+  await page.goto(BASE + "/tasks?task=2", { waitUntil: "networkidle" });
+  check("url úkoly: cílový odkaz přepne na pohled úkolu", await eventually(async () => new URL(page.url()).searchParams.get("view") === "upcoming"
+    && new URL(page.url()).searchParams.get("task") === "2", 5000), page.url());
+  check("url úkoly: dotazy jen na povolené pohledy", views.every((v) => ["today", "upcoming", "done", "archived"].includes(v)), views.join(","));
+  check("url úkoly: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);
