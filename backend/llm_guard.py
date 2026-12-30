@@ -278,11 +278,19 @@ def reserve_or_raise(request_kwargs: dict, error_cls: type[Exception]) -> Ticket
         raise err from None
 
 
-def guarded_create(ticket: Ticket, create, request_kwargs: dict):
-    """Jeden pokus volání (raw response SDK) + vyrovnání rezervace: chyba → 0 tokenů (volání zůstává započtené)
-    a výjimka letí dál beze změny; úspěch → `usage.total_tokens` (chybí-li, zůstane odhad)."""
+def without_sdk_retries(client):
+    """Klient bez interních opakování SDK (review #260): jinak by jeden `create()` mohl poslat víc HTTP požadavků
+    na jednu rezervaci a obejít limit volání. Opakuje jen vnější smyčka, která před každým pokusem rezervuje znovu.
+    Fake klienti v testech `with_options` nemají – použijí se beze změny."""
+    with_options = getattr(client, "with_options", None)
+    return with_options(max_retries=0) if callable(with_options) else client
+
+
+def guarded_create(ticket: Ticket, client, request_kwargs: dict):
+    """Jeden pokus = právě jeden HTTP požadavek (SDK bez vlastních retry) + vyrovnání rezervace: chyba → 0 tokenů
+    (volání zůstává započtené) a výjimka letí dál beze změny; úspěch → `usage.total_tokens` (chybí-li, zůstane odhad)."""
     try:
-        raw = create(**request_kwargs)
+        raw = without_sdk_retries(client).chat.completions.with_raw_response.create(**request_kwargs)
     except BaseException:
         settle(ticket, 0)
         raise

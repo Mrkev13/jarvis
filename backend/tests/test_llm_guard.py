@@ -160,6 +160,38 @@ class ReserveTestCase(GuardTestBase):
         self.assertEqual(calls, 2, "chybný pokus i retry jsou volání")
         self.assertEqual(tokens, 120, "chybný pokus nespotřeboval tokeny (rezervace vrácena)")
 
+    def test_sdk_internal_retries_cannot_bypass_the_call_limit(self):
+        """Review #260: skutečný OpenAI SDK s max_retries=1 (jako GROQ_SDK_MAX_RETRIES) a mock transportem 500 → 200.
+        Každý HTTP požadavek musí mít vlastní rezervaci – SDK uvnitř jedné rezervace nesmí opakovat."""
+        import httpx
+        import openai
+
+        hits = []
+
+        def handler(request):
+            hits.append(request.url.path)
+            if len(hits) == 1:
+                return httpx.Response(500, json={"error": {"message": "boom"}})
+            return httpx.Response(200, json={
+                "id": "x", "object": "chat.completion", "created": 0, "model": MODEL,
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}})
+
+        client = openai.OpenAI(api_key="test-not-a-secret", base_url="http://127.0.0.1:9/v1", max_retries=1,
+                               http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+        day, _ = llm_guard.periods()
+        self.configure(daily_calls=1)
+        with patch("openai._base_client.time.sleep", lambda s: None), self.assertRaises(ai.DailyLimitError):
+            self.chat_call(client)
+        self.assertEqual(len(hits), 1, "SDK nesmí uvnitř jedné rezervace poslat druhý požadavek")
+        self.assertEqual(self.counters()[day][0], 1)
+
+        self.configure(daily_calls=10)
+        hits.clear()
+        self.chat_call(client)
+        self.assertEqual(len(hits), 2, "opakuje vnější smyčka (500 → 200)")
+        self.assertEqual(self.counters()[day][0], 1 + 2, "každý HTTP pokus = jedno započtené volání")
+
     def test_retry_after_limit_reached_mid_request_is_blocked(self):
         import openai
 

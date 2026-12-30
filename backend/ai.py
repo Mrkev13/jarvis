@@ -422,7 +422,7 @@ def _llm_create_with_retry(
         started = time.monotonic()
         ticket = llm_guard.reserve_or_raise(request_kwargs, DailyLimitError)  # mimo try: blokace ≠ chyba volání
         try:
-            raw = llm_guard.guarded_create(ticket, client.chat.completions.with_raw_response.create, request_kwargs)
+            raw = llm_guard.guarded_create(ticket, client, request_kwargs)  # SDK bez vlastních retry
             response = raw.parse()
         except _openai.RateLimitError as exc:
             last_exc = exc
