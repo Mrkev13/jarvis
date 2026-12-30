@@ -53,6 +53,8 @@ class LLMSettings:
     usage_logging: bool = True
     # A5: deterministický výběr menší sady toolů podle dotazu; False = vždy všechny tooly (dřívější chování).
     tool_routing: bool = True
+    # MRK-207: model pro analýzu snímku obrazovky z PC. Prázdné = Vision není nastavený (endpoint vrátí 503).
+    groq_vision_model: str = ""
 
 
 def _int_env(env: dict, name: str, default: int, *, min_value: int = 1) -> int:
@@ -107,6 +109,7 @@ def load_llm_settings(env: dict | None = None) -> LLMSettings:
         chat_max_tokens=_int_env(env, "AI_CHAT_MAX_TOKENS", DEFAULT_CHAT_MAX_TOKENS, min_value=256),
         usage_logging=_bool_env(env, "AI_USAGE_LOG", True),
         tool_routing=_bool_env(env, "AI_TOOL_ROUTING", True),
+        groq_vision_model=(env.get("GROQ_VISION_MODEL") or "").strip(),
     )
 
 
