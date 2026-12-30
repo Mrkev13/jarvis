@@ -1,0 +1,51 @@
+# Úkoly (MRK-233)
+
+Obecný seznam osobních úkolů mimo školu. Modul `tasks` (`backend/modules/tasks/`, `frontend/modules/tasks/`),
+stránka `/tasks`, výchozí zapnutý (Nastavení → Moduly; vypnutí data nemaže).
+
+## Data
+
+Tabulka `personal_tasks` (migrace `0050_personal_tasks`): název, stav `open`/`done`, priorita `low`/`normal`/`high`,
+termín (pražský den), poznámka, odhad v minutách, volitelný cíl (`goal_id`, jen nefinanční – MRK-60) a navázaná
+připomínka (`reminder_id`). Archivace = `archived_at` (nic se nemaže, jde obnovit).
+
+Pohledy stránky (počítá backend, `service.bucket`):
+
+| Pohled | Co obsahuje |
+| --- | --- |
+| Dnes | otevřené úkoly po termínu, s termínem dnes a bez termínu |
+| Nadcházející | otevřené úkoly s budoucím termínem |
+| Hotovo | hotové (vlastním stavem nebo přes navázanou připomínku) |
+| Archiv | archivované |
+
+## Připomínka – bez druhého seznamu
+
+Úkol jen odkazuje na běžnou připomínku (`reminder_service`), stav se nekopíruje:
+
+- splnění úkolu dokončí jeho aktivní připomínku (jedna transakce);
+- hotová připomínka (z Dnes, telefonu, draka) dělá úkol hotovým (`service.is_done`, „hotovo přes připomínku");
+- znovuotevření hotovou připomínku odpojí, archivace aktivní připomínku zruší;
+- Dnes a Denní přehled ukazují úkol s aktivní připomínkou jen jednou – jako připomínku.
+
+## Integrace
+
+- **Dnes:** úkoly s termínem (po termínu → Pozornost, dnes → Časová osa, do 7 dní → Nadcházející), akce Hotovo
+  (`POST /tasks/{id}/complete?source=today`). Úkol bez termínu do Dnes nepatří.
+- **Hledání:** typ `personal_task`, odkaz `/tasks?task={id}`.
+- **Denní přehled:** sekce po termínu / dnes / brzy.
+- **Hlídání:** pravidlo `tasks.overdue` (parametr `grace_days`, výchozí 1 den po termínu, bez pushe).
+- **Co se změnilo / Aktivita:** události `tasks.task.*` (docs/domain-events.md) + založení a úpravy s deltou.
+- **AI:** sekce CURRENT STATE „Osobní úkoly" (otevřené, s id) a write tooly `add_task` / `manage_task`
+  (`modules/tasks/ai_actions.py`): návrh → náhled → potvrzení → stale check (verze `updated_at`) → stejná cesta
+  jako REST. Slovo „úkol" je víceznačné (i Škola) – bez jiné oblasti dostane model tooly obou.
+
+## REST
+
+`GET /tasks?view=today|upcoming|done|archived`, `GET /tasks/goals`, `POST /tasks`, `PUT /tasks/{id}`,
+`POST /tasks/{id}/complete|reopen|archive|restore` (tělo `expected_updated_at` = stale check, 409),
+`PUT /tasks/{id}/reminder` (`remind_at_local` nebo `null`).
+
+## Ověření
+
+Backend `backend/tests/test_tasks.py`, frontend `frontend/modules/tasks/lib.test.mjs`, prohlížeč proti skutečnému
+backendu `node frontend/modules/tasks/browser-check.mjs` (postup v hlavičce skriptu).
