@@ -5,14 +5,14 @@ ruční opakování, výsledek, kategorie chyby) a potvrzení ze zařízení (zo
 žádný obsah upozornění. Omezená retence (30 dní, maže aplikace). Jen aditivní změna; downgrade tabulku zahodí
 (přijdeš jen o historii pokusů, samotná doručení v `deliveries` zůstanou).
 
-Revision ID: 0050_delivery_events
-Revises: 0049_integration_sync_states
+Revision ID: 0051_delivery_events
+Revises: 0050_personal_tasks
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0050_delivery_events"
-down_revision = "0049_integration_sync_states"
+revision = "0051_delivery_events"
+down_revision = "0050_personal_tasks"
 branch_labels = None
 depends_on = None
 
