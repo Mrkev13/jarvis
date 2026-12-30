@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 import access_log
 import ai_metrics
 import database
+import delivery_history
 import integration_status
 import ops_center
 from models import ActivityLog, BackupLog, Notification
@@ -33,6 +34,7 @@ router = APIRouter()
 # MRK-249: Provozní chyby (`ops_center.py`) – stejná sekce Systém, připojené tady, ať main.py neroste.
 router.include_router(ops_center.router)
 router.include_router(integration_status.router)  # MRK-247: Systém → Integrace
+router.include_router(delivery_history.router)  # MRK-248: historie doručení podle zařízení
 
 WEEKS = 8
 BACKUP_ROWS = 7

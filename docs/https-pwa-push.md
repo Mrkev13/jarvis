@@ -160,6 +160,31 @@ origin.
   new version take over immediately. To remove: *Vypnout* in Nastavení (`/settings#push`) (unsubscribe + server-side disable) or
   the browser's site settings.
 
+## Historie doručení (MRK-248)
+
+Nastavení → Upozornění → **Historie doručení** (`GET /push/history`, `backend/delivery_history.py`) ukazuje podle
+zařízení odděleně:
+
+| Fáze | Zdroj | Význam |
+|---|---|---|
+| Vzniklo | `notifications.created_at` | upozornění v Hubu |
+| Předáno push službě | pokus `sent`, `deliveries.sent_at` | služba (FCM / Mozilla / Apple) zprávu přijala – **ne** že ji zařízení má |
+| Zobrazeno na zařízení | `delivery_events.kind = shown` | service worker zprávu přijal a zobrazil (`POST /push/receipt`) |
+| Otevřeno | `kind = clicked` | klik na oznámení nebo jeho akci (klik bez `shown` zapíše i `shown`) |
+| Přečteno v aplikaci | `notifications.read` | jedno pro všechna zařízení |
+
+- Každý pokus je řádek `delivery_events` (`attempt`, `trigger` first / auto_retry / manual_retry, `outcome`
+  sent / retry / failed, kategorie chyby jako `http_503`, `network:Timeout`). Ruční opakování z Diagnostiky
+  (`POST /system/errors/retry`) se v historii označí jako ruční. Opakování posílá znovu jen to samé doručení
+  (unikátní `dedupe_key`) – historie nevytváří nové notifikace.
+- Potvrzení ze zařízení posílá service worker s cookie relace jen `{delivery_id, event}`; přijme se pro doručení
+  s aspoň jedním pokusem – i během `sending` (služba může zprávu předat dřív, než odpoví) a po pokusu s chybou,
+  ač zpráva dorazila – do 2 dnů od posledního pokusu, každá fáze nejvýš jednou. Selhání potvrzení nic neblokuje. Když prohlížeč
+  worker nespustí (iOS bez PWA, vypnuté baterií), zůstane fáze „Předáno push službě“ – to je správně, víc nevíme.
+- Diagnostika nikdy neukládá ani nevrací titulek, text, endpoint, klíče ani odpověď služby; zařízení se jmenuje jen
+  „prohlížeč · systém“ z User-Agentu. Retence: `delivery_events` starší 30 dní maže každý cyklus doručování,
+  přehled ukazuje posledních 14 dní (nejvýš 30 doručení na zařízení).
+
 ## Troubleshooting
 
 - **Push toggle missing or "not supported":** the page isn't a secure context (open the `https://…ts.net` URL), or
