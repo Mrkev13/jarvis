@@ -65,7 +65,8 @@ test("reminder notifications stay, vibrate, renotify and offer done / snooze act
   assert.match(sw, /action: "snooze"/);
   // the only network call is to the API origin from the registration URL, with the session cookie
   // MRK-149: druhý fetch = docházka z oznámení (stejný origin API, stejná cookie relace)
-  assert.equal((sw.match(/\bfetch\(/g) || []).length, 2, "reminder + attendance fetch only");
+  // MRK-248: třetí fetch = potvrzení zobrazení / kliknutí (POST /push/receipt, jen id doručení a druh)
+  assert.equal((sw.match(/\bfetch\(/g) || []).length, 3, "reminder + attendance + receipt fetch only");
   assert.match(sw, /fetch\(`\$\{api\}\$\{path\}\?source=push`/);
   assert.match(sw, /url\.protocol === "https:" \|\| url\.protocol === "http:" \? url\.origin : null/);
   // a failed action opens the app instead of failing silently
@@ -137,5 +138,34 @@ test("attendance notification offers Byl / Nebyl and writes attendance through t
   await push({ kind: "attendance", subject_id: "3; rm", week_start: "../x" });
   assert.equal(shown.at(-1).options.actions, undefined);
   await click("present", shown.at(-1).options.data);
+  assert.equal(calls.length, before);
+});
+
+
+// MRK-248: potvrzení ze zařízení – zobrazení a klik pošlou jen id doručení a druh; bez id nic.
+test("service worker confirms shown and clicked with the delivery id only", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const listeners = {};
+  const calls = [];
+  const shown = [];
+  const self = {
+    location: { href: "https://hub.test/sw.js?api=https%3A%2F%2Fapi.test", origin: "https://hub.test" },
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+    registration: { showNotification: (title, options) => { shown.push(options); return Promise.resolve(); } },
+    clients: { matchAll: async () => [], openWindow: async () => {} },
+    skipWaiting: () => {},
+  };
+  const fetch = async (url, init) => { calls.push({ url, init }); return { ok: true }; };
+  runInNewContext(read("public/sw.js"), { self, fetch, URL, JSON, Promise, Number, console });
+  const push = (data) => new Promise((resolve) => listeners.push({ data: { json: () => data }, waitUntil: (p) => p.then(resolve) }));
+  await push({ title: "Lék", body: "tajné", url: "/reminders", delivery_id: 42 });
+  assert.equal(calls.at(-1).url, "https://api.test/push/receipt");
+  assert.equal(calls.at(-1).init.credentials, "include");
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { delivery_id: 42, event: "shown" });
+  await new Promise((resolve) => listeners.notificationclick({ action: "", notification: { data: shown.at(-1).data, close: () => {} },
+    waitUntil: (p) => p.then(resolve) }));
+  assert.deepEqual(JSON.parse(calls.find((c) => c.init.body?.includes("clicked")).init.body), { delivery_id: 42, event: "clicked" });
+  const before = calls.length;
+  await push({ title: "Test", delivery_id: "42; drop" });  // podvržené / chybějící id → žádné potvrzení
   assert.equal(calls.length, before);
 });
