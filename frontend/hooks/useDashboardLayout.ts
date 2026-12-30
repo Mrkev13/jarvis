@@ -15,6 +15,7 @@ import {
   type WidgetDef,
 } from "@/lib/dashboardLayout";
 import { useModuleAccess } from "@/hooks/useModules";
+import { createPreferenceSync } from "@/lib/preferenceSync";
 
 /**
  * Rozložení Řídicího centra (Roadmap 4F) v localStorage (verzovaný klíč, ověřený obsah, poškozená data → výchozí).
@@ -28,6 +29,7 @@ import { useModuleAccess } from "@/hooks/useModules";
  * pro první vykreslení. Po načtení stránky se rozložení stáhne ze serveru (úprava na PC tak platí i v mobilu);
  * když server nic nemá a zařízení má starší uložené rozložení, převezme se (PUT). Bez lokální kopie se čeká na
  * server (kostra), aby nebliklo výchozí. Server nedostupný → platí lokální kopie a stránka ukáže hlášku.
+ * MRK-231: lokální úprava, kterou server ještě nepotvrdil, má přednost i při opakovaném načtení po výpadku.
  */
 const CHANGE_EVENT = "standa-hub:dashboard-layout";
 
@@ -37,14 +39,9 @@ let cache: { raw: string | null; key: string; layout: DashboardLayout } | null =
 let memoryRaw: string | null = null;
 
 const PREFERENCE_PATH = "/preferences/dashboard_layout";
-const PUSH_DELAY_MS = 300;
 
 export type LayoutSync = { settled: boolean; error: string | null };
 let sync: LayoutSync = { settled: false, error: null };
-let pullState: "idle" | "running" | "done" | "failed" = "idle";
-/** Lokální změna během stahování → serverová hodnota ji nepřepíše (pošle se naopak lokální). */
-let dirtyDuringPull = false;
-let pushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function setSync(next: Partial<LayoutSync>) {
   sync = { ...sync, ...next };
@@ -92,63 +89,35 @@ function writeLocal(raw: string | null) {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** Uloží na server (rychlé změny za sebou = jeden požadavek s poslední hodnotou). */
-function schedulePush() {
-  if (pushTimer) clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    pushTimer = null;
-    void pushNow();
-  }, PUSH_DELAY_MS);
-}
-
-async function pushNow() {
-  const raw = readRaw();
-  try {
-    if (raw) await apiJson(PREFERENCE_PATH, jsonBody("PUT", { value: JSON.parse(raw) }));
-    else await apiJson(PREFERENCE_PATH, { method: "DELETE" });
-    if (sync.error) setSync({ error: null });
-  } catch {
-    setSync({ error: "push" });
-  }
-}
-
-async function pull() {
-  if (pullState === "running" || pullState === "done") return;
-  pullState = "running";
-  dirtyDuringPull = false;
-  try {
-    const res = await apiJson<{ value: unknown }>(PREFERENCE_PATH);
-    pullState = "done";
-    const local = readRaw();
-    if (dirtyDuringPull) {
-      schedulePush();
-    } else if (res?.value) {
-      // celý registr: uložené záznamy vypnutých modulů zůstanou
-      const raw = serializeLayout(normalizeLayout(res.value, WIDGETS));
-      if (raw !== local) writeLocal(raw);
-    } else if (local) {
-      writeLocal(serializeLayout(parseStoredLayout(local, WIDGETS))); // převod starší verze i lokálně
-      schedulePush(); // první načtení: rozložení z tohoto zařízení se převezme na server
-    }
-    setSync({ settled: true, error: null });
-  } catch {
-    pullState = "failed";
-    setSync({ settled: true, error: "pull" });
-  }
-}
+// MRK-231: neodeslaná lokální úprava přežije výpadek i „Zkusit znovu“ – načtení ze serveru ji nepřepíše,
+// ale odešle znovu (stejná logika a testy jako menu: lib/preferenceSync.ts).
+const remote = createPreferenceSync({
+  readRaw,
+  writeRaw: writeLocal,
+  fetchRemote: async () => (await apiJson<{ value: unknown }>(PREFERENCE_PATH))?.value,
+  putRemote: (value) => apiJson(PREFERENCE_PATH, jsonBody("PUT", { value })),
+  deleteRemote: () => apiJson(PREFERENCE_PATH, { method: "DELETE" }),
+  // celý registr: uložené záznamy vypnutých modulů zůstanou
+  normalize: (value) => (value ? serializeLayout(normalizeLayout(value, WIDGETS)) : null),
+  // server nic nemá → rozložení z tohoto zařízení se převezme (i převod starší verze lokálně)
+  adoptLocal: (local) => serializeLayout(parseStoredLayout(local, WIDGETS)),
+  onError: (failed) => {
+    if ((sync.error !== null) !== failed) setSync({ error: failed ? "sync" : null });
+  },
+  onSettled: () => {
+    if (!sync.settled) setSync({ settled: true });
+  },
+  schedule: (fn, ms) => setTimeout(fn, ms),
+  cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
 
 function write(layout: DashboardLayout | null, available: WidgetDef[]) {
-  writeLocal(layout ? serializeLayout(preserveUnavailable(layout, readRaw(), available)) : null);
-  if (pullState === "running") dirtyDuringPull = true;
-  else schedulePush();
+  remote.save(layout ? serializeLayout(preserveUnavailable(layout, readRaw(), available)) : null);
 }
 
-/** Po chybě: znovu stáhnout (když se to ještě nepovedlo), jinak znovu uložit. */
+/** Po chybě: znovu stáhnout (když se to ještě nepovedlo), jinak znovu uložit – neodeslaná úprava se neztratí. */
 function retrySync() {
-  if (pullState === "failed") {
-    pullState = "idle";
-    void pull();
-  } else void pushNow();
+  void remote.retry();
 }
 
 function getSync(): LayoutSync {
@@ -168,7 +137,7 @@ export function useDashboardLayout() {
   const layout = useSyncExternalStore<DashboardLayout | null>(subscribe, getSnapshot, getServerSnapshot);
   const syncState = useSyncExternalStore<LayoutSync>(subscribe, getSync, getServerSync);
   useEffect(() => {
-    void pull();
+    void remote.pull();
   }, []);
   const update = useCallback((fn: (current: DashboardLayout) => DashboardLayout) => {
     const current = snapshotFor(available, key);
