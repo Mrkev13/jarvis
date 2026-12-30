@@ -280,6 +280,29 @@ def watchdog_recoveries(req: OpsRequest) -> list[OpsRecovery]:
     return out
 
 
+# ---------- integrace (MRK-247) ----------
+
+
+def connector_issues(req: OpsRequest) -> list[OpsIssue]:
+    """Zdroje externích dat, které selhávají nebo mají zastaralá data (čerstvost jen z posledního úspěchu)."""
+    from integration_status import statuses
+    issues = []
+    for item in statuses(req.db, req.now, req.access):
+        conn, st, state = item["connector"], item["status"], item["state"]
+        if state not in ("failing", "stale"):
+            continue
+        issues.append(OpsIssue(
+            key=f"integration:{conn.key}", source="integration", label=conn.label,
+            impact="Data z této služby se nedaří načíst – v Hubu můžou být zastaralá." if state == "failing"
+            else "Data z této služby jsou zastaralá.",
+            severity="critical" if state == "failing" and st.consecutive_failures >= 3 else "warning",
+            detail=st.last_error if state == "failing" else "stale",
+            last_seen_at=st.last_attempt_at if state == "failing" else None, last_ok_at=st.last_success_at,
+            next_attempt_at=st.next_run_at, count=st.consecutive_failures or None, href=conn.href,
+            retry=f"connector:{conn.key}" if conn.retry is not None else None))
+    return issues
+
+
 CORE_SOURCES = (
     OpsSource("alerts", alert_issues),
     OpsSource("backup", backup_issues),
@@ -289,4 +312,5 @@ CORE_SOURCES = (
     OpsSource("watch", watch_issues),
     OpsSource("briefing", briefing_issues),
     OpsSource("ai_chat", ai_chat_issues),
+    OpsSource("integrations", connector_issues),
 )

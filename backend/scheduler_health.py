@@ -7,7 +7,8 @@ from time import monotonic
 
 from monitoring_service import job_state
 
-JOB_IDS = frozenset({'standa_hub_hourly', 'standa_hub_reminders', 'standa_hub_briefing', 'standa_hub_weekly_review'})
+JOB_IDS = frozenset({'standa_hub_hourly', 'standa_hub_reminders', 'standa_hub_briefing', 'standa_hub_weekly_review',
+                     'standa_hub_evening_review'})  # MRK-256
 
 
 class JobTracker:

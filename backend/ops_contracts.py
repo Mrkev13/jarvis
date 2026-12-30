@@ -17,9 +17,10 @@ from typing import Callable
 SEVERITIES = ("warning", "critical")
 _CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,59}$")
 
-# Zdroje (skupiny) v pořadí, v jakém je UI ukazuje; MRK-247 přidá „integration“.
+# Zdroje (skupiny) v pořadí, v jakém je UI ukazuje.
 SOURCE_LABELS = {
     "server": "Server",
+    "integration": "Integrace",  # MRK-247
     "backup": "Zálohy",
     "scheduler": "Plánovač",
     "delivery": "Doručování upozornění",
