@@ -4740,6 +4740,21 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`provozní chyby ${label}: po opakování doručení chyba zmizí`, await eventually(async () =>
       (await ops.locator('[data-ops-issue="delivery:webpush"]').count()) === 0
       && /hotovo \(2\)/.test(await ops.innerText().catch(() => "")), 6000), await ops.innerText().catch(() => ""));
+    // MRK-247: Integrace – selhávající zdroj ukazuje stará data (ne „Aktuální“), obnovení jen u něj, pak je čerstvý
+    const integ = page.locator("[data-integrations]");
+    await integ.locator("[data-integration]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const integText = await integ.innerText().catch(() => "");
+    check(`integrace ${label}: 4 zdroje, stavy a stáří dat`, (await integ.locator("[data-integration]").count()) === 4
+      && (await integ.locator('[data-integration-state="failing"]').count()) === 1 && /Selhává/.test(integText)
+      && /data před 30 h/.test(integText) && /chyba feed_unavailable \(2× po sobě\)/.test(integText)
+      && /Zastaralé/.test(integText) && /Nenastaveno/.test(integText), integText.slice(0, 500));
+    check(`integrace ${label}: obnovení jen u selhávajícího zdroje`, (await integ.locator("[data-integration-retry]").count()) === 1
+      && (await integ.locator('[data-integration-retry="calendar:moodle"]').count()) === 1);
+    await integ.screenshot({ path: `${OUT}integrations-${label}.png` });
+    await integ.locator('[data-integration-retry="calendar:moodle"]').click();
+    check(`integrace ${label}: po obnovení je kalendář aktuální`, await eventually(async () =>
+      (await integ.locator('[data-integration="calendar:moodle"][data-integration-state="fresh"]').count()) === 1
+      && (await integ.locator("[data-integration-retry]").count()) === 0, 6000), await integ.innerText().catch(() => ""));
     await fetch(`${MOCK}/__mock/ops/reset`).catch(() => undefined);
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
     await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });

@@ -16,4 +16,7 @@ def trading_overview(date: str | None = None):
         report_date = service.parse_report_date(date)
     except ValueError:
         raise HTTPException(status_code=400, detail="Datum reportu ve tvaru RRRR-MM-DD.") from None
-    return service.overview(report_date=report_date)
+    out = service.overview(report_date=report_date)
+    from modules.trading.connector import record_overview
+    record_overview(out)  # MRK-247: stav integrace (jen ok / kód chyby)
+    return out
