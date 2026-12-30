@@ -24,6 +24,12 @@ const ACTION_LABELS: Record<string, string> = {
   backup: "Záloha",
   expire: "Vypršelo",
   error: "Chyba",
+  // MRK-240: časovač směny
+  timer_start: "Časovač spuštěn",
+  timer_pause: "Časovač pozastaven",
+  timer_resume: "Časovač pokračuje",
+  timer_save: "Časovač uložen",
+  timer_discard: "Časovač zahozen",
 };
 
 export const ACTIVITY_ACTIONS = Object.keys(ACTION_LABELS);

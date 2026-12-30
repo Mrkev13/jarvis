@@ -694,6 +694,30 @@ for (const width of [1920, 1366]) {
   check("práce: zobrazené řádky dávají zobrazený denní součet", days.length > 0 && bad.length === 0, bad.map((d) => `${d.sum} ≠ ${d.text}`).join(", "));
   await ctx.close();
 }
+for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
+  // MRK-240: časovač směny – start → Ukončit (náhled s ruční korekcí) → Uložit; nic se nespustí samo
+  const { ctx, page, errors } = await open("/work", { width, height: 900 });
+  const card = page.locator('section[aria-labelledby="work-timer-title"]');
+  await card.waitFor();
+  check(`práce ${label}: časovač na začátku neběží`, /Neběží/.test(await card.innerText()));
+  await card.getByRole("button", { name: "Začít směnu" }).click();
+  await card.getByText("Běží", { exact: true }).waitFor();
+  await page.screenshot({ path: `${OUT}work-timer-running-${width}.png`, fullPage: false });
+  await card.getByRole("button", { name: "Ukončit" }).click();
+  const form = card.getByRole("form", { name: "Náhled směny" });
+  await form.waitFor();
+  check(`práce ${label}: náhled předvyplní naměřené hodiny a poslední projekt`,
+    (await form.getByLabel("Hodiny").inputValue()) === "0.75" && (await form.getByLabel("Projekt").inputValue()) === "Servind");
+  await form.getByLabel("Hodiny").fill("1");
+  check(`práce ${label}: ruční korekce je vidět`, /Ruční korekce/.test(await form.innerText()));
+  await page.screenshot({ path: `${OUT}work-timer-preview-${width}.png`, fullPage: false });
+  await form.getByRole("button", { name: "Uložit směnu" }).click();
+  await card.getByRole("button", { name: "Začít směnu" }).waitFor();
+  const saved = await (await fetch(`${process.env.MOCK_API_URL || "http://127.0.0.1:8000"}/__mock/work-timer`)).json();
+  check(`práce ${label}: uloží se korekce a projekt`, saved.at(-1)?.hours === 1 && saved.at(-1)?.project === "Servind", JSON.stringify(saved.at(-1)));
+  check(`práce ${label}: časovač bez chyb v konzoli`, errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
 {
   const { ctx, page } = await open("/wot");
   const text = await page.locator("main").innerText();

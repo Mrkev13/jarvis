@@ -17,6 +17,7 @@ from module_contracts import (
 from text_utils import format_czk_cz, format_date_cz, format_hours_cz, join_parts
 from time_utils import now_local, today_local
 from statuses import is_goal_inactive
+import work_timer_router
 
 ROW_LIMIT = 500
 MAX_HOURS = 24
@@ -198,10 +199,18 @@ def work_display(f: dict, ctx: dict, today) -> dict:
     return {"title": f.get("project") or "Práce", "subtitle": " · ".join(parts), "area": "work"}
 
 
+def timer_event_change(event, title):
+    """MRK-240: start/pauza/uložení časovače jsou provozní kroky – v „Co se změnilo" je nezobrazujeme; uloženou
+    směnu tam ukáže její vlastní řádek Aktivity (`create` WorkSession). Celá historie časovače zůstává v Aktivitě."""
+    return None
+
+
 INTEGRATIONS = ModuleIntegrations(
     exports=WORK_EXPORTS,  # MRK-241
+    routers=(work_timer_router.router,),  # MRK-240: časovač směny
     changes=(ChangeSource("work", areas=frozenset({"work"}),
-                          from_activity=activity_changes({"work_session": "/work?session={id}"}, "/work")),),
+                          from_activity=activity_changes({"work_session": "/work?session={id}"}, "/work"),
+                          from_event=timer_event_change),),
     search=(SearchSource("work", 50, search_work),),
     dashboard=(DashboardSection("work", lambda db, access: get_work_with_goal(db)),),
     context=(
