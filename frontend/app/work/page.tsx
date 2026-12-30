@@ -1,6 +1,7 @@
 "use client";
 
 import { HudCore } from "@/components/jarvis/HudCore";
+import { WorkTimerCard } from "@/components/work/WorkTimerCard";
 import { pragueMonthDay, workCore } from "@/lib/hudModules";
 import { useMemo, useState } from "react";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
@@ -156,6 +157,9 @@ export default function WorkPage() {
         const { day, daysInMonth } = pragueMonthDay();
         return <HudCore module="work" label={`Jarvis · práce · den ${day} z ${daysInMonth}`} {...workCore(summary.this_month_hours, summary.this_month_earnings, day, daysInMonth)} />;
       })() : null}
+
+      {/* MRK-240: časovač směny – uložená směna se hned ukáže v historii */}
+      <WorkTimerCard onSaved={reloadAll} />
 
       {actionError ? <ErrorState message={actionError} /> : null}
 

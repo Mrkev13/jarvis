@@ -26,9 +26,10 @@ def _summary(hours: float, project: str | None, description: str | None) -> str:
     return text
 
 
-def create_work_session(db, *, day: date, hours: float, project: str, hourly_rate: float,
-                        description: str = "", user_context: str = "manual") -> WorkSession:
-    """Založí směnu a zaloguje ji (jeden commit), pak přepočítá dotčené automatické cíle."""
+def stage_work_session(db, *, day: date, hours: float, project: str, hourly_rate: float,
+                       description: str = "", user_context: str = "manual") -> WorkSession:
+    """Přidá směnu + audit do transakce volajícího (bez commitu). MRK-240: časovač ji tak uloží v jedné transakci
+    se svou událostí; volající po commitu zavolá `refresh_automatic_goals`."""
     item = WorkSession(
         date=day,
         hours=hours,
@@ -45,6 +46,14 @@ def create_work_session(db, *, day: date, hours: float, project: str, hourly_rat
         delta=delta_dict(None, item, _DELTA_FIELDS),
         user_context=user_context,
     )
+    return item
+
+
+def create_work_session(db, *, day: date, hours: float, project: str, hourly_rate: float,
+                        description: str = "", user_context: str = "manual") -> WorkSession:
+    """Založí směnu a zaloguje ji (jeden commit), pak přepočítá dotčené automatické cíle."""
+    item = stage_work_session(db, day=day, hours=hours, project=project, hourly_rate=hourly_rate,
+                              description=description, user_context=user_context)
     db.commit()
     db.refresh(item)
     refresh_automatic_goals(db, user_context)
