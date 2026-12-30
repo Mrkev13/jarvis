@@ -120,3 +120,27 @@ který hlídá, aby se chyba nevrátila. Logika: `backend/ai_feedback.py`, testy
   CURRENT STATE z DB do scénáře nepatří.
 - Ukázka: `feedback-1` – „co jsem dneska udělal?“ nedostalo `get_recent_activity`. Oprava: nové výrazy oblasti
   Aktivita v `tool_router._INTENT_WORDS`.
+
+## Limity AI a povolené modely (MRK-258)
+
+Pojistka proti nechtěným nákladům: Hub kontroluje **každý pokus** o volání modelu dřív, než odejde požadavek. To platí pro chat, shrnutí konverzace, Denní a Týdenní přehled i Obrazovku z PC. Kód: `backend/llm_guard.py`, tabulka `ai_usage_counters` (migrace `0048_ai_usage_counters`), API `GET/PUT /ai/budget`, UI **Nastavení Jarvise → Limity AI**.
+
+1. **Poskytovatel:** host `GROQ_BASE_URL` musí být `api.groq.com`. Loopback je povolený jen pro lokální mock a CI. Jakýkoli jiný host = žádné volání.
+2. **Modely:** volat se smí jen modely ze seznamu `allowed_models`.
+   - Výchozí seznam tvoří modely chatu a shrnutí z konfigurace (`GROQ_MODEL`, `GROQ_SUMMARY_MODEL`).
+   - Vision model (`GROQ_VISION_MODEL`) se musí povolit ručně.
+   - Na jiný model se nic automaticky nepřepíná.
+3. **Limity:** denní a měsíční počet volání a tokenů, počítané podle pražského dne a měsíce.
+   - Výchozí: 500 volání a 300 000 tokenů za den, 10 000 volání a 6 000 000 tokenů za měsíc.
+   - 0 = AI vypnutá.
+   - Rezervace je atomická: podmíněný `UPDATE … WHERE calls + 1 <= limit AND tokens + odhad <= limit` pro den i měsíc najednou, takže limit nepřekročí ani souběžné požadavky.
+   - Každý retry je nový pokus a rezervuje se znovu.
+   - Po odpovědi se odhad nahradí skutečným `usage.total_tokens`. Neúspěšný pokus se počítá jako volání s 0 tokeny.
+4. **Fail closed:** když počítadlo nejde přečíst nebo zapsat (DB nedostupná, chybí tabulka, poškozené nastavení), model se nevolá.
+
+Co uživatel uvidí po zablokování:
+- **Chat:** text o vyčerpaném limitu, stejný typ chyby jako denní limit u Groqu (`DailyLimitError` s atributem `budget_code`).
+- **Přehledy:** kategorie `budget`, nový pokus za 3 h. Deterministický náhled se zobrazuje dál.
+- **Vision:** 429 (limit) nebo 403 (nepovolený model nebo poskytovatel). Snímek se nezapočítá do denního limitu Vision.
+
+Počítadla jsou **lokální odhad Hubu, ne faktura poskytovatele**. Tokeny se odhadují deterministicky ze zpráv, schémat nástrojů a stropu výstupu, u Vision paušálem za snímek. Skutečné náklady a podmínky bezplatného použití ověřuj v konzoli poskytovatele. Ukládají se jen čísla: žádný obsah promptu, odpovědi ani klíče.

@@ -60,6 +60,20 @@ const PERSONALITY_PRESETS = [
   { id: "quiet", label: "Tichý", values: { curiosity: 40, playfulness: 30, sarcasm: 20, talkativeness: 5, autonomy: 25, expressiveness: 25 } },
 ];
 const personalityState = { traits: null, updated_at: null, calls: [] };
+// MRK-258: Limity AI – tvar `GET/PUT /ai/budget` (llm_guard.status)
+const BUDGET_DEFAULTS = { daily_calls: 500, daily_tokens: 300000, monthly_calls: 10000, monthly_tokens: 6000000, allowed_models: ["openai/gpt-oss-120b"] };
+const budgetState = { settings: { ...BUDGET_DEFAULTS }, calls: [] };
+function budgetPayload() {
+  return {
+    ...budgetState.settings,
+    usage: { day: { period: "2026-12-17", calls: 412, tokens: 121500 }, month: { period: "2026-12", calls: 3120, tokens: 2210000 } },
+    configured: { chat: "openai/gpt-oss-120b", summary: "openai/gpt-oss-120b", vision: "meta-llama/vision-demo" },
+    provider: { host: "api.groq.com", allowed: true },
+    max_limits: { daily_calls: 20000, daily_tokens: 20000000, monthly_calls: 500000, monthly_tokens: 500000000 },
+    disclaimer: "Počty jsou lokální odhad Hubu, ne faktura poskytovatele. Skutečné náklady a podmínky bezplatného použití ověř v konzoli poskytovatele.",
+    updated_at: null,
+  };
+}
 function personalityPayload() {
   const traits = personalityState.traits ?? PERSONALITY_DEFAULTS;
   const same = (a, b) => Object.keys(b).every((k) => a[k] === b[k]);
@@ -1054,6 +1068,17 @@ createServer(async (req, res) => {
   }
   if (url.pathname === "/modules" && req.method === "GET") return respond(200, { modules: modulesConfig() }, 80);
   // MRK-184: osobnost Jarvise
+  if (url.pathname === "/__mock/budget/reset") {
+    Object.assign(budgetState, { settings: { ...BUDGET_DEFAULTS }, calls: [] });
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/__mock/budget") return respond(200, { calls: budgetState.calls });
+  if (url.pathname === "/ai/budget" && req.method === "GET") return respond(200, budgetPayload(), 80);
+  if (url.pathname === "/ai/budget" && req.method === "PUT") {
+    budgetState.calls.push(body);
+    budgetState.settings = { ...budgetState.settings, ...body };
+    return respond(200, budgetPayload(), ACTION_DELAY_MS);
+  }
   if (url.pathname === "/__mock/personality/reset") {
     Object.assign(personalityState, { traits: null, updated_at: null, calls: [] });
     return respond(200, { ok: true });
