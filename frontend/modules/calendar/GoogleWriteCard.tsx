@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Button, Card, CardHeader, ConfirmDialog, ErrorState, FormField, fieldClass, StatusBadge } from '@/components/ui';
 import { apiJson, errorMessage, jsonBody } from '@/lib/api';
-import { googleWriteView, type GoogleWriteStatus } from './lib';
+import { googleWriteView, projectionView, type GoogleWriteStatus } from './lib';
 
 /**
  * MRK-143: připojení Google účtu pro zápis do vyhrazeného kalendáře „Standa Hub“. Odkaz na souhlas Google se otevře
@@ -16,6 +16,8 @@ export function GoogleWriteCard({ status, onChanged }: { status: GoogleWriteStat
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmOff, setConfirmOff] = useState(false);
+  const [confirmProjection, setConfirmProjection] = useState<'on' | 'off' | null>(null);
+  const projection = status.projection;
 
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
@@ -85,6 +87,39 @@ export function GoogleWriteCard({ status, onChanged }: { status: GoogleWriteStat
           )}
         </div>
       ) : null}
+      {status.connected && projection ? (
+        <div className="mt-4 space-y-2 border-t border-border pt-3" data-google-projection>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">Rozvrh v Googlu</p>
+            <StatusBadge tone={projectionView(projection).tone} dot><span data-testid="google-projection-state">{projectionView(projection).label}</span></StatusBadge>
+          </div>
+          <p className="text-sm text-ink-muted">{projectionView(projection).detail}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant={projection.enabled ? 'ghost' : 'primary'} disabled={busy !== null}
+              onClick={() => setConfirmProjection(projection.enabled ? 'off' : 'on')}>
+              {projection.enabled ? 'Vypnout rozvrh v Googlu' : 'Zapisovat rozvrh do Googlu'}
+            </Button>
+            {projection.enabled || projection.linked ? (
+              <Button variant="secondary" busy={busy === 'sync'} busyLabel="Synchronizuji…" onClick={() => void post('sync', '/calendar/google/sync')}>Synchronizovat do Googlu</Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      <ConfirmDialog
+        open={confirmProjection !== null}
+        title={confirmProjection === 'on' ? 'Zapisovat rozvrh do Googlu?' : 'Vypnout rozvrh v Googlu?'}
+        message={confirmProjection === 'on'
+          ? `Hub zapíše všechny hodiny rozvrhu jako opakované události do kalendáře „${status.calendar_name}“ (bez upozornění) a bude je udržovat podle Hubu. Ruční úpravy v Googlu se přepíšou.`
+          : `Hub smaže ${projection?.linked ?? 0} ${(projection?.linked ?? 0) === 1 ? 'událost' : 'událostí'} rozvrhu z kalendáře „${status.calendar_name}“. Rozvrh v Hubu zůstane beze změny.`}
+        confirmLabel={confirmProjection === 'on' ? 'Zapnout' : 'Vypnout a smazat'}
+        cancelLabel="Zpět"
+        busyLabel={confirmProjection === 'on' ? 'Zapínám…' : 'Vypínám…'}
+        onConfirm={async () => {
+          await post('projection', confirmProjection === 'on' ? '/calendar/google/timetable/enable' : '/calendar/google/timetable/disable');
+          setConfirmProjection(null);
+        }}
+        onCancel={() => setConfirmProjection(null)}
+      />
       <ConfirmDialog
         open={confirmOff}
         title="Odpojit Google účet?"

@@ -5,7 +5,7 @@ Jedno odkladiště pro nápady, text a odkazy, které ještě nemají cílový m
 
 ## Data
 
-Tabulka `inbox_items` (migrace `0051_inbox_items`, jen nová tabulka):
+Tabulka `inbox_items` (migrace `0055_inbox_items`, jen nová tabulka):
 
 | Sloupec | Význam |
 | --- | --- |
