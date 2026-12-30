@@ -192,3 +192,5 @@ Implementace: `backend/modules/calendar/google_projection.py`, migrace `calendar
 - **Ochrana proti zpětnému importu**: Hub ukládá `iCalUID`, které Google vrátil (`…@google.com`, ne `event.id`).
   `service.import_ics` události s takovým UID nepřevezme (regresní test na tvaru exportu Google ICS).
 - `invalid_grant` → odpojeno (§9), projekce se zastaví a po novém připojení pokračuje od uložené pozice.
+- Vypnutý modul Kalendář (Nastavení / `MODULE_CALENDAR_ENABLED=false`) = scheduler Google nevolá (kontrola při každém běhu);
+  po zapnutí modulu projekce dožene frontu od uložené pozice.

@@ -3,8 +3,8 @@ from datetime import datetime, time, timedelta, timezone
 
 from context_format import short
 from module_contracts import (
-    ChangeSource, ContextSection, EntityRef, ModuleIntegrations, SearchSource, TimelineItem, TimelineSource, TodaySource,
-    event_changes,
+    ChangeSource, ContextSection, EntityRef, IntervalJob, ModuleIntegrations, SearchSource, TimelineItem, TimelineSource,
+    TodaySource, event_changes,
 )
 from modules.calendar.connectors import CONNECTORS
 from modules.calendar.models import CalendarEvent
@@ -14,6 +14,7 @@ from modules.calendar.router import router
 from time_utils import APP_TZ, to_local
 from today_types import TodayItem, UPCOMING_DAYS
 from modules.calendar.exports import EXPORTS
+from modules.calendar import google_projection
 
 
 def _occurrences(db, start, end):
@@ -169,6 +170,9 @@ def timeline_free_blocks(req, min_minutes):
 
 
 INTEGRATIONS = ModuleIntegrations(
+    # MRK-144: projekce rozvrhu do Google Kalendáře; vypnutý modul = scheduler job nespustí
+    interval_jobs=(IntervalJob('standa_hub_google_calendar', google_projection.SYNC_INTERVAL_SECONDS,
+                               google_projection.run_scheduled),),
     connectors=CONNECTORS,  # MRK-247: stav a čerstvost feedů ICS
     search=(SearchSource('calendar', 85, search_events),),
     today=(TodaySource('calendar', 35, timeline=timeline, upcoming=upcoming),

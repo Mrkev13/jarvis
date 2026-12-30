@@ -152,6 +152,16 @@ class ScheduledStep:
     run: Callable[[Any], Any]
 
 
+@dataclass(frozen=True)
+class IntervalJob:
+    """MRK-144: vlastní periodický job modulu (častěji než hodinový krok). scheduler_service ho registruje jednou
+    a při KAŽDÉM běhu ověří dostupnost modulu (`ModuleAccess.contributes`) – vypnutý modul = `run` se nevolá.
+    `run()` si otevírá vlastní session a chyby řeší sám (job nesmí shodit scheduler)."""
+    name: str
+    seconds: int
+    run: Callable[[], Any]
+
+
 # ---------- Proactive Engine – hlídací pravidla (proactive_engine, MRK-170) ----------
 
 
@@ -458,6 +468,7 @@ class ModuleIntegrations:
     quick_add_rules: tuple[QuickAddRule, ...] = ()
     quick_add_kinds: tuple[QuickAddKind, ...] = ()
     hourly: tuple[ScheduledStep, ...] = ()
+    interval_jobs: tuple[IntervalJob, ...] = ()  # MRK-144: vlastní interval, gating při každém běhu
     watch_rules: tuple[WatchRule, ...] = ()  # MRK-170: Proactive Engine
     changes: tuple[ChangeSource, ...] = ()
     exports: tuple[ExportDataset, ...] = ()  # MRK-241: export osobních dat
@@ -483,6 +494,7 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "quick_add_rules": "quick_add",
     "quick_add_kinds": "quick_add",
     "hourly": None,
+    "interval_jobs": None,
     "watch_rules": None,
     "changes": None,
     "exports": None,
