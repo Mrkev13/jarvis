@@ -491,6 +491,37 @@ def run_delivery_cycle(db: Session, providers: list[DeliveryProvider] | None = N
     return {"enqueued": enqueued, **stats}
 
 
+def retryable_failed(db: Session, now: datetime | None = None) -> list[Delivery]:
+    """MRK-249: selhaná doručení, která má smysl zkusit znovu – jen vyčerpané PŘECHODNÉ chyby (`exhausted:*`,
+    síť / 429 / 5xx) u nevyřešeného, neprošlého a stále čerstvého upozornění. Trvalé chyby (zaniklý odběr,
+    odmítnuté ověření) se neopakují."""
+    now = now or utc_now()
+    rows = (db.query(Delivery, Notification)
+            .join(Notification, Notification.id == Delivery.notification_id)
+            .filter(Delivery.status == "failed", Delivery.last_error.like("exhausted:%"),
+                    Notification.resolved == False)  # noqa: E712
+            .order_by(Delivery.id).limit(BATCH).all())
+    return [d for d, n in rows
+            if (n.expires_at is None or n.expires_at > now) and now - push_since(n) <= MAX_AGE]
+
+
+def requeue_failed(db: Session, now: datetime | None = None) -> int:
+    """MRK-249: vrátí `retryable_failed` do fronty (stejný řádek → žádné nové doručení ani duplicitní záznam).
+    Počet pokusů se nemaže, takže proběhne právě jeden další pokus (pak znovu `failed`). Podmíněný UPDATE –
+    souběžné opakování nic nezdvojí. Necommituje."""
+    now = now or utc_now()
+    ids = [d.id for d in retryable_failed(db, now)]
+    if not ids:
+        return 0
+    result = db.execute(
+        _sql_update(Delivery)
+        .where(Delivery.id.in_(ids), Delivery.status == "failed")
+        .values(status="pending", next_attempt_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
+
+
 def delivery_summary(db: Session, limit: int = 10) -> list[dict]:
     rows = db.query(Delivery).order_by(Delivery.id.desc()).limit(limit).all()
     return [{"id": d.id, "channel": d.channel, "status": d.status, "attempts": d.attempts,

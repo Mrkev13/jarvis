@@ -351,6 +351,7 @@ function devicesInitial() {
   };
 }
 let devicesState = devicesInitial();
+let opsDeliveriesRetried = false; // MRK-249: mock Provozní chyby
 
 // MRK-164: čas v aplikacích z PC – 7 dní, dnes = poslední den, týden se počítá jen z ukázkových hodnot
 function mockAppTime() {
@@ -1595,6 +1596,28 @@ createServer(async (req, res) => {
         last_success_at: new Date(Date.now() - 6 * 3600e3).toISOString(), age_seconds: 21600, max_age_seconds: 93600 },
     });
   }
+  // MRK-249: Systém → Provozní chyby (tvar backend/ops_center.py); opakování doručení chybu vyřeší
+  if (url.pathname === "/system/errors" && req.method === "GET") {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    const groups = [
+      { source: "backup", label: "Zálohy", issues: [{ key: "backup:local", source: "backup", label: "Místní záloha",
+        impact: "Poslední záloha databáze se nepovedla.", severity: "critical", detail: "backup_failed", first_seen_at: ago(30),
+        last_seen_at: ago(6), last_ok_at: ago(54), next_attempt_at: null, count: 2, href: "/server#diagnostika", retry: null }] },
+    ];
+    if (!opsDeliveriesRetried) groups.push({ source: "delivery", label: "Doručování upozornění", issues: [{ key: "delivery:webpush",
+      source: "delivery", label: "Web Push", impact: "Některá upozornění nedorazila na telefon nebo počítač (v Hubu jsou dál vidět).",
+      severity: "warning", detail: "exhausted:http_503", first_seen_at: ago(3), last_seen_at: ago(1), last_ok_at: ago(20),
+      next_attempt_at: null, count: 2, href: "/settings#push", retry: "deliveries" }] });
+    return respond(200, { checked_at: new Date().toISOString(), status: "critical", total: groups.reduce((n, g) => n + g.issues.length, 0),
+      groups, recovered: [{ key: "watchdog:net:1", source: "server", label: "Výpadek sítě serveru", at: ago(26), minutes: null }],
+      retry_actions: { watch_rules: "Znovu vyhodnotit hlídání", deliveries: "Znovu odeslat nedoručená upozornění" } }, 100);
+  }
+  if (url.pathname === "/system/errors/retry" && req.method === "POST") {
+    if (opsDeliveriesRetried) return respond(409, { detail: "Není co opakovat – chyba už zmizela.", code: "nothing_to_retry" });
+    opsDeliveriesRetried = true;
+    return respond(200, { ok: true, action: "deliveries", affected: 2 });
+  }
+  if (url.pathname === "/__mock/ops/reset") { opsDeliveriesRetried = false; return respond(200, { ok: true }); }
   // MRK-85: Systém → Diagnostika (tvar backend/diagnostics.py – jen čísla)
   if (url.pathname === "/system/diagnostics" && req.method === "GET") {
     const monday = (i) => { const d = new Date(Date.UTC(2026, 11, 14) - i * 7 * 86400e3); return d.toISOString().slice(0, 10); };

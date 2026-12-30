@@ -4695,6 +4695,21 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
       && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
     check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
+    // MRK-249: Provozní chyby – skupiny podle zdroje, výskyty, opakování jen povolené akce (doručení), pak zmizí
+    const ops = page.locator("[data-ops-errors]");
+    await ops.locator("[data-ops-issue]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
+    const opsText = await ops.innerText().catch(() => "");
+    check(`provozní chyby ${label}: 2 zdroje, výskyty, vyřešený výpadek`,
+      (await ops.locator("[data-ops-group]").count()) === 2 && /Místní záloha/.test(opsText) && /2× · poprvé/.test(opsText)
+      && /odpověď služby 503/.test(opsText) && /Výpadek sítě serveru/.test(opsText), opsText.slice(0, 400));
+    check(`provozní chyby ${label}: jediné tlačítko opakování`, (await ops.locator("[data-ops-retry]").count()) === 1
+      && (await ops.locator('[data-ops-retry="deliveries"]').count()) === 1);
+    await ops.screenshot({ path: `${OUT}ops-errors-${label}.png` });
+    await ops.locator('[data-ops-retry="deliveries"]').click();
+    check(`provozní chyby ${label}: po opakování doručení chyba zmizí`, await eventually(async () =>
+      (await ops.locator('[data-ops-issue="delivery:webpush"]').count()) === 0
+      && /hotovo \(2\)/.test(await ops.innerText().catch(() => "")), 6000), await ops.innerText().catch(() => ""));
+    await fetch(`${MOCK}/__mock/ops/reset`).catch(() => undefined);
     await page.screenshot({ path: `${OUT}server-status-${label}.png`, fullPage: true });
     await diag.screenshot({ path: `${OUT}diagnostics-${label}.png` });
     check(`stav serveru ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
