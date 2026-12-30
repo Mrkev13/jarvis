@@ -496,11 +496,17 @@ def retryable_failed(db: Session, now: datetime | None = None) -> list[Delivery]
     síť / 429 / 5xx) u nevyřešeného, neprošlého a stále čerstvého upozornění. Trvalé chyby (zaniklý odběr,
     odmítnuté ověření) se neopakují."""
     now = now or utc_now()
+    cutoff = now - MAX_AGE
+    # Platnost i čerstvost (push_since = nejpozději z created_at / raised_at / snoozed_until) už v SQL PŘED limitem –
+    # jinak by staré prošlé řádky zaplnily dávku a platná doručení by se nikdy neopakovala (review #265).
     rows = (db.query(Delivery, Notification)
             .join(Notification, Notification.id == Delivery.notification_id)
             .filter(Delivery.status == "failed", Delivery.last_error.like("exhausted:%"),
-                    Notification.resolved == False)  # noqa: E712
-            .order_by(Delivery.id).limit(BATCH).all())
+                    Notification.resolved == False,  # noqa: E712
+                    or_(Notification.expires_at.is_(None), Notification.expires_at > now),
+                    or_(Notification.created_at >= cutoff, Notification.raised_at >= cutoff,
+                        Notification.snoozed_until >= cutoff))
+            .order_by(Delivery.id.desc()).limit(BATCH).all())
     return [d for d, n in rows
             if (n.expires_at is None or n.expires_at > now) and now - push_since(n) <= MAX_AGE]
 

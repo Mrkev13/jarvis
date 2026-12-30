@@ -187,6 +187,19 @@ class DeliveryTests(OpsTestCase):
         self.delivery(self.notification("old", created_at=NOW - timedelta(hours=13)))
         self.assertEqual(ds.retryable_failed(self.db, NOW), [])
 
+    def test_many_stale_failures_do_not_block_valid_retry(self):
+        """Regrese review #265: víc než BATCH prošlých / starých selhání nesmí vytlačit platné doručení z dávky."""
+        for i in range(ds.BATCH):
+            self.delivery(self.notification(f"exp{i}", expires_at=NOW - timedelta(minutes=1)))
+        for i in range(5):
+            self.delivery(self.notification(f"old{i}", created_at=NOW - timedelta(hours=13)))
+        fresh = self.delivery(self.notification("fresh", expires_at=NOW + timedelta(days=1)))
+        self.assertEqual([d.id for d in ds.retryable_failed(self.db, NOW)], [fresh.id])
+        self.assertEqual(self.issues()["delivery:webpush"]["retry"], "deliveries")
+        self.assertEqual(ops_center.retry(self.db, "deliveries", NOW, access=self.access)["affected"], 1)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(Delivery, fresh.id).status, "pending")
+
     def test_unknown_action_is_refused(self):
         with self.assertRaises(ops_center.RetryError) as ctx:
             ops_center.retry(self.db, "rm_rf", NOW, access=self.access)
