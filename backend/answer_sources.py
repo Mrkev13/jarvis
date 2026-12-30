@@ -54,6 +54,11 @@ TOOL_AREA_LABEL = {
     "get_work_sessions": "pracovní směny", "get_work_summary": "práce", "get_recent_activity": "aktivita",
     "get_notifications": "notifikace", "get_study_materials": "studijní materiály",
 }
+# Druh záznamu, který read tool vrací (vazba „stejný název“ → konkrétní ID v evidenci).
+TOOL_KIND = {
+    "get_school_assignments": "assignment", "get_school_exams": "exam", "get_school_subjects": "subject",
+    "get_goals": "goal", "get_reminders": "reminder",
+}
 
 
 def fold(text: str) -> str:
@@ -112,6 +117,46 @@ def evidence_and_tools(api_messages: list[dict]) -> tuple[list[str], list[tuple[
         elif role == "user" or (role == "system" and i > 0):
             evidence.append(content)
     return evidence, tools
+
+
+def evidence_records(tools: list[tuple[str, str]]) -> set[tuple[str | None, int, str]]:
+    """Záznamy, které model dostal z read toolů s identitou: (druh nebo None, id, složený název)."""
+    out: set[tuple[str | None, int, str]] = set()
+
+    def walk(node, kind):
+        if isinstance(node, dict):
+            rid, title = node.get("id"), node.get("title") or node.get("name")
+            if isinstance(rid, int) and not isinstance(rid, bool) and isinstance(title, str):
+                out.add((kind, rid, fold(title)))
+            for v in node.values():
+                walk(v, kind)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, kind)
+
+    for name, text in tools:
+        try:
+            walk(json.loads(text), TOOL_KIND.get(name))
+        except ValueError:
+            continue
+    return out
+
+
+def _disambiguate(found: dict, records: set) -> dict:
+    """Víc záznamů se stejným názvem → odkázat jen ten jediný, který model dostal s ID; jinak žádný (nejistá
+    identita se neodkazuje – MRK-257 review)."""
+    by_title: dict[str, list] = {}
+    for key, s in found.items():
+        by_title.setdefault(fold(s["title"]), []).append(key)
+    out = {}
+    for title, keys in by_title.items():
+        if len(keys) == 1:
+            out[keys[0]] = found[keys[0]]
+            continue
+        bound = [k for k in keys if (k[0], k[1], title) in records or (None, k[1], title) in records]
+        if len(bound) == 1:
+            out[bound[0]] = found[bound[0]]
+    return out
 
 
 def missing_areas(tools: list[tuple[str, str]]) -> list[str]:
@@ -181,6 +226,7 @@ def _collect(db, answer: str, api_messages: list[dict], *, now=None, access=None
             found[key] = {"kind": kind, "id": int(rid), "title": str(title), "subtitle": str(subtitle or ""),
                           "href": href, "kind_label": KIND_LABEL.get(kind, "Záznam"),
                           "basis": "computed" if kind in COMPUTED_KINDS else "record", "_pos": pos}
+    found = _disambiguate(found, evidence_records(tools))
     # Delší název má přednost před kratším uvnitř něj („Zkouška z fyziky 2“ vs. „fyziky“): kratší se zahodí.
     picked = sorted(found.values(), key=lambda s: (s["_pos"], -len(s["title"])))
     sources: list[dict] = []

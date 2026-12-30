@@ -150,6 +150,9 @@ dohledává server (`backend/answer_sources.py`) až po dokončení odpovědi. L
 - **Omezení:** zdroje se neukládají do historie konverzace, ukazují se jen u čerstvé odpovědi (bez migrace).
   Záznam, který odpověď popíše jinými slovy, než je jeho název, se nenajde. Nikdy se tak neukáže špatný zdroj,
   nanejvýš žádný.
+- **Stejné názvy:** má-li víc záznamů stejný název (dvě zkoušky „Zápočtový test“), odkáže se jen ten jediný,
+  který model v tomto požadavku dostal z read toolu i s ID (a druhem podle toolu). Když identitu data neurčí
+  (jen text kontextu, víc kandidátů), neodkáže se žádný z nich.
 
 ## Limity AI a povolené modely (MRK-258)
 

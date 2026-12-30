@@ -128,6 +128,31 @@ class CollectTestCase(SourcesBase):
             db.close()
         self.assertEqual(out["sources"], [])
 
+    def test_same_title_links_only_the_record_the_model_got(self):
+        """Regrese (Codex review): dvě zkoušky se stejným názvem – odkaz jen na tu, kterou model dostal s ID;
+        bez ID v datech se nejednoznačný název neodkazuje vůbec."""
+        db = self.Session()
+        twin = Exam(title="Zápočtový test z mechaniky", exam_type="test", exam_date=date(2027, 6, 20),
+                    status="upcoming", subject_id=db.query(Exam).first().subject_id)
+        db.add(twin)
+        db.commit()
+        twin_id = twin.id
+        db.close()
+        answer = "Zápočtový test z mechaniky máš 14. 1. 2027."
+        out = self.collect(answer, convo("", ("get_school_exams", {"items": [
+            {"id": self.ids["exam"], "title": "Zápočtový test z mechaniky", "exam_date": "2027-01-14"}]})))
+        self.assertEqual([(s["kind"], s["id"]) for s in out["sources"]], [("exam", self.ids["exam"])])
+        self.assertNotIn(f"exam={twin_id}", json.dumps(out))
+        # model dostal druhou zkoušku → odkaz jen na ni
+        out = self.collect("Zápočtový test z mechaniky máš 20. 6. 2027.", convo("", ("get_school_exams", {"items": [
+            {"id": twin_id, "title": "Zápočtový test z mechaniky", "exam_date": "2027-06-20"}]})))
+        self.assertEqual([s["id"] for s in out["sources"]], [twin_id])
+        # jen text bez ID, nebo ID z jiného druhu záznamu → identita nejistá → žádný odkaz
+        self.assertEqual(self.collect(answer, convo("Zkoušky: Zápočtový test z mechaniky 2027-01-14"))["sources"], [])
+        out = self.collect(answer, convo("", ("get_reminders", {"items": [
+            {"id": self.ids["exam"], "title": "Zápočtový test z mechaniky"}]})))
+        self.assertEqual(out["sources"], [])
+
     def test_empty_tool_result_is_reported_as_missing_data(self):
         out = self.collect("Žádné zkoušky nemáš.", convo("", ("get_school_exams", {"items": [], "total": 0}),
                                                           ("get_goals", {"error": "tool_execution_failed"})))
