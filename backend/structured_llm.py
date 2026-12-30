@@ -13,6 +13,9 @@ import time
 from text_utils import clip as text_clip
 
 
+BUDGET_TEXT = "Limity AI v Hubu volání modelu nepovolily (Nastavení → Limity AI) – zkusím to později."  # MRK-258
+
+
 class StructuredLLMError(Exception):
     def __init__(self, category: str, usage: dict | None = None):
         super().__init__(category)
@@ -78,8 +81,8 @@ def call_structured(messages: list[dict], params: dict) -> tuple[str, dict]:
     try:
         response = ai._llm_create_with_retry(messages, tools=None, temperature=0.2, max_retries=2,
                                              call_log=records, extra_params=params)
-    except ai.DailyLimitError:
-        raise StructuredLLMError("daily_limit") from None
+    except ai.DailyLimitError as exc:  # MRK-258: `budget_code` = zablokovala pojistka Hubu, model se nezavolal
+        raise StructuredLLMError("budget" if getattr(exc, "budget_code", None) else "daily_limit") from None
     except RuntimeError as exc:
         raise StructuredLLMError(classify_call_error(exc, records)) from None
     except Exception:  # noqa: BLE001 - nečekaný tvar odpovědi providera (např. ne-JSON tělo)
