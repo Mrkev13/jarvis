@@ -177,8 +177,9 @@ zařízení odděleně:
   sent / retry / failed, kategorie chyby jako `http_503`, `network:Timeout`). Ruční opakování z Diagnostiky
   (`POST /system/errors/retry`) se v historii označí jako ruční. Opakování posílá znovu jen to samé doručení
   (unikátní `dedupe_key`) – historie nevytváří nové notifikace.
-- Potvrzení ze zařízení posílá service worker s cookie relace jen `{delivery_id, event}`; přijme se jen pro doručení
-  předané push službě v posledních 2 dnech, každá fáze nejvýš jednou. Selhání potvrzení nic neblokuje. Když prohlížeč
+- Potvrzení ze zařízení posílá service worker s cookie relace jen `{delivery_id, event}`; přijme se pro doručení
+  s aspoň jedním pokusem – i během `sending` (služba může zprávu předat dřív, než odpoví) a po pokusu s chybou,
+  ač zpráva dorazila – do 2 dnů od posledního pokusu, každá fáze nejvýš jednou. Selhání potvrzení nic neblokuje. Když prohlížeč
   worker nespustí (iOS bez PWA, vypnuté baterií), zůstane fáze „Předáno push službě“ – to je správně, víc nevíme.
 - Diagnostika nikdy neukládá ani nevrací titulek, text, endpoint, klíče ani odpověď služby; zařízení se jmenuje jen
   „prohlížeč · systém“ z User-Agentu. Retence: `delivery_events` starší 30 dní maže každý cyklus doručování,
