@@ -24,12 +24,14 @@ import integration_status as ist  # noqa: E402
 import main  # noqa: E402
 import module_registry as mr  # noqa: E402
 import ops_center  # noqa: E402
+import ops_sources  # noqa: E402
 import wot_connectors  # noqa: E402
 from database import Base  # noqa: E402
 from integration_models import IntegrationSyncState  # noqa: E402
 from models import ActivityLog, WotAccountLink  # noqa: E402
 from module_contracts import Connector, ConnectorStatus  # noqa: E402
 from module_registry import ModuleAccess  # noqa: E402
+from ops_contracts import OpsRequest  # noqa: E402
 from modules.calendar import connectors as cal_connectors, service as cal_service  # noqa: E402
 from modules.trading import connector as trading_connector  # noqa: E402
 from modules.wow import connector as wow_connector  # noqa: E402
@@ -237,8 +239,26 @@ class ModuleConnectorTests(Case):
         with patch.object(wow_connector.battlenet, "client", return_value=object()):
             st = wow_connector.CONNECTOR.status(self.db, NOW)
         self.assertEqual((st.last_success_at, st.last_error, st.consecutive_failures),
-                         (NOW - timedelta(hours=2), "error", 1))
+                         (NOW - timedelta(days=3), "error", 1), "čerstvost = postava s nejstaršími daty")
         self.assertEqual(st.next_run_at, NOW - timedelta(hours=2) + timedelta(hours=6))
+
+    def test_wow_failure_not_masked_by_newer_success_of_other_character(self):
+        """Regrese review #269: A selže, o minutu později B uspěje → konektor pořád selhává a nabízí opakování."""
+        self.db.add(WowCharacter(name="A", name_key="a", realm_slug="r", sync_status="error",
+                                 last_synced_at=NOW - timedelta(days=5), last_attempt_at=NOW - timedelta(minutes=2)))
+        self.db.add(WowCharacter(name="B", name_key="b", realm_slug="r", sync_status="ok",
+                                 last_synced_at=NOW - timedelta(minutes=1), last_attempt_at=NOW - timedelta(minutes=1)))
+        self.db.commit()
+        with patch.object(wow_connector.battlenet, "client", return_value=object()):
+            st = wow_connector.CONNECTOR.status(self.db, NOW)
+            self.assertEqual((st.last_error, st.consecutive_failures, st.last_attempt_at),
+                             ("error", 1, NOW - timedelta(minutes=1)))
+            self.assertEqual(ist.classify(wow_connector.CONNECTOR, st, NOW), "failing")
+            with patch.object(ist, "_connectors", lambda access=None: [("wow", wow_connector.CONNECTOR)]):
+                view = ist.overview(self.db, NOW)["integrations"][0]
+                issues = ops_sources.connector_issues(OpsRequest(db=self.db, now=NOW))
+        self.assertEqual((view["key"], view["state"], view["retry"]), ("wow", "failing", "connector:wow"))
+        self.assertEqual([i.retry for i in issues], ["connector:wow"], "aktivní selhání je v Provozních chybách")
 
 
 class ApiTests(Case):

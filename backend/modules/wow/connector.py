@@ -3,7 +3,7 @@
 s `force` (čtení API do vlastní cache, nejvýš SYNC_BATCH postav)."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from module_contracts import Connector, ConnectorStatus
 from modules.wow import battlenet, service
@@ -20,12 +20,15 @@ def _status(db, now):
         return ConnectorStatus(configured=True)
     attempted = [r for r in rows if r.last_attempt_at]
     latest = max(attempted, key=lambda r: r.last_attempt_at) if attempted else None
+    # Review #269: chyba jedné postavy se nesmí schovat za novější úspěch jiné. Chyba = nejnovější z SELHÁVAJÍCÍCH
+    # postav; čerstvost = postava s nejstaršími daty (nezaktualizovaná postava drží celek jako zastaralý).
     failing = [r for r in rows if r.sync_status in ERRORS]
+    worst = max(failing, key=lambda r: r.last_attempt_at or datetime.min) if failing else None
     return ConnectorStatus(
         configured=True,
-        last_success_at=max((r.last_synced_at for r in rows if r.last_synced_at), default=None),
+        last_success_at=min((r.last_synced_at for r in rows if r.last_synced_at), default=None),
         last_attempt_at=latest.last_attempt_at if latest else None,
-        last_error=latest.sync_status if latest is not None and latest.sync_status in ERRORS else None,
+        last_error=worst.sync_status if worst is not None else None,
         consecutive_failures=len(failing),
         next_run_at=min((r.last_attempt_at for r in attempted), default=None) + service.SYNC_EVERY
         if attempted else None,
