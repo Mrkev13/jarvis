@@ -255,14 +255,17 @@ def save_subscription(db: Session, sub_id: int | None, *, name, amount_minor, ne
     return s
 
 
-def mark_charged(db: Session, sub_id: int, *, expected_next: date | None = None, user_context: str | None = None,
+def mark_charged(db: Session, sub_id: int, *, expected_next: date | None, user_context: str | None = None,
                  today: date | None = None) -> LifeSubscription:
-    """„Zaplaceno": posune další platbu o interval. `expected_next` = den, který uživatel viděl (stale check)."""
+    """„Zaplaceno": posune další platbu o interval. `expected_next` = den platby, který uživatel viděl – povinný
+    (stale check i idempotence: opakovaná / zastaralá akce ze stránky nebo z Dnes vrátí 409, nepřeskočí období)."""
     today = today or today_local()
+    if expected_next is None:
+        raise LifeAdminError(422, "Chybí den platby, kterou potvrzuješ (expected_next).")
     s = get_subscription(db, sub_id)
     if not s.active:
         raise LifeAdminError(409, "Předplatné je archivované.")
-    if expected_next is not None and s.next_charge != expected_next:
+    if s.next_charge != expected_next:
         raise LifeAdminError(409, "Platba se mezitím změnila – načti stránku znovu.")
     if s.next_charge > today + timedelta(days=SOON_DAYS):
         raise LifeAdminError(409, "Platba ještě není na řadě.")

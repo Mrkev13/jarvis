@@ -20,7 +20,7 @@ export const LIFE_ADMIN_UI: ModuleUi = {
         button: "Zaplaceno",
         ariaLabel: "Zaplaceno: {title}",
         success: "Platba „{title}“ je zapsaná, další termín se posunul.",
-        path: "/life-admin/subscriptions/{id}/charged?source=today",
+        path: "/life-admin/subscriptions/{id}/charged?source=today&expected_next={date}",
         primary: true,
       },
     },

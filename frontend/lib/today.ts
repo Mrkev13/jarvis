@@ -219,8 +219,10 @@ export function moduleAction(item: TodayItem, action: TodayActionId) {
 }
 
 /** `{title}` / `{id}` v textech a cestách z manifestu modulu. */
-export function fillTemplate(template: string, values: { title?: string; id?: number }): string {
-  return template.replace("{title}", values.title ?? "").replace("{id}", String(values.id ?? ""));
+export function fillTemplate(template: string, values: { title?: string; id?: number; date?: string | null }): string {
+  // `{date}` = datum položky Dnes (např. den platby pro stale check akce modulu – MRK-34), do URL zakódované
+  return template.replace("{title}", values.title ?? "").replace("{id}", String(values.id ?? ""))
+    .replace("{date}", encodeURIComponent(values.date ?? ""));
 }
 
 /** Přístupný název ovládání vždy s názvem záznamu („Dokončit připomínku: Fyzioterapie"). */

@@ -110,8 +110,11 @@ class LifeAdminServiceTestCase(unittest.TestCase):
     def test_mark_charged_moves_next_charge_with_event_and_activity(self):
         s = self._sub(next_charge=date(2027, 1, 31))
         with self.assertRaises(service.LifeAdminError) as cm:
-            service.mark_charged(self.db, s.id, today=TODAY)
+            service.mark_charged(self.db, s.id, expected_next=date(2027, 1, 31), today=TODAY)
         self.assertEqual(cm.exception.status, 409, "platba za 3 týdny ještě není na řadě")
+        with self.assertRaises(service.LifeAdminError) as cm:
+            service.mark_charged(self.db, s.id, expected_next=None, today=TODAY)
+        self.assertEqual(cm.exception.status, 422, "bez dne platby se nic neposune")
         s.next_charge = date(2027, 1, 8)  # po termínu
         self.db.commit()
         with self.assertRaises(service.LifeAdminError):
@@ -127,11 +130,24 @@ class LifeAdminServiceTestCase(unittest.TestCase):
 
     def test_mark_charged_rolls_back_together(self):
         s = self._sub(next_charge=TODAY)
-        service.mark_charged(self.db, s.id, today=TODAY)
+        service.mark_charged(self.db, s.id, expected_next=TODAY, today=TODAY)
         self.db.rollback()
         self.assertEqual(self.db.get(LifeSubscription, s.id).next_charge, TODAY)
         self.assertEqual(self.db.query(DomainEvent).count(), 0)
         self.assertEqual(self.db.query(ActivityLog).filter_by(action_type="charged").count(), 0)
+
+    def test_repeated_charge_for_same_due_date_is_rejected(self):
+        """Review #253 (P2): dvě otevřené stránky Dnes / opakování po ztracené odpovědi nesmí posunout týdenní platbu
+        dvakrát – druhé „Zaplaceno" za týž zobrazený termín vrátí 409 a nic nezapíše."""
+        s = self._sub(next_charge=TODAY, interval="weekly")
+        service.mark_charged(self.db, s.id, expected_next=TODAY, today=TODAY)
+        self.db.commit()
+        with self.assertRaises(service.LifeAdminError) as cm:
+            service.mark_charged(self.db, s.id, expected_next=TODAY, today=TODAY)
+        self.assertEqual(cm.exception.status, 409)
+        self.db.rollback()
+        self.assertEqual(self.db.get(LifeSubscription, s.id).next_charge, date(2027, 1, 17), "posun jen o jeden týden")
+        self.assertEqual(self.db.query(DomainEvent).filter_by(event_type="life_admin.subscription.charged").count(), 1)
 
     def test_archive_and_restore_keep_rows(self):
         s, d = self._sub(), self._doc()
@@ -139,7 +155,7 @@ class LifeAdminServiceTestCase(unittest.TestCase):
         service.set_document_active(self.db, d.id, False)
         self.db.commit()
         with self.assertRaises(service.LifeAdminError):
-            service.mark_charged(self.db, s.id, today=TODAY)
+            service.mark_charged(self.db, s.id, expected_next=TODAY, today=TODAY)
         data = service.overview(self.db, TODAY)
         self.assertEqual((data["subscriptions"], data["documents"]), ([], []))
         self.assertEqual([x["id"] for x in data["archived_subscriptions"]], [s.id])
@@ -264,8 +280,13 @@ class LifeAdminApiTestCase(unittest.TestCase):
         sid = r.json()["id"]
         self.assertEqual(self.client.post("/life-admin/subscriptions", json={"name": "", "amount_minor": 1, "next_charge": today}).status_code, 422)
         self.assertEqual(self.client.post("/life-admin/subscriptions", json={"name": "X", "amount_minor": 1}).status_code, 422)
-        charged = self.client.post(f"/life-admin/subscriptions/{sid}/charged?source=today", json={"expected_next": today})
+        self.assertEqual(self.client.post(f"/life-admin/subscriptions/{sid}/charged?source=today", json={}).status_code, 422,
+                         "bez dne platby nic")
+        # akce z Dnes: manifest dosadí datum položky do query (tělo je prázdné)
+        charged = self.client.post(f"/life-admin/subscriptions/{sid}/charged?source=today&expected_next={today}", json={})
         self.assertEqual(charged.status_code, 200)
+        again = self.client.post(f"/life-admin/subscriptions/{sid}/charged?source=today&expected_next={today}", json={})
+        self.assertEqual(again.status_code, 409, "opakovaná akce z Dnes (druhá karta / retry) neposune další období")
         self.assertGreater(charged.json()["subscription"]["next_charge"], today)
         self.assertEqual(self.client.post(f"/life-admin/subscriptions/{sid}/charged", json={"expected_next": today}).status_code, 409)
         log = self.Session().query(ActivityLog).filter_by(area="life_admin", action_type="charged").one()

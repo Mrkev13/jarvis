@@ -124,7 +124,7 @@ export function useTodayActions(reload: () => Promise<void>) {
         const declared = moduleAction(item, action);
         if (declared) {
           // MRK-21: akce modulu z manifestu (MODULE_UI.<id>.todayActions) – endpoint modulu, žádná větev na typ
-          await call(fillTemplate(declared.path, { id: ref.id }), jsonBody("POST", declared.body ?? {}));
+          await call(fillTemplate(declared.path, { id: ref.id, date: item.date }), jsonBody("POST", declared.body ?? {}));
         } else if (kind === "reminder" && action === "complete") {
           await call(`/reminders/${ref.id}/done?source=today`, { method: "POST" });
         } else if (kind === "reminder" && action === "snooze" && option) {

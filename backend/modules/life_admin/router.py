@@ -72,10 +72,13 @@ def subscription_update(sub_id: int, body: SubscriptionWrite):
 
 
 @router.post("/subscriptions/{sub_id}/charged")
-def subscription_charged(sub_id: int, body: ChargedWrite | None = None, source: str | None = None):
+def subscription_charged(sub_id: int, body: ChargedWrite | None = None, source: str | None = None,
+                         expected_next: dt.date | None = None):
+    """`expected_next` z těla (stránka) nebo z query (akce z Dnes – manifest dosadí datum položky)."""
+    expected = (body.expected_next if body else None) or expected_next
+
     def go(db):
-        s = service.mark_charged(db, sub_id, expected_next=body.expected_next if body else None,
-                                 user_context=_ctx(source))
+        s = service.mark_charged(db, sub_id, expected_next=expected, user_context=_ctx(source))
         return {"ok": True, "subscription": service.subscription_dict(s, today_local())}
     return _run(go)
 

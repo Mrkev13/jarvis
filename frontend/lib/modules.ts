@@ -98,7 +98,7 @@ export interface ModuleTodayAction {
   ariaLabel: string;
   /** Hláška po úspěchu – `{title}` se nahradí. */
   success: string;
-  /** POST endpoint modulu, `{id}` = id záznamu („/habits/{id}/entries?source=today"). */
+  /** POST endpoint modulu, `{id}` = id záznamu („/habits/{id}/entries?source=today"), `{date}` = datum položky Dnes. */
   path: string;
   body?: Record<string, unknown>;
   /** Hlavní akce řádku (fokus po obnovení); jinak vedlejší. */

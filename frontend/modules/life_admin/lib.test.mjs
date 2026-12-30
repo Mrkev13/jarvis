@@ -81,5 +81,5 @@ test("manifest: modul v registru, stránka v menu Další, oblast a akce z Dnes"
   assert.ok(NAV_PAGES.some((p) => p.href === "/life-admin"));
   assert.equal(areaMeta("life_admin").label, "Předplatné a doklady");
   const action = LIFE_ADMIN_UI.todayActions?.life_subscription?.complete;
-  assert.equal(action?.path, "/life-admin/subscriptions/{id}/charged?source=today");
+  assert.equal(action?.path, "/life-admin/subscriptions/{id}/charged?source=today&expected_next={date}");
 });
