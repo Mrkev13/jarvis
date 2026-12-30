@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Button,
   Card,
@@ -28,6 +29,7 @@ import {
   PRIORITY_OPTIONS,
   taskBody,
   taskForm,
+  targetTaskId,
   taskMeta,
   VIEW_OPTIONS,
   type Task,
@@ -42,7 +44,26 @@ import {
  * Úkol s termínem se ukáže i v Dnes (s připomínkou jen jednou – jako připomínka).
  */
 export default function TasksPage() {
+  // useSearchParams (cílový odkaz ?task=) potřebuje v Next 16 hranici Suspense
+  return (
+    <Suspense fallback={<ContentContainer><LoadingState lines={4} label="Načítám úkoly…" /></ContentContainer>}>
+      <TasksPageInner />
+    </Suspense>
+  );
+}
+
+function TasksPageInner() {
+  const target = targetTaskId(useSearchParams().get("task"));
   const [view, setView] = useState<TaskView>("today");
+  // Cílový odkaz (hledání, Dnes, briefing): otevřít záložku, ve které úkol je – SearchHighlighter ho pak zvýrazní.
+  useEffect(() => {
+    if (target === null) return;
+    let alive = true;
+    apiJson<{ task: Task }>(`/tasks/${target}`)
+      .then((body) => { if (alive) setView(body.task.bucket); })
+      .catch(() => undefined); // neexistující úkol = zůstane výchozí pohled
+    return () => { alive = false; };
+  }, [target]);
   const res = useApiResource<TasksPayload>(`/tasks?view=${view}`);
   const goals = useApiResource<{ goals: { id: number; title: string }[] }>("/tasks/goals");
   const [form, setForm] = useState<TaskForm>(() => emptyTaskForm());
