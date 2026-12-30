@@ -101,3 +101,41 @@ def test_quick_successive_edits_keep_the_last_value_and_one_activity_row(client)
         assert db.query(ActivityLog).filter_by(entity_type="UiPreference").count() == 1, "jedna Aktivita za minutu"
     finally:
         db.close()
+
+
+# ---------- MRK-228: pořadí a skupiny menu ----------
+MENU = {"version": 1, "items": [{"href": "/wot", "group": "main"}, {"href": "/finance", "group": "main"},
+                                {"href": "/goals", "group": "more"}]}
+
+
+def test_menu_layout_round_trip_and_audit(client):
+    assert client.get("/preferences/menu_layout").json()["value"] is None
+    noisy = {**MENU, "items": [{**MENU["items"][0], "label": "x"}, *MENU["items"][1:]]}
+    assert client.put("/preferences/menu_layout", json={"value": noisy}).json()["value"] == MENU
+    assert client.get("/preferences/menu_layout").json()["value"] == MENU
+    with client.db() as db:
+        assert [a.summary for a in db.query(ActivityLog).all()] == ["Menu uloženo"]
+    client.delete("/preferences/menu_layout")
+    with client.db() as db:
+        assert db.get(UiPreference, "menu_layout") is None
+        assert db.query(ActivityLog).count() == 2
+
+
+@pytest.mark.parametrize("value", [
+    {"items": []},
+    {"version": 1, "items": "x"},
+    {"version": 1, "items": [{"href": "wot", "group": "main"}]},
+    {"version": 1, "items": [{"href": "//evil.example", "group": "main"}]},
+    {"version": 1, "items": [{"href": "/wot", "group": "system"}]},
+    {"version": 1, "items": [{"href": "/wot", "group": "main"}, {"href": "/wot", "group": "more"}]},
+    {"version": 1, "items": [{"href": f"/p{i}", "group": "main"} for i in range(65)]},
+])
+def test_invalid_menu_layouts_are_refused(client, value):
+    assert client.put("/preferences/menu_layout", json={"value": value}).status_code == 422
+    assert client.get("/preferences/menu_layout").json()["value"] is None
+
+
+def test_menu_and_dashboard_are_independent(client):
+    client.put("/preferences/menu_layout", json={"value": MENU})
+    assert client.put("/preferences/dashboard_layout", json={"value": MENU}).status_code == 422
+    assert client.get("/preferences/dashboard_layout").json()["value"] is None
