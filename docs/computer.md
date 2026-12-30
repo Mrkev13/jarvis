@@ -57,6 +57,7 @@ Agent (token zařízení, kromě párování):
 | `GET /device/agent/greeting` | ranní pozdrav (MRK-163): `{date, text}`; `text` = null před 5:00 |
 | `GET /device/agent/personality` | profil osobnosti Jarvise (MRK-184): `{version, traits, preset, is_default, updated_at}` – jen styl projevu draka; agent se ptá jednou za minutu (po chybě za 3 min) a drží ho v cache (MRK-185, `docs/jarvis.md`) |
 | `GET /device/agent/events` | události pro draka (MRK-181): `{date, events: [{id, kind, mood, text, priority}]}` – bez stavu na serveru, agent se ptá jednou za minutu (po chybě za 3 min) a každé `id` ukáže jen jednou |
+| `GET` / `POST /device/agent/work-timer` | časovač směny (MRK-240): stav `{status: idle/running/paused, timer, preview}` a příkaz `{action: start/pause/resume/finish/discard, timer_id, project?, hourly_rate?, description?, hours?}` – stejná služba `work_timer` jako Hub (`/work/timer`), audit se zdrojem „desktop“; vypnutý modul Práce = 404. Okno draka s časovačem = MRK-244 |
 
 Heartbeat ukládá jen známá pole s mezemi (`service.sanitize_status`): `cpu_percent`, `ram_percent`,
 `uptime_minutes`, `disks` [`name`, `free_gb`, `total_gb`] (max 12) a `running` (jen id z nahlášených aplikací).

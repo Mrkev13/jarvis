@@ -944,6 +944,18 @@ function readBody(req) {
   });
 }
 
+// MRK-240: stav časovače směny mocku
+const workTimer = { status: "idle", id: null, seq: 0, saved: [] };
+function workTimerView() {
+  if (workTimer.status === "idle") return { status: "idle", server_time: new Date().toISOString(), timer: null };
+  return {
+    status: workTimer.status,
+    server_time: new Date().toISOString(),
+    timer: { id: workTimer.id, started_at: "2026-10-11T12:00:00Z", running_since: null, paused_at: null, elapsed_seconds: 2700, pauses: 0 },
+    preview: { date: "2026-10-11", hours: 0.75, too_long: false, project: "Servind", hourly_rate: 325 },
+  };
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url, "http://mock");
   if (req.method === "OPTIONS") return send(res, req, 204);
@@ -1018,6 +1030,30 @@ createServer(async (req, res) => {
     financeImport.imports.push(imp);
     return respond(200, financePreview(imp), ACTION_DELAY_MS);
   }
+  // MRK-240: časovač směny (syntetický, bez hodin – 45 min naměřeno, uložení jen změní stav)
+  if (url.pathname === "/work/timer" && req.method === "GET") return respond(200, workTimerView());
+  const timerAction = /^\/work\/timer\/(start|pause|resume|finish|discard)$/.exec(url.pathname);
+  if (timerAction && req.method === "POST") {
+    const action = timerAction[1];
+    if (action === "start") {
+      if (workTimer.status !== "idle") return respond(200, { ...workTimerView(), changed: false }, ACTION_DELAY_MS);
+      workTimer.status = "running";
+      workTimer.id = `mock${++workTimer.seq}`;
+      return respond(200, { ...workTimerView(), changed: true }, ACTION_DELAY_MS);
+    }
+    if (workTimer.status === "idle" || body?.timer_id !== workTimer.id) {
+      return respond(409, { detail: "Časovač se mezitím změnil – načti stav znovu." }, ACTION_DELAY_MS);
+    }
+    if (action === "pause") workTimer.status = "paused";
+    if (action === "resume") workTimer.status = "running";
+    if (action === "finish" || action === "discard") {
+      if (action === "finish") workTimer.saved.push({ ...body });
+      workTimer.status = "idle";
+      workTimer.id = null;
+    }
+    return respond(200, { ...workTimerView(), changed: true }, ACTION_DELAY_MS);
+  }
+  if (url.pathname === "/__mock/work-timer" && req.method === "GET") return respond(200, workTimer.saved);
   const financeAction = /^\/finance\/imports\/(\d+)-[0-9a-f]{16}\/(commit|cancel)$/.exec(url.pathname);
   if (financeAction && req.method === "POST") {
     const imp = financeImport.imports.find((i) => i.import_id === Number(financeAction[1]));
