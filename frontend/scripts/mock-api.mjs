@@ -63,6 +63,22 @@ const EXPORT_CATALOG = {
 };
 const exportState = { calls: [] };
 
+// MRK-269: tvar `GET /work/forecast` (work_forecast.forecast) – listopad, den 10, 5 směn, změna sazby 200 → 220.
+function workForecast(scenarioRaw) {
+  const hours = scenarioRaw === null ? null : Number(scenarioRaw);
+  const projection = { basis: "average", hours: 40, rate: 220, earnings: 8800, worked_days: 5, elapsed_days: 10,
+    remaining_days: 20, free_days: 19, avg_hours_per_worked_day: 4, worked_day_share: 0.5 };
+  const scenario = hours === null ? null : { basis: "scenario", hours, rate: 220, earnings: Math.round(hours * 220 * 100) / 100 };
+  const chosen = scenario || projection;
+  return {
+    month: "2026-11", status: "current", today: "2026-11-10", days_in_month: 30,
+    actual: { hours: 20, earnings: 4240, shifts: 5, worked_days: 5, rates: [200, 220] },
+    scheduled_ahead: { hours: 6, earnings: 1320, shifts: 1 }, last_rate: 220, projection, scenario,
+    estimate_total: { hours: 20 + 6 + chosen.hours, earnings: 4240 + 1320 + chosen.earnings, basis: chosen.basis },
+    is_estimate: true,
+  };
+}
+
 // MRK-170: Proactive Engine – stavová pravidla tvaru `GET /watch/rules` (proactive_engine.rules_overview);
 // PATCH mění zapnutí / push / parametry, POST /notifications/{id}/snooze se zapíše do watchState.snoozed.
 const WATCH_RULES = () => [
@@ -1144,6 +1160,8 @@ createServer(async (req, res) => {
     financeImport.imports.push(imp);
     return respond(200, financePreview(imp), ACTION_DELAY_MS);
   }
+  // MRK-269: odhad výdělku – skutečnost (2 sazby) a odhad podle tempa nebo podle scénáře hodin
+  if (url.pathname === "/work/forecast" && req.method === "GET") return respond(200, workForecast(url.searchParams.get("scenario_hours")));
   // MRK-240: časovač směny (syntetický, bez hodin – 45 min naměřeno, uložení jen změní stav)
   if (url.pathname === "/work/timer" && req.method === "GET") return respond(200, workTimerView());
   const timerAction = /^\/work\/timer\/(start|pause|resume|finish|discard)$/.exec(url.pathname);

@@ -17,6 +17,7 @@ from module_contracts import (
 from text_utils import format_czk_cz, format_date_cz, format_hours_cz, join_parts
 from time_utils import now_local, today_local
 from statuses import is_goal_inactive
+import work_forecast
 import work_timer_router
 
 ROW_LIMIT = 500
@@ -207,7 +208,7 @@ def timer_event_change(event, title):
 
 INTEGRATIONS = ModuleIntegrations(
     exports=WORK_EXPORTS,  # MRK-241
-    routers=(work_timer_router.router,),  # MRK-240: časovač směny
+    routers=(work_timer_router.router, work_forecast.router),  # MRK-240 časovač směny, MRK-269 odhad výdělku
     changes=(ChangeSource("work", areas=frozenset({"work"}),
                           from_activity=activity_changes({"work_session": "/work?session={id}"}, "/work"),
                           from_event=timer_event_change),),
