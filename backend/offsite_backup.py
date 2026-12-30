@@ -48,7 +48,7 @@ class OffsiteOutcome(str, Enum):
     RETENTION_CLEANUP_FAILURE = "retention_cleanup_failure"
 
 
-class _SourceError(RuntimeError):
+class SourceError(RuntimeError):
     pass
 
 
@@ -221,18 +221,18 @@ def _contained_file(root: Path, relative: object) -> tuple[Path, str]:
     try:
         candidate.relative_to(root)
     except ValueError as exc:
-        raise _SourceError("source path escapes backup root") from exc
+        raise SourceError("source path escapes backup root") from exc
     if not candidate.is_file():
-        raise _SourceError("required source file is missing")
+        raise SourceError("required source file is missing")
     return candidate, safe.as_posix()
 
 
 def _verified_source_file(root: Path, relative: object, size: object, checksum: object) -> _SourceFile:
     if type(size) is not int or size < 0 or not _is_checksum(checksum):
-        raise _SourceError("invalid source file metadata")
+        raise SourceError("invalid source file metadata")
     path, archive_name = _contained_file(root, relative)
     if path.stat().st_size != size or _sha256(path) != checksum:
-        raise _SourceError("source checksum verification failed")
+        raise SourceError("source checksum verification failed")
     return _SourceFile(archive_name, path, size, checksum)
 
 
@@ -240,24 +240,24 @@ def _read_json(path: Path) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise _SourceError("invalid JSON document") from exc
+        raise SourceError("invalid JSON document") from exc
 
 
-def _load_source_run(backup_root: Path, run_metadata_path: Path) -> _SourceRun:
+def load_source_run(backup_root: Path, run_metadata_path: Path) -> _SourceRun:
     root = backup_root.resolve(strict=True)
     run_path = run_metadata_path.resolve(strict=True)
     try:
         run_relative = run_path.relative_to(root).as_posix()
     except ValueError as exc:
-        raise _SourceError("run metadata escapes backup root") from exc
+        raise SourceError("run metadata escapes backup root") from exc
     if not run_path.is_file() or not run_path.name.startswith("backup_") or run_path.suffix != ".json":
-        raise _SourceError("invalid run metadata path")
+        raise SourceError("invalid run metadata path")
 
     run_id = run_path.stem.removeprefix("backup_")
     _require_identifier(run_id)
     run = _read_json(run_path)
     if not isinstance(run, dict) or run.get("schema_version") != 1 or run.get("status") != "success":
-        raise _SourceError("backup run is not a completed schema-v1 run")
+        raise SourceError("backup run is not a completed schema-v1 run")
     try:
         run_time = _parse_time(run.get("started_at"))
         database = run["database"]
@@ -270,17 +270,17 @@ def _load_source_run(backup_root: Path, run_metadata_path: Path) -> _SourceRun:
         manifest_path, manifest_relative = _contained_file(root, media.get("manifest"))
         manifest_checksum = media.get("manifest_sha256")
         if not _is_checksum(manifest_checksum) or _sha256(manifest_path) != manifest_checksum:
-            raise _SourceError("media manifest checksum verification failed")
+            raise SourceError("media manifest checksum verification failed")
         manifest = _read_json(manifest_path)
         if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
-            raise _SourceError("invalid media manifest")
+            raise SourceError("invalid media manifest")
         entries = manifest.get("files")
         if not isinstance(entries, list) or manifest.get("file_count") != len(entries):
-            raise _SourceError("invalid media manifest file count")
+            raise SourceError("invalid media manifest file count")
     except (KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, _SourceError):
+        if isinstance(exc, SourceError):
             raise
-        raise _SourceError("invalid backup run metadata") from exc
+        raise SourceError("invalid backup run metadata") from exc
 
     files = [
         _SourceFile(run_relative, run_path, run_path.stat().st_size, _sha256(run_path)),
@@ -290,16 +290,16 @@ def _load_source_run(backup_root: Path, run_metadata_path: Path) -> _SourceRun:
     seen = {run_relative, database_file.archive_name, manifest_relative}
     for entry in entries:
         if not isinstance(entry, dict):
-            raise _SourceError("invalid media manifest entry")
+            raise SourceError("invalid media manifest entry")
         try:
             _safe_relative(entry.get("relative_path"))
             media_file = _verified_source_file(
                 root, entry.get("archive_path"), entry.get("size"), entry.get("sha256")
             )
         except (TypeError, ValueError) as exc:
-            raise _SourceError("invalid media manifest entry") from exc
+            raise SourceError("invalid media manifest entry") from exc
         if media_file.archive_name in seen:
-            raise _SourceError("duplicate backup payload path")
+            raise SourceError("duplicate backup payload path")
         seen.add(media_file.archive_name)
         files.append(media_file)
 
@@ -633,7 +633,7 @@ def copy_completed_run(
     started = _now()
     run_id: str | None = None
     try:
-        source = _load_source_run(Path(backup_root), Path(run_metadata_path))
+        source = load_source_run(Path(backup_root), Path(run_metadata_path))
         run_id = source.run_id
     except Exception:
         return _result("copy", False, OffsiteOutcome.LOCAL_BACKUP_FAILURE, run_id, started)
@@ -650,12 +650,12 @@ def copy_completed_run(
             _create_tar(source, tar_path)
             verification_root = scratch / "package-verification"
             safe_extract_tar(tar_path, verification_root)
-            verified = _load_source_run(
+            verified = load_source_run(
                 verification_root,
                 verification_root / "runs" / source.source_backup_identifier,
             )
             if verified.run_id != source.run_id:
-                raise _SourceError("packaged run mismatch")
+                raise SourceError("packaged run mismatch")
 
             payload = tar_path
             encrypted = False
@@ -667,7 +667,7 @@ def copy_completed_run(
                     encryptor.decrypt(encrypted_path, decrypted_path)
                     encrypted_verification = scratch / "encrypted-verification"
                     safe_extract_tar(decrypted_path, encrypted_verification)
-                    round_trip = _load_source_run(
+                    round_trip = load_source_run(
                         encrypted_verification,
                         encrypted_verification / "runs" / source.source_backup_identifier,
                     )
@@ -728,12 +728,12 @@ def verify_offsite_run(
                     return _result("verify", False, OffsiteOutcome.ENCRYPTION_FAILURE, run_id, started)
             extracted = scratch / "extracted"
             safe_extract_tar(payload, extracted)
-            source = _load_source_run(
+            source = load_source_run(
                 extracted,
                 extracted / "runs" / metadata.source_backup_identifier,
             )
             if source.run_id != metadata.run_id or source.run_time != metadata.run_time:
-                raise _SourceError("retrieved run mismatch")
+                raise SourceError("retrieved run mismatch")
     except Exception:
         return _result("verify", False, OffsiteOutcome.VERIFICATION_FAILURE, run_id, started)
     return _result("verify", True, OffsiteOutcome.SUCCESS, run_id, started)

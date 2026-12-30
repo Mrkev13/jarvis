@@ -176,7 +176,7 @@ class MutationPathTestCase(SchoolBase):
 
         def undo(db):
             a = db.get(Assignment, 1)
-            after = ms._snapshot(ms.ENTITIES["school_assignment"], a)
+            after = ms.entity_snapshot(ms.ENTITIES["school_assignment"], a)
             item = {"id": 1, "before": {**after, "status": "todo"}, "after": after}
             ms._undo_item(db, ms.ENTITIES["school_assignment"], "complete", item, apply=True)
             db.commit()

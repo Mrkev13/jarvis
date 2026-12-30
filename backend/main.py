@@ -33,7 +33,8 @@ import school_service
 import wot_replay_service
 
 
-from ai import DailyLimitError, LLMRateLimitError, ask_ai, execute_confirm_action, propose_undo_action, reject_pending, _get_pending_action, _check_pending_expired
+from ai import DailyLimitError, LLMRateLimitError, ask_ai, execute_confirm_action, propose_undo_action
+from pending_actions import check_pending_expired, reject_pending
 import ai as _ai_module
 from history_service import prepare_conversation_history, window_client_messages
 from llm_config import LLM_SETTINGS
@@ -200,7 +201,7 @@ def run_migrations() -> None:
 def _recover_pending_actions() -> None:
     db = SessionLocal()
     try:
-        expired_count = _check_pending_expired(db)
+        expired_count = check_pending_expired(db)
         if expired_count:
             print(f"[recovery] {expired_count} pending označen jako expired při startu")
         from models import PendingAction as _PA
@@ -295,6 +296,8 @@ app.add_middleware(
 
 from health_router import router as health_router
 from upload_limits import read_body_limited  # noqa: E402  (MRK-87)
+import error_handlers  # noqa: E402  (MRK-222: doménové výjimky → HTTP)
+error_handlers.install(app)
 app.include_router(health_router)
 from ui_preferences import router as ui_preferences_router  # MRK-78: rozložení Řídicího centra na serveru
 app.include_router(ui_preferences_router)
@@ -501,10 +504,6 @@ class ReminderSnoozeRequest(BaseModel):
 class TodayActionRequest(BaseModel):
     action: str
     ref: str
-
-
-class ExecutePendingRequest(BaseModel):
-    pending_id: str
 
 
 @app.get("/")
@@ -970,49 +969,12 @@ def undo_action(request: ConfirmActionRequest):
     return propose_undo_action(request.action_id)
 
 
-@app.get("/ai/confirm/{pending_id}")
-def ai_confirm_get(pending_id: str):
-    db = SessionLocal()
-    try:
-        _check_pending_expired(db)
-        pa = _get_pending_action(db, pending_id)
-        if pa is None:
-            raise HTTPException(status_code=404, detail="Pending action not found")
-        if pa["status"] in ("rejected", "expired", "executed", "failed"):
-            return {
-                "id": pa["id"],
-                "tool": pa["tool"],
-                "arguments": pa["arguments"],
-                "status": pa["status"],
-                "created_at": pa["created_at"].isoformat() if pa.get("created_at") else None,
-                "expires_at": pa["expires_at"].isoformat() if pa.get("expires_at") else None,
-            }
-        return {
-            "id": pa["id"],
-            "tool": pa["tool"],
-            "arguments": pa["arguments"],
-            "status": pa["status"],
-            "created_at": pa["created_at"].isoformat() if pa.get("created_at") else None,
-            "expires_at": pa["expires_at"].isoformat() if pa.get("expires_at") else None,
-        }
-    finally:
-        db.close()
-
-
-@app.post("/ai/execute")
-def ai_execute(request: ExecutePendingRequest):
-    return execute_confirm_action(request.pending_id)
-
-
 @app.post("/ai/reject/{pending_id}")
 def ai_reject(pending_id: str):
     db = SessionLocal()
     try:
-        _check_pending_expired(db)
-        try:
-            reject_pending(db, pending_id)
-        except HTTPException:
-            raise
+        check_pending_expired(db)
+        reject_pending(db, pending_id)  # PendingActionError → 404/409 (error_handlers, MRK-222)
         return {
             "ok": True,
             "pending_id": pending_id,

@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import ai  # noqa: E402
+import pending_actions  # noqa: E402
 import context_service  # noqa: E402
 import main  # noqa: E402
 import reminder_actions  # noqa: E402
@@ -131,7 +132,7 @@ class AiReminderTestCase(unittest.TestCase):
     def test_rejected_create_does_nothing(self):
         result = self.ask("připomeň mi zítra v 8 fyzio", "add_reminder",
                           {"title": "fyzio", "due_local": "2026-10-05T08:00"})
-        self.q(lambda db: ai.reject_pending(db, result["pending_actions"][0]["id"]))
+        self.q(lambda db: pending_actions.reject_pending(db, result["pending_actions"][0]["id"]))
         self.assertEqual(self.reminders(), [])
         self.assertFalse(ai.execute_confirm_action(result["pending_actions"][0]["id"])["ok"])
         self.assertEqual(self.reminders(), [])

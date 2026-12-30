@@ -44,8 +44,8 @@ Podrobnosti a klasifikace: `docs/architecture-audit.md` (L1–L12, R1–R10). Kr
 ## Backend (LATER)
 - **L1** `main.py` (2,9k řádků, 83 rout): nové / upravované moduly přesouvat do `APIRouter`; první kandidáti
   dashboard agregace (~360 řádků) a `/chat` handler.
-- **L2/L3** `ai.py`: oddělit `llm_client.py` (klient + `_llm_create_with_retry`) a `pending_actions.py`
-  (stavový automat, startovní recovery z `main.py`, bez `HTTPException`). Pozor: ~10 testů patchuje
+- **L2/L3** `ai.py`: oddělit `llm_client.py` (klient + `_llm_create_with_retry`). Stavový automat už je
+  v `pending_actions.py` (MRK-222); zbývá startovní recovery z `main.py`. Pozor: ~10 testů patchuje
   `ai._llm_create_with_retry` / `ai.client`.
 - **L4** Daily Briefing a Weekly Review mají téměř stejný claim/generate/notify/run_scheduled – vytáhnout až
   u třetího plánovaného AI výstupu.
@@ -55,11 +55,9 @@ Podrobnosti a klasifikace: `docs/architecture-audit.md` (L1–L12, R1–R10). Kr
 - **L7** zápisy v `tools.py` duplikují REST handlery (finance, práce, cíle…) → doménové služby (Roadmap 5).
 - **L8** kopírované in-memory DB setupy v 33 testech → helper pro nové testy.
 - **L9** `datetime.utcnow()` (deprecated v Pythonu 3.12) → `time_utils.utc_now()` jedním mechanickým krokem.
-- **L10** nepoužívané endpointy `GET /ai/confirm/{id}` a `POST /ai/execute` – smazat po ověření, že je nic
-  nevolá (frontend ne).
+- ~~**L10** nepoužívané endpointy `GET /ai/confirm/{id}` a `POST /ai/execute`~~ – smazané v MRK-222.
 - ~~**L12** sjednotit default `DATABASE_URL`~~ – hotovo v MRK-223 (`env_config.database_url()`; aplikace bez ní nenastartuje).
-- **L13** zbývající privátní importy mezi moduly: `main.py` ← `ai._get_pending_action` / `_check_pending_expired`,
-  `reminder_actions.py` ← `mutation_service._find_targets` / `_snapshot` → veřejná jména (spolu s L2).
+- ~~**L13** zbývající privátní importy mezi moduly~~ – hotovo v MRK-221 (veřejná jména, hlídá `scripts/arch_check.py`).
 - **L14** natvrdo zapsané stavy v `main.py`: cíle `("completed", "cancelled", "paused")` (2×, duplikát
   `GOAL_INACTIVE_STATUSES`) a WoT grind `("completed", "done", "cancelled")` → `statuses.py`.
 

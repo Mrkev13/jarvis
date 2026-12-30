@@ -1,7 +1,7 @@
 """Off-machine backups: verified local backup runs → restic repository on Backblaze B2 (S3 API). MRK-57.
 
 Source of truth stays the local pipeline (backup_service.run_backup). This module only uploads a run that
-`offsite_backup._load_source_run` has re-verified (run JSON, dump SHA-256, manifest and every media file), never the
+`offsite_backup.load_source_run` has re-verified (run JSON, dump SHA-256, manifest and every media file), never the
 live DB or MEDIA_DIR. The local backup never depends on the network: the scheduler calls `run_scheduled` after the
 local step, in its own try/except.
 
@@ -332,12 +332,12 @@ def backup_latest(db, config: OffsiteConfig, runner: Runner = _subprocess_runner
 
 
 def _upload(config: OffsiteConfig, runner: Runner, run_path: Optional[Path], deadline: Optional[float]):
-    from offsite_backup import _SourceError, _load_source_run
+    from offsite_backup import SourceError, load_source_run
     if not run_path:
         return "source_invalid", {}
     try:
-        source = _load_source_run(config.backup_dir, run_path)
-    except (_SourceError, OSError, ValueError):
+        source = load_source_run(config.backup_dir, run_path)
+    except (SourceError, OSError, ValueError):
         return "source_invalid", {}
     try:
         restic = Restic(config, runner, deadline=deadline)
@@ -582,7 +582,7 @@ def main(argv=None) -> int:
 
 def _restore(config: OffsiteConfig, target: Path, snapshot: str) -> str:
     """Restore into an EMPTY scratch dir outside BACKUP_DIR/MEDIA_DIR, then re-verify the run's checksum contract."""
-    from offsite_backup import _SourceError, _load_source_run
+    from offsite_backup import SourceError, load_source_run
     target = target.resolve()
     for protected in (config.backup_dir, Path(env_str("MEDIA_DIR", "") or config.backup_dir)):
         protected = protected.resolve()
@@ -600,8 +600,8 @@ def _restore(config: OffsiteConfig, target: Path, snapshot: str) -> str:
     if len(runs) != 1:
         return "source_invalid"
     try:
-        verified = _load_source_run(target, runs[0])
-    except (_SourceError, OSError, ValueError):
+        verified = load_source_run(target, runs[0])
+    except (SourceError, OSError, ValueError):
         return "source_invalid"
     print(f"restored run {verified.run_id}: {len(verified.files)} files verified (sha256)")
     return "success"

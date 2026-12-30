@@ -19,6 +19,7 @@ from activity_service import log_activity
 from goal_history_service import WOT_ACE_MASTERY_SOURCE, refresh_automatic_goals
 from models import WotGrind, WotGrindCompletion, WotMilestone, WotMilestoneScreenshot, WotReplay
 from time_utils import utc_now
+from statuses import GRIND_COMPLETED, norm
 
 COMPLETION_EVENT = "wot_grind_completed"
 SCREENSHOT_FOLDER = "wot-screenshots"
@@ -34,7 +35,7 @@ class WotError(ValueError):
         self.code = code
 
 
-def _iso(dt: datetime | None) -> str | None:
+def iso_or_none(dt: datetime | None) -> str | None:
     return dt.isoformat() + "Z" if dt else None
 
 
@@ -42,7 +43,7 @@ def _iso(dt: datetime | None) -> str | None:
 
 def grind_progress(g: WotGrind) -> int | None:
     """Průběh v % podle výchozího zbývajícího XP; splněný = 100; bez základu = None (neznámo, nic se nevymýšlí)."""
-    if (g.status or "").lower() == "completed":
+    if norm(g.status) == GRIND_COMPLETED:
         return 100
     start = float(g.xp_start or 0)
     if start <= 0:
@@ -59,7 +60,7 @@ def serialize_grind(g: WotGrind) -> dict:
         "priority": g.priority,
         "status": g.status,
         "xp_start": g.xp_start,
-        "started_at": _iso(g.started_at),
+        "started_at": iso_or_none(g.started_at),
         "progress": grind_progress(g),
     }
 
@@ -73,8 +74,8 @@ def serialize_completion(c: WotGrindCompletion) -> dict:
         "completion_id": c.id,
         "grind_id": c.grind_id,
         "tank": c.tank,
-        "completed_at": _iso(c.completed_at),
-        "started_at": _iso(c.started_at),
+        "completed_at": iso_or_none(c.completed_at),
+        "started_at": iso_or_none(c.started_at),
         "xp_start": c.xp_start,
         "xp_remaining_before": c.xp_remaining_before,
         "duration_days": days,
@@ -86,7 +87,7 @@ def serialize_completion(c: WotGrindCompletion) -> dict:
 def ensure_new_grind_status(status: str | None) -> None:
     """Nový grind nesmí vzniknout rovnou splněný – zmizel by bez historie i události. Splnění jde jen přes
     complete_grind nebo úpravu existujícího grindu (record_completion). Platí pro formulář, API i AI nástroj."""
-    if (status or "").strip().lower() == "completed":
+    if norm(status) == GRIND_COMPLETED:
         raise WotError("Nový grind nejde vytvořit jako splněný – splň ho tlačítkem Splněno.", status=422, code="invalid_status")
 
 
@@ -114,13 +115,13 @@ def complete_grind(db: Session, grind_id: int, *, source: str = "manual", now: d
     g = db.get(WotGrind, grind_id)
     if g is None:
         raise WotError("Grind neexistuje.", status=404, code="not_found")
-    if (g.status or "").lower() == "completed":
+    if norm(g.status) == GRIND_COMPLETED:
         raise WotError("Grind už je splněný.", status=409, code="already_completed")
     xp_before = g.xp_remaining
     flipped = db.execute(
         update(WotGrind)
-        .where(WotGrind.id == grind_id, WotGrind.status != "completed")
-        .values(status="completed", xp_remaining=0)
+        .where(WotGrind.id == grind_id, WotGrind.status != GRIND_COMPLETED)
+        .values(status=GRIND_COMPLETED, xp_remaining=0)
         .execution_options(synchronize_session=False)
     )
     if flipped.rowcount != 1:
@@ -143,12 +144,12 @@ def list_completions(db: Session) -> list[dict]:
     rows = db.query(WotGrindCompletion).order_by(WotGrindCompletion.completed_at.desc(), WotGrindCompletion.id.desc()).all()
     out = [serialize_completion(c) for c in rows]
     recorded = {c.grind_id for c in rows if c.grind_id is not None}
-    for g in db.query(WotGrind).filter(WotGrind.status == "completed").order_by(WotGrind.id).all():
+    for g in db.query(WotGrind).filter(WotGrind.status == GRIND_COMPLETED).order_by(WotGrind.id).all():
         if g.id in recorded:
             continue
         out.append({
             "id": f"grind:{g.id}", "completion_id": None, "grind_id": g.id, "tank": g.tank, "completed_at": None,
-            "started_at": _iso(g.started_at), "xp_start": g.xp_start, "xp_remaining_before": None, "duration_days": None,
+            "started_at": iso_or_none(g.started_at), "xp_start": g.xp_start, "xp_remaining_before": None, "duration_days": None,
             "source": "legacy", "legacy": True,
         })
     return out
@@ -159,7 +160,7 @@ def list_completions(db: Session) -> list[dict]:
 FIELD_LIMITS = {"damage": 100_000, "assist": 100_000, "kills": 15, "base_xp": 10_000}
 
 
-def _clean_text(value, field: str, max_len: int, *, required: bool = False) -> str | None:
+def clean_text(value, field: str, max_len: int, *, required: bool = False) -> str | None:
     if value is None:
         if required:
             raise WotError(f"Vyplň pole {field}.", code=f"invalid_{field}")
@@ -179,10 +180,10 @@ def validate_milestone(data: dict, *, partial: bool = False, today: date | None 
     today = today or utc_now().date()
     out: dict = {}
     if not partial or "tank" in data:
-        out["tank"] = _clean_text(data.get("tank"), "tank", 100, required=True)
+        out["tank"] = clean_text(data.get("tank"), "tank", 100, required=True)
     for f, n in (("map_name", 100), ("notes", 2000)):
         if not partial or f in data:
-            out[f] = _clean_text(data.get(f), f, n)
+            out[f] = clean_text(data.get(f), f, n)
     for f, limit in FIELD_LIMITS.items():
         if not partial or f in data:
             v = data.get(f)
@@ -228,7 +229,7 @@ def serialize_screenshot(s: WotMilestoneScreenshot) -> dict:
         "content_type": s.content_type,
         "size_bytes": s.size_bytes,
         "position": s.position,
-        "created_at": _iso(s.created_at),
+        "created_at": iso_or_none(s.created_at),
     }
 
 
@@ -246,8 +247,8 @@ def serialize_milestone(m: WotMilestone) -> dict:
         "base_xp": m.base_xp,
         "notes": m.notes,
         "favorite": bool(m.favorite),
-        "created_at": _iso(m.created_at),
-        "updated_at": _iso(m.updated_at),
+        "created_at": iso_or_none(m.created_at),
+        "updated_at": iso_or_none(m.updated_at),
         "screenshots": [serialize_screenshot(s) for s in sorted(m.screenshots, key=lambda s: (s.position, s.id))],
         # Game Enrichment C: propojené replaye (jen id – detail je v knihovně replayů)
         "replay_ids": sorted(r.id for r in m.replays),
@@ -323,7 +324,7 @@ def add_screenshot(db: Session, milestone_id: int, data: bytes, original_name: s
     m = get_milestone(db, milestone_id)
     if len(m.screenshots) >= MAX_SCREENSHOTS:
         raise WotError(f"K jednomu milníku jde uložit nejvýš {MAX_SCREENSHOTS} screenshotů.", code="too_many")
-    cap = _clean_text(caption, "caption", 300)
+    cap = clean_text(caption, "caption", 300)
     try:
         stored = media_storage.save_image(SCREENSHOT_FOLDER, data, original_name)
     except media_storage.MediaError as exc:
@@ -351,7 +352,7 @@ def get_screenshot(db: Session, screenshot_id: int) -> WotMilestoneScreenshot:
 def update_screenshot(db: Session, screenshot_id: int, data: dict) -> WotMilestoneScreenshot:
     s = get_screenshot(db, screenshot_id)
     if "caption" in data:
-        s.caption = _clean_text(data.get("caption"), "caption", 300)
+        s.caption = clean_text(data.get("caption"), "caption", 300)
     if "position" in data:
         pos = data.get("position")
         if isinstance(pos, bool) or not isinstance(pos, int) or not 0 <= pos < MAX_SCREENSHOTS:

@@ -4940,6 +4940,66 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   await ctx.close();
 }
 
+// ===== 46. MRK-228: vlastní menu – Nastavení → Menu: přesun mezi hlavním menu a Další, pořadí, uložení na server =====
+{
+  const MOCK = "http://127.0.0.1:8000/__mock";
+  await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
+  // podle href, ne role: odkaz v zavřené skupině „Další“ není přístupný, ale v DOM je (closest řekne skupinu)
+  const HREF = { "Finance": "/finance", "Cíle": "/goals" };
+  const inMore = (page, name) => page.locator(`aside nav[aria-label="Hlavní navigace"] a[href="${HREF[name]}"]`)
+    .evaluate((a) => !!a.closest('[data-nav-group="more"]'), undefined, { timeout: 3000 }).catch(() => null);
+  const { ctx, page, errors } = await open("/settings", { width: 1366, height: 900 });
+  const card = page.locator("[data-settings-menu]");
+  check("menu: karta v Nastavení", await eventually(async () => (await card.locator('[data-settings-menu-group="more"] [data-settings-menu-item="/finance"]').count()) === 1, 5000));
+  check("menu: Finance výchozí v Další", (await inMore(page, "Finance")) === true);
+  check("menu: Řídicí centrum a Nastavení nejdou přesunout", (await card.locator('[data-settings-menu-item="/"], [data-settings-menu-item="/settings"]').count()) === 0);
+  await card.getByRole("button", { name: "Do hlavního menu: Finance" }).click();
+  check("menu: Finance v hlavní liště hned", await eventually(async () => (await inMore(page, "Finance")) === false, 3000));
+  check("menu: Finance poslední v hlavním menu editoru", await eventually(async () =>
+    (await card.locator('[data-settings-menu-group="main"] [data-settings-menu-item]').last().getAttribute("data-settings-menu-item")) === "/finance", 2000));
+  await card.getByRole("button", { name: "Posunout nahoru: Finance" }).click();
+  await card.getByRole("button", { name: "Do Další: Cíle" }).click();
+  check("menu: Cíle v Další", await eventually(async () => (await inMore(page, "Cíle")) === true, 3000));
+  const saved = async () => (await (await fetch(`${MOCK}/menu-layout`)).json()).value;
+  check("menu: uloženo na server", await eventually(async () => {
+    const v = await saved();
+    const items = v?.items ?? [];
+    const fin = items.find((x) => x.href === "/finance"), goals = items.find((x) => x.href === "/goals");
+    return fin?.group === "main" && goals?.group === "more";
+  }, 4000), JSON.stringify(await saved()));
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}settings-menu-desktop.png` });
+  check("menu akce: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+  // nové zařízení (prázdný localStorage) dostane menu ze serveru; mobilní menu stejné
+  {
+    const { ctx, page, errors } = await open("/", { width: 390, height: 844 });
+    await page.getByRole("button", { name: "Otevřít menu" }).click();
+    const drawer = page.locator("[data-drawer-nav]");
+    const drawerMore = (name) => drawer.locator(`a[href="${HREF[name]}"]`).evaluate((a) => !!a.closest('[data-nav-group="more"]'), undefined, { timeout: 3000 }).catch(() => null);
+    check("menu mobil: Finance v hlavním menu ze serveru", await eventually(async () => (await drawerMore("Finance")) === false, 5000));
+    check("menu mobil: Cíle v Další", (await drawerMore("Cíle")) === true);
+    await page.screenshot({ path: `${OUT}menu-custom-mobil.png` });
+    check("menu mobil: bez chyb JS", errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open("/settings", { width: 390, height: 844 });
+    const card = page.locator("[data-settings-menu]");
+    await card.waitFor({ timeout: 5000 }).catch(() => undefined);
+    check("menu mobil: editor bez přetečení", (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}settings-menu-mobil.png` });
+    await card.getByRole("button", { name: "Obnovit výchozí menu" }).click();
+    check("menu: obnovení výchozího smaže uložení", await eventually(async () => (await saved()) === null, 4000));
+    check("menu: po obnovení Finance zase v Další", await eventually(async () =>
+      (await card.locator('[data-settings-menu-group="more"] [data-settings-menu-item="/finance"]').count()) === 1, 3000));
+    check("menu reset: bez chyb JS", errors.length === 0, errors.join("; "));
+    await ctx.close();
+  }
+  await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);
