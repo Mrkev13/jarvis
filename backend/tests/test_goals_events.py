@@ -19,6 +19,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import auth_service  # noqa: E402
 import goal_history_service as ghs  # noqa: E402
 import main  # noqa: E402
+import work_service  # noqa: E402
 from database import Base  # noqa: E402
 from domain_events import declared_types  # noqa: E402
 from goals_events import GOAL_COMPLETED, goal_reached  # noqa: E402
@@ -133,7 +134,7 @@ class GoalCompletedEventTestCase(unittest.TestCase):
             self.client.post("/work/session", json={"date": today, "hours": 5, "hourly_rate": 200})
             gid = self.client.post("/goal", json={"area": "work", "title": "10 h", "tracking_type": "automatic",
                                                    "source": "work_month_hours", "target_value": 10}).json()["id"]
-            with patch.object(main, "ensure_goal_progress_snapshot", side_effect=RuntimeError("snapshot down")), \
+            with patch.object(work_service, "ensure_goal_progress_snapshot", side_effect=RuntimeError("snapshot down")), \
                     self.assertRaises(RuntimeError):
                 self.client.post("/work/session", json={"date": today, "hours": 6, "hourly_rate": 200})
             self.assertEqual(self.events(), [])
