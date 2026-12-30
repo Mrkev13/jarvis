@@ -113,7 +113,9 @@ MODULES: tuple[ModuleDef, ...] = (
                                      "school.prep_block.completed", "school.prep_block.reopened"})),
     ModuleDef("work", "Práce", default_enabled=True, implemented=True, capabilities=ALL_CAPABILITIES,
               entity_types=frozenset({"work_session"}), context_areas=frozenset({"work"}),
-              api_prefixes=("/work",), quick_add_kinds=("work",), integrations=work_integrations.INTEGRATIONS),
+              api_prefixes=("/work",), quick_add_kinds=("work",), integrations=work_integrations.INTEGRATIONS,
+              event_types=frozenset({"work.timer.started", "work.timer.paused", "work.timer.resumed",
+                                     "work.timer.saved", "work.timer.discarded"})),  # MRK-240
     # MRK-60: Finance bez `ai_context` – žádná CURRENT STATE sekce ani AI tooly. `context_areas` zůstává, aby gate
     # oblasti „finance" patřil Finance (bez něj by ji ModuleAccess bral jako jádro a povolil).
     ModuleDef("finance", "Finance", default_enabled=True, implemented=True,

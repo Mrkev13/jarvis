@@ -21,6 +21,7 @@ import device_chat_bridge
 import device_greeting_bridge
 import device_mascot_actions
 import device_mascot_bridge
+import device_work_timer_bridge
 import jarvis_personality
 import device_replay_bridge
 from auth_service import client_ip
@@ -252,6 +253,36 @@ def agent_event_act(body: EventActionBody, token: str = Depends(require_device))
         except device_mascot_actions.ActionError as err:
             raise service.DeviceError(err.status, err.message) from None
     return _run(go)
+
+
+class WorkTimerBody(BaseModel):
+    action: str
+    timer_id: str | None = None
+    project: str = ""
+    hourly_rate: float = 0.0
+    description: str = ""
+    hours: float | None = None
+
+
+def _work_timer(db, token: str, fn):
+    """MRK-240: časovač směny z draka – logika v `device_work_timer_bridge` (stejná služba jako Hub)."""
+    _device(db, token)
+    try:
+        return fn()
+    except device_mascot_actions.ActionError as err:
+        raise service.DeviceError(err.status, err.message) from None
+
+
+@agent_router.get("/work-timer")
+def agent_work_timer(token: str = Depends(require_device)):
+    return _run(lambda db: _work_timer(db, token, lambda: device_work_timer_bridge.state(db)))
+
+
+@agent_router.post("/work-timer")
+def agent_work_timer_command(body: WorkTimerBody, token: str = Depends(require_device)):
+    return _run(lambda db: _work_timer(db, token, lambda: device_work_timer_bridge.command(
+        db, body.action, body.timer_id, project=body.project, hourly_rate=body.hourly_rate,
+        description=body.description, hours=body.hours)))
 
 
 class AgentChatBody(BaseModel):
