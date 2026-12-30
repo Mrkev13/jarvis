@@ -408,7 +408,8 @@ print(_hash_pin("123456"))
 ## 12. LLM konfigurace a rozpočet tokenů (`llm_config.py`, `llm_budget.py`)
 
 - **Konfigurace** (`LLM_SETTINGS`, z env / `.env`; prázdné = default): `GROQ_MODEL` (`openai/gpt-oss-120b`),
-  `GROQ_SUMMARY_MODEL` (= `GROQ_MODEL`), `GROQ_BASE_URL`, `AI_MAX_FIXED_TOKENS` (3500),
+  `GROQ_SUMMARY_MODEL` (= `GROQ_MODEL`), `GROQ_VISION_MODEL` (prázdné = analýza obrazovky z PC nejde, MRK-207),
+  `GROQ_BASE_URL`, `AI_MAX_FIXED_TOKENS` (3500),
   `AI_CONTEXT_TARGET_TOKENS` (500) / `AI_MAX_CONTEXT_TOKENS` (600) pro CURRENT STATE prefetch (kap. 15).
   Klíč `GROQ_API_KEY` (fallback `OPENAI_API_KEY`) se čte jen při vytvoření klienta v `ai.py`.
 - **Odhad tokenů** (`llm_budget.py`): deterministický, bez tokenizeru – ~4 ASCII znaky / token, ne-ASCII znak 2×.
