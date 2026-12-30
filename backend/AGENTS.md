@@ -902,6 +902,8 @@ print(_hash_pin("123456"))
 - **Nastavení** v `jarvis_settings` pod klíčem `evening_review` (`{enabled, time}`, výchozí zapnuto 21:00);
   `PUT /evening-review/settings` validuje HH:MM a zapisuje Aktivitu ve stejné transakci (beze změny = bez zápisu).
   `GET /evening-review` = nastavení + `due` + obsah. Router registruje jádro (`CORE_INTEGRATIONS.routers`).
+- **Scheduler**: job `standa_hub_google_calendar` (MRK-144, každých 5 min se `SCHEDULER_ENABLED`) promítá rozvrh do
+  Google kalendáře „Standa Hub“; bez připojení / vypnutý nic nedělá, po chybě prodleva (docs/google-calendar-write.md §10).
 - **Scheduler**: job `standa_hub_evening_review` (`EVENING_REVIEW_CHECK_SECONDS`, default 300 s) běží jen
   v už spuštěném scheduleru; po nastaveném čase **nejvýš jedna** notifikace `evening_review` za den
   (dedupe `evening_review:<datum>`, odkaz `/today#uzaverka`, včerejší se uzavře). `EVENING_REVIEW_ENABLED=false`
