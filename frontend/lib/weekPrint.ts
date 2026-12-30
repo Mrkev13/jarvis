@@ -4,7 +4,7 @@
  * osobní Úkoly a termíny Školy. Nic neukládá ani nezapisuje. Finance a soukromé poznámky (poznámka úkolu, popis
  * úkolu ze školy, popis práce, sazba a výdělek) se do tisku nedostanou – výběr polí drží tento soubor.
  */
-import { formatTime, parseApiInstant, pragueDayKey } from "./format.ts";
+import { formatTime, parseApiInstant, pragueDayKey, pragueDayStartIso } from "./format.ts";
 import { isDoneStatus, isExamClosed } from "./school.ts";
 
 export type PrintSourceKey = "calendar" | "work" | "tasks" | "school";
@@ -96,8 +96,13 @@ export function buildWeek(monday: string, src: PrintSources): PrintDay[] {
     }
     const startDay = pragueDayKey(o.starts_at);
     const endDay = pragueDayKey(o.ends_at);
-    const end = endDay !== startDay ? `${formatTime(o.ends_at)} (${toDate(endDay).getUTCDate()}. ${toDate(endDay).getUTCMonth() + 1}.)` : formatTime(o.ends_at);
-    push(startDay, { key: `ev:${o.key ?? o.id}`, kind: "event", at: parseApiInstant(o.starts_at).toISOString(), time: `${formatTime(o.starts_at)}–${end}`, title: o.title, detail: o.location ?? "" });
+    const dayMark = (day: string) => `${toDate(day).getUTCDate()}. ${toDate(day).getUTCMonth() + 1}.`;
+    const end = endDay !== startDay ? `${formatTime(o.ends_at)} (${dayMark(endDay)})` : formatTime(o.ends_at);
+    // (Codex review #296) výskyt začal před týdnem a zasahuje do něj (endpoint vrací překryv) → první den týdne
+    const carried = startDay < monday;
+    if (carried && !(parseApiInstant(o.ends_at).getTime() > Date.parse(pragueDayStartIso(monday) ?? ""))) continue;
+    const start = carried ? `${formatTime(o.starts_at)} (${dayMark(startDay)})` : formatTime(o.starts_at);
+    push(carried ? monday : startDay, { key: `ev:${o.key ?? o.id}`, kind: "event", at: parseApiInstant(o.starts_at).toISOString(), time: `${start}–${end}`, title: o.title, detail: o.location ?? "" });
   }
   for (const w of src.work ?? []) {
     push(w.date, { key: `work:${w.id}`, kind: "work", time: hoursLabel(w.hours), title: "Práce", detail: w.project ?? "" });

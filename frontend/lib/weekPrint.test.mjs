@@ -57,3 +57,17 @@ test("týden ze zdrojů: pražský čas, celodenní přes víc dní, bez zrušen
     assert.ok(!text.includes(secret), secret);
   }
 });
+
+test("výskyt přes hranici neděle/pondělí se ukáže v pondělí (Codex review #296)", () => {
+  const ev = (id, starts_at, ends_at) => ({ id, key: `o${id}`, title: `Noc ${id}`, status: "confirmed", all_day: false, starts_at, ends_at });
+  const days = buildWeek(MON, { occurrences: [
+    ev(1, "2027-01-03T21:00:00Z", "2027-01-04T07:00:00Z"), // ne 22:00 → po 08:00 (Praha)
+    ev(2, "2027-01-03T20:00:00Z", "2027-01-03T23:00:00Z"), // ne 21:00 → po 00:00 – do týdne nezasahuje
+  ] });
+  assert.equal(isEmptyWeek(days), false);
+  const mon = days[0].rows;
+  assert.equal(mon.length, 1, JSON.stringify(mon));
+  assert.equal(mon[0].title, "Noc 1");
+  assert.equal(mon[0].time, "22:00 (3. 1.)–8:00 (4. 1.)");
+  assert.ok(days.slice(1).every((d) => d.rows.length === 0));
+});
