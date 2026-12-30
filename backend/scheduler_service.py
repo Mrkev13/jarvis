@@ -22,6 +22,10 @@ DAILY_BRIEFING_CHECK_SECONDS = env_int("DAILY_BRIEFING_CHECK_SECONDS", 300, mini
 # Phase G: Týdenní přehled – další samostatný job (neblokuje připomínky ani Denní přehled).
 WEEKLY_REVIEW_ENABLED = env_bool("WEEKLY_REVIEW_ENABLED", True)  # stejný parser jako weekly_review_service
 WEEKLY_REVIEW_CHECK_SECONDS = env_int("WEEKLY_REVIEW_CHECK_SECONDS", 900, minimum=60)
+# MRK-256: Denní uzávěrka – jen notifikace po nastaveném čase (bez LLM). Job se přidá jen do běžícího scheduleru
+# (sám ho nespouští), takže prostředí s vypnutými joby (CI, testy) se nemění.
+EVENING_REVIEW_ENABLED = env_bool("EVENING_REVIEW_ENABLED", True)  # stejný parser jako evening_review
+EVENING_REVIEW_CHECK_SECONDS = env_int("EVENING_REVIEW_CHECK_SECONDS", 300, minimum=60)
 SINGLE_WORKER_ASSUMPTION_DOC = (
     "Scheduler assumes single backend worker (uvicorn --workers 1). "
     "If you run multiple workers, scheduler will fire multiple times per hour."
@@ -216,6 +220,26 @@ def _run_weekly_review_job() -> None:
         db.close()
 
 
+@tracker.tracked("standa_hub_evening_review")
+def _run_evening_review_job() -> None:
+    from evening_review import run_scheduled
+
+    db = SessionLocal()
+    try:
+        state = run_scheduled(db)
+        if state == "notified":
+            print("[scheduler] evening review: notified")
+    except Exception:  # noqa: BLE001 - uzávěrka nesmí shodit scheduler ani ostatní joby
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        tracker.failed("standa_hub_evening_review")
+        print("[scheduler] evening review job failed")
+    finally:
+        db.close()
+
+
 def run_job_now() -> dict:
     _run_hourly_job()
     return {"ok": True, "ran_at": utc_now().isoformat(), "doc": SINGLE_WORKER_ASSUMPTION_DOC}
@@ -275,6 +299,17 @@ def start_scheduler() -> BackgroundScheduler | None:
             max_instances=1,
             next_run_time=utc_now(),  # po startu dohnat chybějící přehled (nejvýš minulého týdne)
         )
+    if EVENING_REVIEW_ENABLED:
+        sched.add_job(
+            _run_evening_review_job,
+            trigger=IntervalTrigger(seconds=EVENING_REVIEW_CHECK_SECONDS),
+            id="standa_hub_evening_review",
+            name="standa_hub_evening_review",
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+            next_run_time=utc_now(),
+        )
     sched.start()
     print(f"[scheduler] started! hourly={'on' if SCHEDULER_ENABLED else 'off'} ({SCHEDULER_INTERVAL_SECONDS}s), "
           f"reminders={'on' if REMINDERS_CHECK_ENABLED else 'off'} ({REMINDERS_CHECK_SECONDS}s), "
@@ -298,6 +333,9 @@ def scheduler_snapshot() -> dict:
     enabled = {
         "standa_hub_hourly": SCHEDULER_ENABLED, "standa_hub_reminders": REMINDERS_CHECK_ENABLED,
         "standa_hub_briefing": DAILY_BRIEFING_ENABLED, "standa_hub_weekly_review": WEEKLY_REVIEW_ENABLED,
+        # jen v běžícím scheduleru (sám ho nespouští) – jinak by „disabled“ prostředí vypadalo jako „stopped“
+        "standa_hub_evening_review": EVENING_REVIEW_ENABLED and (
+            SCHEDULER_ENABLED or REMINDERS_CHECK_ENABLED or DAILY_BRIEFING_ENABLED or WEEKLY_REVIEW_ENABLED),
     }
     jobs = [{"id": name, "enabled": active, **tracker.snapshot(name)} for name, active in enabled.items()]
     status = "disabled" if not any(enabled.values()) else "running" if _scheduler and _scheduler.running else "stopped"

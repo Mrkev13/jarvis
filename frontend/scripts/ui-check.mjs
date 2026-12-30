@@ -1857,6 +1857,54 @@ const serveToday = (body, status = 200) => async (p) =>
   check("dnes mobil: bez chyb JS", errors.length === 0, errors.join("; "));
   await ctx.close();
 }
+// 19b) MRK-256: Denní uzávěrka na /today – hotovo / otevřené / zítra, odložení jen kliknutím, nastavení času.
+await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+await fetch("http://127.0.0.1:8000/__mock/evening/reset", { method: "POST" });
+{
+  const { ctx, page, errors } = await open("/today");
+  const card = page.locator("[data-evening-review]");
+  await card.waitFor({ timeout: 10000 });
+  const group = (g) => card.locator(`[data-evening-group="${g}"] [data-evening-item]`).evaluateAll((els) => els.map((e) => e.getAttribute("data-evening-item")));
+  check("uzávěrka: karta se souhrnem spočítaným Hubem", (await card.getByRole("heading", { name: "Denní uzávěrka" }).count()) === 1 && (await card.locator("[data-evening-summary]").innerText()) === "Uzávěrka: hotovo 1 věc, otevřené 4, zítra 1 termín.");
+  check("uzávěrka: hotovo / otevřené / zítra", JSON.stringify([await group("done"), await group("open"), await group("tomorrow")]) === JSON.stringify([["reminder:6"], ["reminder:7", "assignment:8", "assignment:1", "reminder:5"], ["reminder:2"]]));
+  check("uzávěrka: odložit se nabízí jen u připomínek", JSON.stringify(await card.locator("[data-evening-snooze]").evaluateAll((els) => els.map((e) => e.getAttribute("data-evening-snooze")))) === JSON.stringify(["reminder:7", "reminder:5"]));
+  check("uzávěrka: nic se samo neodložilo", !(await (await fetch("http://127.0.0.1:8000/__mock/today")).json()).some((c) => c.startsWith("snooze:")));
+  check("uzávěrka: položka vede na záznam", (await card.locator('[data-evening-item="assignment:8"] a').getAttribute("href")) === "/school?assignment=8");
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}today-evening-desktop.png`, fullPage: true });
+  await card.locator('[data-evening-snooze="reminder:7"]').click();
+  await card.locator('[data-evening-notice]').waitFor({ timeout: 5000 });
+  const calls = await (await fetch("http://127.0.0.1:8000/__mock/today")).json();
+  check("uzávěrka: kliknutí odloží připomínku na zítra 8:00 (stávající endpoint)", calls.includes("snooze:reminder:7:2026-10-12T08:00"), JSON.stringify(calls));
+  await page.waitForFunction(() => !document.querySelector('[data-evening-review] [data-evening-item="reminder:7"]'), null, { timeout: 5000 }).catch(() => undefined);
+  check("uzávěrka: po odložení zmizí z otevřených", (await card.locator('[data-evening-item="reminder:7"]').count()) === 0 && (await card.getByText("Odloženo na zítra: Vyndat prádlo").count()) === 1);
+  await card.locator("[data-evening-settings] summary").click();
+  await card.locator("[data-evening-time]").fill("22:15");
+  await card.locator("[data-evening-save]").click();
+  await card.getByText("Uloženo.").waitFor({ timeout: 5000 }).catch(() => undefined);
+  const puts = (await (await fetch("http://127.0.0.1:8000/__mock/evening")).json()).puts;
+  check("uzávěrka: uložení času", JSON.stringify(puts) === JSON.stringify([{ enabled: true, time: "22:15" }]), JSON.stringify(puts));
+  await page.waitForFunction(() => document.querySelector("[data-evening-review]")?.getAttribute("data-evening-due") === "0", null, { timeout: 5000 }).catch(() => undefined);
+  check("uzávěrka: před nastaveným časem jen náhled", (await card.getByText(/Uzávěrka přijde v 22:15/).count()) === 1);
+  check("uzávěrka: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+await fetch("http://127.0.0.1:8000/__mock/evening/reset", { method: "POST" });
+{
+  const { ctx, page, errors } = await open("/today", { width: 390, height: 844 });
+  const card = page.locator("[data-evening-review]");
+  await card.waitFor({ timeout: 10000 });
+  await card.scrollIntoViewIfNeeded();
+  check("uzávěrka mobil: bez přetečení", (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  const small = await card.locator("[data-evening-snooze]").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).length);
+  check("uzávěrka mobil: tlačítka odložení ≥ 44 px", small === 0, String(small));
+  await card.screenshot({ path: `${OUT}today-evening-mobile.png` });
+  check("uzávěrka mobil: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+await fetch("http://127.0.0.1:8000/__mock/evening/reset", { method: "POST" });
 for (const [scheme, motion] of [["light", "no-preference"], ["dark", "reduce"]]) {
   const { ctx, page } = await open("/today", { scheme, reducedMotion: motion });
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);

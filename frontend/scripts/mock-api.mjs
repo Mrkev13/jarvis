@@ -675,6 +675,34 @@ let quickAddSeq = 0;
 // Roadmap 4H: akce z Dnes. Stav dne = fixture vygenerovaná skutečným backendem PO dané akci
 // (today-after-*.json); /__mock/today/fail?mode=error|stale|confirm_error nastaví jednorázové selhání.
 const todayState = { fixture: "today", fail: null, calls: [], seq: 0, undone: new Set() };
+// MRK-256: Denní uzávěrka (syntetická data shodná s fixtures/today.json)
+const eveningState = { settings: { enabled: true, time: "21:00" }, puts: [] };
+const EV = (id, type, title, status, href, extra = {}) => ({ id, type, title, subtitle: "", area: null, date: "2026-10-11", time: null, status, href, source_id: Number(id.split(":")[1]), actions: [], ...extra });
+function eveningPayload(todayCalls) {
+  const snoozed = new Set(todayCalls.filter((c) => c.startsWith("snooze:")).map((c) => c.split(":").slice(1, 3).join(":")));
+  const open = [
+    EV("reminder:7", "reminder", "Vyndat prádlo", "due", "/reminders?reminder=7", { time: "13:00", actions: ["complete", "snooze"] }),
+    EV("assignment:8", "assignment", "Esej o ústavě", "open", "/school?assignment=8", { actions: ["complete"] }),
+    EV("assignment:1", "assignment", "Sada", "overdue", "/school?assignment=1", { date: "2026-10-02", actions: ["complete"] }),
+    EV("reminder:5", "reminder", "Koupit lístky", "overdue", "/reminders?reminder=5", { date: "2026-10-10", actions: ["complete", "snooze"] }),
+  ].filter((it) => !snoozed.has(it.id));
+  const done = [EV("reminder:6", "reminder", "Zavolat mámě", "done", "/reminders?reminder=6", { time: "10:00" })];
+  const tomorrow = [EV("reminder:2", "reminder", "Zalít květiny", "upcoming", "/reminders?reminder=2", { date: "2026-10-12", time: "08:00" })];
+  const plural = (n, a, b, c) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+  return {
+    feature_enabled: true, settings: eveningState.settings,
+    due: eveningState.settings.enabled && eveningState.settings.time <= "21:30",
+    notified_at: null,
+    review: {
+      date: "2026-10-11",
+      summary: `Uzávěrka: hotovo ${done.length} ${plural(done.length, "věc", "věci", "věcí")}, otevřené ${open.length}, zítra ${tomorrow.length} ${plural(tomorrow.length, "termín", "termíny", "termínů")}.`,
+      done, done_count: done.length, open, open_count: open.length, tomorrow, tomorrow_count: tomorrow.length,
+      suggestions: open.filter((it) => it.actions.includes("snooze")).map((it) => ({ ref: it.id, title: it.title, action: "snooze", option: "tomorrow", label: "Odložit na zítra 8:00" })),
+      snooze_options: [{ id: "tomorrow", label: "Zítra 8:00", until_local: "2026-10-12T08:00" }],
+      errors: {},
+    },
+  };
+}
 const sessionOf = (req) => /(?:^|;\s*)standa_hub_session=([^;]+)/.exec(req.headers.cookie || "")?.[1] ?? null;
 
 // MRK-18 A2: stav modulů mocku (uložené volby a vynucení „prostředím").
@@ -1242,6 +1270,21 @@ createServer(async (req, res) => {
     return respond(200, { ok: true });
   }
   if (url.pathname === "/__mock/today") return respond(200, todayState.calls);
+  // MRK-256: Denní uzávěrka – tvar evening_review.payload (11. 10. 2026 21:30 Praha). Odložení z karty jde přes
+  // POST /reminders/{id}/snooze?source=today (níže) → uzávěrka ho pak už nenabízí. /__mock/evening/reset vrátí výchozí.
+  if (url.pathname === "/__mock/evening/reset") {
+    Object.assign(eveningState, { settings: { enabled: true, time: "21:00" }, puts: [] });
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/__mock/evening") return respond(200, { puts: eveningState.puts });
+  if (url.pathname === "/evening-review" && req.method === "GET") return respond(200, eveningPayload(todayState.calls));
+  if (url.pathname === "/evening-review/settings" && req.method === "PUT") {
+    const ok = typeof body?.enabled === "boolean" && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(body?.time ?? ""));
+    if (!ok) return respond(422, { detail: { category: "invalid_settings", message: "Čas musí být HH:MM (00:00–23:59)." } }, ACTION_DELAY_MS);
+    eveningState.settings = { enabled: body.enabled, time: body.time };
+    eveningState.puts.push(eveningState.settings);
+    return respond(200, { settings: eveningState.settings }, ACTION_DELAY_MS);
+  }
   const todayReminder = /^\/reminders\/(\d+)\/(done|snooze)$/.exec(url.pathname);
   if (todayReminder && req.method === "POST" && url.searchParams.get("source") === "today") {
     const [, id, op] = todayReminder;
