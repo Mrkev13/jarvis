@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from briefing_snapshot import Snapshot, build_snapshot
 from llm_budget import estimate_tokens
 from models import DailyBriefing, Notification
+from module_registry import all_contributions
 from planner_guard import build_evidence, ungrounded_items
 from structured_llm import (
     StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object,
@@ -152,7 +153,10 @@ _clip = clip
 
 
 # Interní odkazy snímku („exam:2", „[activity:117]") slouží uzemnění a odkazům, ne textu pro uživatele.
-_strip_refs = make_ref_stripper(("assignment", "exam", "reminder", "goal", "notification", "activity"))
+# MRK-232: typy položek modulů (`BriefingSource.kinds`) – statické, aby je grounding i čištění textu znaly předem.
+MODULE_KINDS = tuple(sorted({k for _owner, src in all_contributions("briefing") for k in src.kinds}))
+ACTIONABLE_KINDS = frozenset({"assignment", "exam", "reminder", "goal", "notification", *MODULE_KINDS})
+_strip_refs = make_ref_stripper(("assignment", "exam", "reminder", "goal", "notification", "activity", *MODULE_KINDS))
 
 
 def _clean_visible(content: dict) -> dict:
@@ -202,7 +206,7 @@ def ground(data: dict, snap: Snapshot) -> tuple[dict, int]:
             out.append(item)
         return out
 
-    actionable = {"assignment", "exam", "reminder", "goal", "notification"}
+    actionable = ACTIONABLE_KINDS
     priorities = items(data.get("priorities") or [], "title", MAX_PRIORITIES, actionable)
     watch = items(data.get("watch") or [], "text", MAX_LIST, actionable)
     upcoming = items(data.get("upcoming") or [], "text", MAX_LIST, actionable)

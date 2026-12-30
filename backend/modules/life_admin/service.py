@@ -337,7 +337,7 @@ def set_document_active(db: Session, doc_id: int, active: bool, *, user_context:
     return d
 
 
-# ---------- termíny pro Dnes a Denní přehled (bez částek) ----------
+# ---------- termíny pro Dnes a Denní přehled (bez částek – integrations.briefing_items) ----------
 
 
 def due_subscriptions(db: Session, today: date) -> list[LifeSubscription]:
@@ -348,14 +348,3 @@ def due_subscriptions(db: Session, today: date) -> list[LifeSubscription]:
 def due_documents(db: Session, today: date) -> list[LifeDocument]:
     """Aktivní doklady propadlé nebo v okně připomenutí (`remind_days` před koncem platnosti)."""
     return [d for d in active_documents(db) if (d.expires_on - today).days <= d.remind_days]
-
-
-def subscription_line(s: LifeSubscription, today: date) -> str:
-    """Text bez částky (Denní přehled jde do LLM – MRK-60)."""
-    return f"{s.name} – platba {days_label((s.next_charge - today).days)} ({format_date_cz(s.next_charge)})"
-
-
-def document_line(d: LifeDocument, today: date) -> str:
-    days = (d.expires_on - today).days
-    verb = "platnost skončila" if days < 0 else "platnost končí"
-    return f"{d.name} ({KIND_LABELS[d.kind]}) – {verb} {days_label(days)} ({format_date_cz(d.expires_on)})"
