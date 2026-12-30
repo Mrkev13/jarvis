@@ -365,6 +365,55 @@ def set_archived(db: Session, task_id: int, archived: bool, *, expected_updated_
     return t
 
 
+# ---------- hromadné akce (MRK-268) ----------
+
+BULK_ACTIONS = ("complete", "archive")
+BULK_MAX = 100
+
+
+def _in_target_state(db: Session, t: PersonalTask | None, action: str) -> bool:
+    """Je úkol už ve stavu, kam ho akce vede? (opakovaný požadavek se starou verzí = „už hotovo“, ne chyba)"""
+    if t is None:
+        return False
+    if action == "archive":
+        return t.archived_at is not None
+    return t.archived_at is None and is_done(t, db.get(Reminder, t.reminder_id) if t.reminder_id else None)
+
+
+def bulk_action(db: Session, action: str, items: list[dict], *, user_context: str | None = "manual") -> dict:
+    """Dokončí / archivuje víc úkolů přes stejné doménové služby jako jednotlivá akce (audit a události po úkolu,
+    žádná nová historie). Výsledek po položkách: `done` (provedeno), `already` (už ve stavu – opakovaný požadavek
+    nic nezapíše), `failed` (neexistuje, změnil se, archivovaný…). Služby odmítají dřív, než cokoli změní,
+    takže odmítnutá položka nic nezapíše a ostatní pokračují. Pořadí výsledků = pořadí požadavku, duplicitní id jednou."""
+    if action not in BULK_ACTIONS:
+        raise TaskError(422, "Neznámá hromadná akce.")
+    if not items:
+        raise TaskError(422, "Vyber aspoň jeden úkol.")
+    if len(items) > BULK_MAX:
+        raise TaskError(422, f"Najednou jde nejvýš {BULK_MAX} úkolů.")
+    results, seen = [], set()
+    for item in items:
+        task_id = int(item.get("id") or 0)
+        if task_id in seen:
+            continue
+        seen.add(task_id)
+        expected = item.get("expected_updated_at")
+        try:
+            if action == "complete":
+                t = complete_task(db, task_id, expected_updated_at=expected, user_context=user_context)
+            else:
+                t = set_archived(db, task_id, True, expected_updated_at=expected, user_context=user_context)
+            results.append({"id": task_id, "result": "done", "title": t.title})
+        except TaskError as err:
+            current = db.get(PersonalTask, task_id) if task_id else None
+            already = err.status == 409 and _in_target_state(db, current, action)
+            title = current.title if current else None
+            results.append({"id": task_id, "result": "already" if already else "failed", "title": title,
+                            "error": None if already else err.message})
+    counts = {k: sum(1 for r in results if r["result"] == k) for k in ("done", "already", "failed")}
+    return {"ok": counts["failed"] == 0, "action": action, "counts": counts, "results": results}
+
+
 def set_reminder(db: Session, task_id: int, remind_at_local: str | None, *, user_context: str | None = "manual",
                  now: datetime | None = None) -> PersonalTask:
     """Naváže jednorázovou připomínku (pražský čas), nebo ji zruší (`None`). Aktivní připomínku nahradí."""

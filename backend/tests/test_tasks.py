@@ -77,6 +77,39 @@ class TasksServiceTestCase(unittest.TestCase):
         self.db.commit()
         return t
 
+    def test_bulk_complete_and_archive_partial_failure_and_repeat(self):
+        """MRK-268: po položkách done / already / failed, odmítnutá nic nezapíše, opakování nevytvoří duplicity."""
+        a, b, c = self._task("A"), self._task("B"), self._task("C")
+        archived = self._task("Archivovaný")
+        service.set_archived(self.db, archived.id, True)
+        self.db.commit()
+        stale_version = service.stamp(c)
+        service.update_task(self.db, c.id, service.clean_values(self.db, title="C upraveno"))
+        self.db.commit()
+        items = [{"id": a.id, "expected_updated_at": service.stamp(a)}, {"id": b.id}, {"id": b.id},
+                 {"id": c.id, "expected_updated_at": stale_version}, {"id": archived.id}, {"id": 999}]
+        out = service.bulk_action(self.db, "complete", items)
+        self.db.commit()
+        self.assertEqual(out["counts"], {"done": 2, "already": 0, "failed": 3})
+        self.assertFalse(out["ok"], "částečné selhání se nehlásí jako úspěch")
+        self.assertEqual([r["id"] for r in out["results"]], [a.id, b.id, c.id, archived.id, 999], "duplicitní id jednou")
+        by_id = {r["id"]: r for r in out["results"]}
+        self.assertIn("změnil", by_id[c.id]["error"])
+        self.assertIn("archiv", by_id[archived.id]["error"])
+        self.assertEqual(self.db.get(PersonalTask, c.id).status, "open", "odmítnutý úkol zůstal otevřený")
+        events = lambda: self.db.query(DomainEvent).filter(DomainEvent.event_type == "tasks.task.completed").count()  # noqa: E731
+        self.assertEqual(events(), 2)
+        again = service.bulk_action(self.db, "complete", items[:2])  # stejný požadavek znovu (stará verze)
+        self.db.commit()
+        self.assertEqual((again["counts"], again["ok"]), ({"done": 0, "already": 2, "failed": 0}, True))
+        self.assertEqual(events(), 2, "opakovaný požadavek nic nezapíše")
+        arch = service.bulk_action(self.db, "archive", [{"id": a.id}, {"id": archived.id}])
+        self.db.commit()
+        self.assertEqual(arch["counts"], {"done": 1, "already": 1, "failed": 0})
+        for bad in (("delete", [{"id": a.id}]), ("complete", []), ("complete", [{"id": i} for i in range(1, 102)])):
+            with self.assertRaises(service.TaskError):
+                service.bulk_action(self.db, *bad)
+
     def test_create_validation_and_audit(self):
         t = self._task(due_on="2027-01-12", priority="high", estimate_minutes=30, note=" poznámka ")
         self.assertEqual((t.status, t.priority, t.due_on, t.note), ("open", "high", date(2027, 1, 12), "poznámka"))
@@ -377,6 +410,9 @@ class TasksApiTestCase(unittest.TestCase):
         body = self.client.get("/tasks?view=done").json()
         self.assertEqual(([t["id"] for t in body["tasks"]], body["counts"]["done"]), ([task["id"]], 1))
         self.assertEqual(self.client.get("/tasks?view=nope").status_code, 422)
+        bulk = self.client.post("/tasks/bulk", json={"action": "complete", "items": [{"id": 999}]})  # MRK-268
+        self.assertEqual((bulk.status_code, bulk.json()["counts"]["failed"]), (200, 1))
+        self.assertEqual(self.client.post("/tasks/bulk", json={"action": "x", "items": [{"id": 1}]}).status_code, 422)
         self.assertEqual(self.client.post("/tasks/999/archive").status_code, 404)
         self.assertEqual(self.client.get("/tasks/goals").status_code, 200)
 
