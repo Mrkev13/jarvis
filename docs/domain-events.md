@@ -66,6 +66,12 @@ declaration. Pilot types:
 | `tasks.task.reopened` | `modules/tasks/service.reopen_task` (MRK-233; hotovou připomínku odpojí) | `task_id` |
 | `tasks.task.archived` | `modules/tasks/service.set_archived` (MRK-233; zruší aktivní připomínku, nic se nemaže) | `task_id` |
 | `tasks.task.restored` | `modules/tasks/service.set_archived` (MRK-233) | `task_id` |
+| `projects.project.completed` | `modules/projects/service.set_done` (MRK-234) | `project_id` |
+| `projects.project.reopened` | `modules/projects/service.set_done` (MRK-234) | `project_id` |
+| `projects.project.archived` | `modules/projects/service.set_archived` (MRK-234; milníky, odkazy i úkoly zůstávají) | `project_id` |
+| `projects.project.restored` | `modules/projects/service.set_archived` (MRK-234) | `project_id` |
+| `projects.milestone.completed` | `modules/projects/service.set_milestone_done` (MRK-234) | `project_id`, `milestone_id` |
+| `projects.milestone.reopened` | `modules/projects/service.set_milestone_done` (MRK-234) | `project_id`, `milestone_id` |
 | `fitness.exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.rehab_exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.workout.created` / `.updated` | `modules/fitness/service` | `id`, `date`, `count` |

@@ -60,3 +60,7 @@ TASK_OPEN = "open"
 TASK_DONE = "done"
 TASK_STATUSES = (TASK_OPEN, TASK_DONE)
 TASK_PRIORITIES = ("low", "normal", "high")
+# MRK-234: osobní projekt (PersonalProject.status). Archivace je zvlášť (`archived_at`), ne stav; nic se nemaže.
+PROJECT_ACTIVE = "active"
+PROJECT_DONE = "done"
+PROJECT_STATUSES = (PROJECT_ACTIVE, PROJECT_DONE)

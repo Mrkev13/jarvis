@@ -54,6 +54,7 @@ from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from modules.life_admin import integrations as life_admin_integrations
 from modules.tasks import integrations as tasks_integrations  # MRK-233
+from modules.projects import integrations as projects_integrations  # MRK-234
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
@@ -185,7 +186,12 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search", "today", "ai_context"}),
               entity_types=frozenset({"personal_task"}), context_areas=frozenset({"tasks"}), api_prefixes=("/tasks",),
               integrations=tasks_integrations.INTEGRATIONS, event_types=frozenset(tasks_integrations.EVENTS)),
-    _planned("projects", "Projekty"),
+    # MRK-234: osobní projekty s milníky a odkazy na úkoly (docs/projects.md); postup počítá Hub, AI jen čte.
+    ModuleDef("projects", "Projekty", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "ai_context"}),
+              entity_types=frozenset({"personal_project"}), context_areas=frozenset({"projects"}),
+              api_prefixes=("/projects",), integrations=projects_integrations.INTEGRATIONS,
+              event_types=frozenset(projects_integrations.EVENTS)),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),
     _planned("travel", "Cestování"),
