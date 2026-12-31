@@ -11,6 +11,7 @@ Commit dělá volající. Žádné AI ani Finance (finanční cíle se navázat 
 """
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -66,11 +67,21 @@ def _due_key(due: date | None, tie: int) -> tuple:
     return (due is None, due or date.max, tie)
 
 
+def _change_key() -> str:
+    """Review #286: každý skutečný zápis má vlastní audit – stejný souhrn (úprava poznámky, další vazba) se nededuplikuje."""
+    return f"{AREA}:change:{uuid.uuid4().hex}"
+
+
+def next_milestone(milestones):
+    """Kanonický další milník: nehotový s nejbližším termínem, pak podle pořadí (stránka i AI kontext)."""
+    open_m = [m for m in milestones if m.done_at is None]
+    return min(open_m, key=lambda m: _due_key(m.due_on, m.position)) if open_m else None
+
+
 def next_step(milestones, tasks: list[TaskRef], today: date) -> dict | None:
     """Nejbližší krok: nejdřív nehotový milník (podle termínu, pak pořadí), jinak otevřený úkol (podle termínu)."""
-    open_m = [m for m in milestones if m.done_at is None]
-    if open_m:
-        m = min(open_m, key=lambda m: _due_key(m.due_on, m.position))
+    m = next_milestone(milestones)
+    if m is not None:
         return {"type": "milestone", "id": m.id, "title": m.title, "due_label": _due_label(m.due_on, today)}
     open_t = [t for t in tasks if not t.done and not t.archived]
     if open_t:
@@ -228,7 +239,7 @@ def update_project(db: Session, project_id: int, *, title, due_on=None, note=Non
     db.flush()
     if delta:
         log_activity(db, AREA, "update", f"Projekt upraven: {p.title}", entity_type=ENTITY, entity_id=p.id,
-                     delta=delta, user_context=user_context)
+                     delta=delta, user_context=user_context, dedupe_key=_change_key())
     return p
 
 
@@ -290,7 +301,7 @@ def add_milestone(db: Session, project_id: int, *, title, due_on=None, user_cont
     _touch(p, now)
     db.flush()
     log_activity(db, AREA, "create", f"Milník „{m.title}“ v projektu {p.title}", entity_type=ENTITY,
-                 entity_id=p.id, user_context=user_context)
+                 entity_id=p.id, user_context=user_context, dedupe_key=_change_key())
     return m
 
 
@@ -334,7 +345,7 @@ def link_task(db: Session, project_id: int, task_id: int, *, user_context="manua
     _touch(p, now)
     db.flush()
     log_activity(db, AREA, "update", f"Projekt {p.title}: navázán úkol", entity_type=ENTITY, entity_id=p.id,
-                 delta={"task_id": {"old": None, "new": str(task_id)}}, user_context=user_context)
+                 delta={"task_id": {"old": None, "new": str(task_id)}}, user_context=user_context, dedupe_key=_change_key())
     return link
 
 
@@ -349,7 +360,7 @@ def unlink_task(db: Session, project_id: int, task_id: int, *, user_context="man
     _touch(p, now or utc_now())
     db.flush()
     log_activity(db, AREA, "update", f"Projekt {p.title}: odpojen úkol", entity_type=ENTITY, entity_id=p.id,
-                 delta={"task_id": {"old": str(task_id), "new": None}}, user_context=user_context)
+                 delta={"task_id": {"old": str(task_id), "new": None}}, user_context=user_context, dedupe_key=_change_key())
 
 
 def project_ids_in(db: Session, view: str) -> list[PersonalProject]:
