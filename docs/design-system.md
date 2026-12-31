@@ -375,6 +375,13 @@ input (`role=combobox`, `aria-activedescendant`); ↑/↓ move through all rows 
 the backdrop closes and focus returns to where it was; Tab stays inside the dialog. The status line
 (`role=status`) announces "Hledám…", the result count, "Nic nenalezeno." or an error.
 
+**App shortcuts (MRK-271)** – `lib/shortcuts.ts`, handled by the same single listener in `SearchProvider`:
+`/` opens search, `?` opens the shortcut overview (also reachable without a keyboard via "Klávesové zkratky" in
+the palette footer), `g` then a letter (within 1.5 s) navigates – `g h` Řídicí centrum, `g d` Dnes, `g t` Úkoly,
+`g i` Inbox, `g r` Připomínky, `g a` AI, `g n` Nastavení; only pages that exist and whose module is on. Plain keys
+only (never Ctrl/Cmd/Alt – no browser conflicts); ignored while typing (inputs, textarea, select,
+contenteditable, combobox/slider), during IME composition and while any modal dialog is open.
+
 **States** – empty query: "Nedávno otevřené" (last 5 destinations in localStorage – destinations, never
 queries) + all pages; searching: pulse in the input, pages still visible; error: retry, pages still work;
 no results only after the answer arrives.
