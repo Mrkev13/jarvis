@@ -134,6 +134,32 @@ class ServiceTestCase(unittest.TestCase):
         with self.assertRaises(service.ProjectError):
             service.create_project(self.db, title="Z", due_on="31.1.2027")
 
+    def test_each_real_change_has_its_own_audit(self):
+        """Review #286: dvě různé úpravy poznámky a dvě vazby = čtyři audity (žádná deduplikace stejným souhrnem)."""
+        p = service.create_project(self.db, title="Synthetic")
+        self.db.commit()
+        for note in ("first", "second"):
+            service.update_project(self.db, p.id, title="Synthetic", note=note)
+            self.db.commit()
+        for title in ("U1", "U2"):
+            project_links.link_task(self.db, p.id, self._task(title).id)
+            self.db.commit()
+        self.assertEqual(self.db.get(type(p), p.id).note, "second")
+        count = self.db.query(ActivityLog).filter(ActivityLog.area == "projects", ActivityLog.action_type == "update").count()
+        self.assertEqual(count, 4)
+
+    def test_context_next_milestone_matches_next_step(self):
+        """Review #286: AI kontext bere stejný další milník jako stránka (termín, ne pořadí založení)."""
+        p = service.create_project(self.db, title="Termíny")
+        service.add_milestone(self.db, p.id, title="Later", due_on="2030-12-20")
+        service.add_milestone(self.db, p.id, title="Earlier", due_on="2030-01-10")
+        self.db.commit()
+        ms = service.milestones_of(self.db, [p.id])[p.id]
+        self.assertEqual(service.next_step(ms, [], date(2029, 1, 1))["title"], "Earlier")
+        ctx = build_current_context(self.db, "jak jsem daleko s projektem?", access=ModuleAccess({}))
+        self.assertIn("další milník Earlier", ctx.text)
+        self.assertNotIn("další milník Later", ctx.text)
+
     def test_search_and_context(self):
         p = service.create_project(self.db, title="Vlastní web")
         service.add_milestone(self.db, p.id, title="Návrh")

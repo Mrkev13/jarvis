@@ -32,9 +32,9 @@ def context_projects(req) -> list[str]:
     ms = service.milestones_of(req.db, [p.id for p in active])
     lines = ["Aktivní projekty (jen čtení):"]
     for p in active[:CONTEXT_LIMIT]:
-        open_m = [m for m in ms[p.id] if m.done_at is None]
-        done = len(ms[p.id]) - len(open_m)
-        step = f", další milník {short(open_m[0].title, 60)}" if open_m else ""
+        done = sum(1 for m in ms[p.id] if m.done_at is not None)
+        nxt = service.next_milestone(ms[p.id])  # review #286: stejné pravidlo jako next_step na stránce
+        step = f", další milník {short(nxt.title, 60)}" if nxt else ""
         lines.append(f"- id {p.id}, {short(p.title, 80)} (milníky {done}/{len(ms[p.id])}{step})")
     return lines
 
