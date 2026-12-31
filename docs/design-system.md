@@ -739,9 +739,10 @@ and a shared link keep it. Helpers: `frontend/lib/listUrlState.ts` (`enumParam`,
 - An invalid value silently falls back to the default (`?view=__proto__` → Dnes); a default value is dropped from the
   URL (`/tasks`, not `/tasks?view=today`).
 - Changes use `router.replace(…, { scroll: false })` – no history entry per click, no saved preference.
-- Pages reading `useSearchParams` need a `Suspense` boundary (Next 16).
+- Pages reading `useSearchParams` need a `Suspense` boundary (Next 16) – e.g. a segment `layout.tsx` (Škola), or a
+  wrapper in the page. Keep the filter bar and its URL hook in the module, not in a large page (P16).
 
 Pilots: **Úkoly** – `?view=today|upcoming|done|archived` (a target link `?task=ID` switches to the task's view and
 keeps the id; a manual tab switch drops it). **Škola → Termíny** – `?kind=assignment|exam|moodle`, `?subject=ID`
-(unknown subject = all), `?sort=soonest|latest` (`lib/schoolAgendaFilter.ts`); the filter also applies to
+(unknown subject = all), `?sort=soonest|latest` (`lib/schoolAgendaFilter.ts`, `modules/school/AgendaFilterBar.tsx`); the filter also applies to
 „Hotové a uzavřené“. Selects are 44 px high and wrap on mobile.

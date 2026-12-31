@@ -1,8 +1,7 @@
 "use client";
 
 import { AskJarvis } from "@/components/ai/AskJarvis";
-import { Suspense, useCallback, useEffect, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActionMenu,
   CollapsibleGroup,
@@ -29,16 +28,6 @@ import {
 import { SuccessPulse } from "@/components/motion/SuccessPulse";
 import { useRowExit } from "@/components/motion/useRowExit";
 import { apiFetch, jsonBody } from "@/lib/api";
-import { withParams } from "@/lib/listUrlState";
-import {
-  AGENDA_DEFAULTS,
-  KIND_OPTIONS,
-  SORT_OPTIONS,
-  isFiltered,
-  matchesAgenda,
-  readAgendaFilter,
-  type AgendaFilter,
-} from "@/lib/schoolAgendaFilter";
 import { formatDate, formatRelativeDays } from "@/lib/format";
 import { MAX_STAGGER, staggerStyle } from "@/lib/motion";
 import {
@@ -67,6 +56,7 @@ import { ProgressPanel } from "@/modules/school/ProgressPanel";
 import { ExamPrepPanel } from "@/modules/school/ExamPrepPanel";
 import { prepTone, type PrepSummaries, type PrepView } from "@/modules/school/examPrepLib";
 import { Timetable } from "@/modules/school/Timetable";
+import { AgendaFilterBar, agendaEmptyText, matchesAgenda, useAgendaFilter } from "@/modules/school/AgendaFilterBar";
 import { useModuleAccess } from "@/hooks/useModules";
 
 type Subject = SchoolSubject;
@@ -137,29 +127,13 @@ function DeadlineBadge({ date, kind, closed }: { date: string | null; kind: "ass
 }
 
 export default function SchoolPage() {
-  // MRK-272: filtr termínů je v URL (useSearchParams) – v Next 16 potřebuje hranici Suspense
-  return (
-    <Suspense fallback={<ContentContainer><LoadingState lines={4} label="Načítám školu…" /></ContentContainer>}>
-      <SchoolPageInner />
-    </Suspense>
-  );
-}
-
-function SchoolPageInner() {
   const { access } = useModuleAccess();  // MRK-41: sekce Rozvrh jen se zapnutým Kalendářem
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [moodle, setMoodle] = useState<MoodleDeadline[]>([]);  // MRK-76: testy a uzávěrky z Kalendáře (Moodle)
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
-  // MRK-272: druh / předmět / řazení termínů z URL – reload, návrat i sdílený odkaz je zachovají; neplatné = výchozí
-  const params = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-  const agendaFilter = readAgendaFilter(params, loadState === "ready" ? new Set(subjects.map((x) => x.id)) : null);
-  const setAgendaFilter = (updates: Partial<Record<keyof AgendaFilter, string | number | null>>) =>
-    router.replace(withParams(pathname, params, updates, { kind: AGENDA_DEFAULTS.kind, sort: AGENDA_DEFAULTS.sort }),
-                   { scroll: false });
+  const [agendaFilter, setAgendaFilter] = useAgendaFilter(subjects, loadState === "ready");  // MRK-272: filtr v URL
   const [retrying, setRetrying] = useState(false);
 
   const [formKind, setFormKind] = useState<FormKind>(null);
@@ -544,9 +518,8 @@ function SchoolPageInner() {
       .filter((e) => isExamClosed(e.status) === closed)
       .map((e): AgendaItem => ({ kind: "exam", key: `e-${e.id}`, date: e.exam_date, item: e })),
     ...(closed ? [] : moodle.map((m): AgendaItem => ({ kind: "moodle", key: `m-${m.key}`, date: m.date, item: m }))),
-  ];
-  const openAgendaAll = sortByDate(toAgenda(false).filter((x) => matchesAgenda(x, agendaFilter)), (x) => x.date,
-                                   agendaFilter.sort === "latest");
+  ].filter((x) => matchesAgenda(x, agendaFilter));  // MRK-272: filtr z URL platí pro otevřené i uzavřené
+  const openAgendaAll = sortByDate(toAgenda(false), (x) => x.date, agendaFilter.sort === "latest");
   // MRK-123: po termínu víc než STALE_DAYS dní → sbalená skupina (červená má znamenat „teď“, ne „někdy dřív“)
   const isStale = (entry: AgendaItem) => {
     const d = daysUntil(entry.date);
@@ -554,8 +527,7 @@ function SchoolPageInner() {
   };
   const openAgenda = openAgendaAll.filter((x) => !isStale(x));
   const staleAgenda = openAgendaAll.filter(isStale);
-  const closedAgenda = sortByDate(toAgenda(true).filter((x) => matchesAgenda(x, agendaFilter)), (x) => x.date, true);
-  const filtered = isFiltered(agendaFilter);
+  const closedAgenda = sortByDate(toAgenda(true), (x) => x.date, true);
 
   function renderAgendaRow(entry: AgendaItem, idx: number) {
     const stagger = staggerStyle(Math.min(idx, MAX_STAGGER));
@@ -983,49 +955,11 @@ function SchoolPageInner() {
               </p>
             ) : null}
 
-            {/* MRK-272: filtr a řazení termínů (stav v URL) */}
-            <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Filtr termínů" data-school-filter>
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-muted">
-                Druh
-                <select className={cx(fieldClass, "min-h-11")} value={agendaFilter.kind}
-                        onChange={(ev) => setAgendaFilter({ kind: ev.target.value })}>
-                  {KIND_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-              </label>
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-muted">
-                Předmět
-                <select className={cx(fieldClass, "min-h-11 max-w-[14rem]")} value={agendaFilter.subject ?? ""}
-                        onChange={(ev) => setAgendaFilter({ subject: ev.target.value || null })}>
-                  <option value="">Všechny</option>
-                  {[...subjects].sort((a, b) => a.name.localeCompare(b.name, "cs")).map((x) => (
-                    <option key={x.id} value={x.id}>{x.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-muted">
-                Řazení
-                <select className={cx(fieldClass, "min-h-11")} value={agendaFilter.sort}
-                        onChange={(ev) => setAgendaFilter({ sort: ev.target.value })}>
-                  {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-              </label>
-              {filtered ? (
-                <Button size="sm" variant="ghost" className="min-h-11" onClick={() => setAgendaFilter({ kind: null, subject: null })}>
-                  Zrušit filtr
-                </Button>
-              ) : null}
-            </div>
-
+            <AgendaFilterBar filter={agendaFilter} subjects={subjects} onChange={setAgendaFilter} />
             {openAgenda.length > 0 ? (
               <EntityList label="Otevřené úkoly a zkoušky">{openAgenda.map(renderAgendaRow)}</EntityList>
             ) : staleAgenda.length === 0 ? (
-              <EmptyState compact>
-                {filtered
-                  ? "Výběru neodpovídá žádný otevřený termín."
-                  : assignments.length === 0 && exams.length === 0
-                  ? "Zatím žádné úkoly ani zkoušky."
-                  : "Žádné otevřené úkoly ani zkoušky."}
-              </EmptyState>
+              <EmptyState compact>{agendaEmptyText(agendaFilter, assignments.length === 0 && exams.length === 0)}</EmptyState>
             ) : null}
             {staleAgenda.length > 0 ? (
               <CollapsibleGroup id="school-stale" label={`Starší po termínu (${staleAgenda.length})`} hint={`Po termínu víc než ${STALE_DAYS} dní`}>
