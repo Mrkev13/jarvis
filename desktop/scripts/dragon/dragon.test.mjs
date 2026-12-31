@@ -1082,3 +1082,105 @@ test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #2
   assert.match(body, /seasonCheckedAt = -Infinity/);
   assert.match(body, /still\(\)/);
 });
+
+// ---------- MRK-246: vrstvené reakce – jedna hlavní póza, slučitelné jemné vrstvy ----------
+test("MRK-246: hlavní póza – priority a přechody výrazu", () => {
+  const T = behavior.moodTransition;
+  assert.equal(T({ was: null, next: "idle" }), "instant");
+  assert.equal(T({ was: "idle", next: "warning", instant: true }), "instant", "omezený pohyb: rovnou cílový postoj");
+  // upozornění při odpočinku: nejdřív zvedne hlavu (vstávání), pak teprve postoj výrazu
+  assert.equal(T({ was: "sleep", next: "warning" }), "exit");
+  // nový výraz během vstávání: vstávání se dohraje a skončí rovnou v novém postoji (žádné utnutí v půlce)
+  assert.equal(T({ was: "idle", next: "success", onceClip: "Sleep_Exit" }), "finish");
+  assert.equal(T({ was: "idle", next: "warning", onceClip: "Move_Land" }), "finish", "přistání se dohraje");
+  // výraz během ulehání: zvednout se z rozpracovaného ulehnutí
+  assert.equal(T({ was: "sleep", next: "idle", onceClip: "Sleep_Enter" }), "exit");
+  assert.equal(T({ was: "idle", next: "sleep" }), "enter");
+  assert.equal(T({ was: "idle", next: "sleep", onceClip: "Sleep_Exit" }), "enter", "znovu usnout i při vstávání");
+  assert.equal(T({ was: "idle", next: "thinking" }), "blend");
+  assert.equal(T({ was: "idle", next: "success", onceClip: "React_Click" }), "blend", "reakce na klik se prolne");
+  // starší model bez klipů ulehání a vstávání: prolnutí
+  assert.equal(T({ was: "sleep", next: "idle", hasExit: false }), "blend");
+  assert.equal(T({ was: "idle", next: "sleep", hasEnter: false }), "blend");
+});
+
+test("MRK-246: druh pózy podle priorit (přechod > pohyb > reakce > spánek > klid)", () => {
+  const K = behavior.poseKind;
+  assert.equal(K({ mood: "warning", clip: "Sleep_Exit" }), "transition");
+  assert.equal(K({ mood: "idle", clip: "Move_Land", roaming: true }), "transition");
+  assert.equal(K({ mood: "success", roaming: true }), "move");
+  assert.equal(K({ mood: "idle", clip: "React_Click" }), "reaction");
+  assert.equal(K({ mood: "error" }), "reaction");
+  assert.equal(K({ mood: "sleep" }), "sleep");
+  assert.equal(K({ mood: "thinking" }), "rest");
+  const p = behavior.POSE_PRIORITY;
+  assert.ok(p.transition > p.move && p.move > p.reaction && p.reaction > p.sleep && p.sleep > p.rest);
+});
+
+test("MRK-246: jemné vrstvy jen slučitelné s hlavní pózou", () => {
+  const L = behavior.poseLayers;
+  assert.deepEqual(L({ mood: "idle" }), { kind: "rest", look: 1, blink: true, gestures: true });
+  // přechod: hlava ani víčka nebojují s ulehnutím / vstáváním / přistáním
+  for (const clip of behavior.TRANSITION_CLIPS) {
+    const l = L({ mood: "warning", clip, roaming: clip.startsWith("Move") });
+    assert.equal(l.look, 0, clip);
+    assert.equal(l.blink, false, clip);
+    assert.equal(l.gestures, false, clip);
+  }
+  assert.deepEqual(L({ mood: "sleep" }), { kind: "sleep", look: 0, blink: false, gestures: false });
+  const r = L({ mood: "warning" });
+  assert.ok(r.look > 0 && r.look < 1 && r.blink && !r.gestures, "reakce: hlava sleduje jen zlehka, žádná gesta");
+  assert.equal(L({ mood: "idle", clip: "React_Click" }).look, 0, "reakce na klik sama řídí hlavu");
+  assert.ok(L({ mood: "idle", roaming: true }).look < r.look, "za letu / chůze se kurzor sleduje nejméně");
+  // klidová akce, která sama hýbe hlavou, stáhne sledování kurzoru podle své váhy; ocas hlavu nechá být
+  assert.ok(Math.abs(L({ mood: "idle", mixClip: "Idle_Look", mixK: 1 }).look - 0.15) < 1e-9);
+  assert.equal(L({ mood: "idle", mixClip: "Idle_Look", mixK: 0 }).look, 1);
+  assert.equal(L({ mood: "idle", mixClip: "Idle_TailWag", mixK: 1 }).look, 1);
+  assert.equal(L({ mood: "idle", mixClip: "Idle_TailWag", mixK: 1 }).gestures, false, "naklonění ne přes běžící akci");
+  // každý klip modelu, který řídí pohled, existuje (překlep by vrstvu potichu nevypnul)
+  const names = new Set([...IDLE_VARIANTS, ...Object.values(ONE_SHOTS), ...Object.values(MOVES)]);
+  for (const clip of behavior.GAZE_CLIPS) assert.ok(names.has(clip), `${clip} v modelu chybí`);
+});
+
+test("MRK-246: přerušená akce dobíhá plynule (žádné trhnutí)", () => {
+  const fade = 0.5;
+  let prev = behavior.releaseStep(0.8, 0, fade);
+  assert.deepEqual(prev, { k: 0.8, done: false }, "začíná z aktuální váhy, ne z 1 ani z 0");
+  for (let t = 0.05; t <= 0.6; t += 0.05) {
+    const s = behavior.releaseStep(0.8, t, fade);
+    assert.ok(s.k <= prev.k && prev.k - s.k <= 0.8 * (0.05 / fade) + 1e-9, `t=${t.toFixed(2)}: skok ${prev.k - s.k}`);
+    prev = s;
+  }
+  assert.equal(prev.done, true);
+  assert.deepEqual(behavior.releaseStep(0.5, 0, 0), { k: 0, done: true });
+});
+
+test("MRK-246: testovací sekvence – upozornění při spánku, klik při akci, úspěch při vstávání", () => {
+  // zjednodušený řadič jako v mascot3d.js: jen rozhodnutí (bez three.js); v každém kroku kontroluje vrstvy
+  const run = (steps) => {
+    let mood = "idle";
+    let once = null;
+    let roaming = false;
+    const seen = [];
+    for (const [kind, value] of steps) {
+      if (kind === "mood") {
+        const plan = behavior.moodTransition({ was: mood, next: value, onceClip: once });
+        if (plan === "enter") once = "Sleep_Enter";
+        else if (plan === "exit") once = "Sleep_Exit";
+        else if (plan === "blend" || plan === "instant") once = null;
+        mood = value;
+        seen.push(plan);
+      } else if (kind === "click") once = "React_Click";
+      else if (kind === "done") once = null;
+      else if (kind === "roam") roaming = value;
+      const l = behavior.poseLayers({ mood, clip: once, roaming });
+      if (l.kind === "transition") assert.ok(l.look === 0 && !l.blink, `${kind}:${value}: vrstva přes přechod`);
+      if (once === "React_Click") assert.equal(l.look, 0, "kurzor nepřebíjí reakci na klik");
+      if (mood === "sleep" && !once) assert.ok(l.look === 0 && !l.blink, "spánek bez sledování a mrkání");
+    }
+    return seen;
+  };
+  assert.deepEqual(run([["mood", "sleep"], ["done"], ["mood", "warning"], ["done"]]), ["enter", "exit"]);
+  assert.deepEqual(run([["mood", "sleep"], ["done"], ["mood", "idle"], ["mood", "success"], ["done"]]), ["enter", "exit", "finish"]);
+  assert.deepEqual(run([["click"], ["mood", "success"], ["done"], ["roam", true], ["mood", "warning"], ["roam", false]]), ["blend", "blend"]);
+});

@@ -36,6 +36,9 @@ import {
   reactorHex,
   frameRate,
   pixelRatio,
+  moodTransition,
+  poseLayers,
+  releaseStep,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
@@ -423,6 +426,7 @@ async function start() {
   let nextBlink = 2;
   let pointer = null; // {x, y} v rozsahu -1..1, když je kurzor nad oknem
   let lookX = 0;
+  let lookLayer = 1; // MRK-246: váha vrstvy sledování kurzoru (dojíždí k cíli z poseLayers)
   let lookY = 0;
   let lastFrame = -Infinity;
   let lastT = null;
@@ -480,6 +484,13 @@ async function start() {
     mix = null;
     delete jarvis.dataset.action;
   };
+  // MRK-246: klidovou akci přerušenou výrazem, klikem nebo cestou nezastavit naráz (póza by trhla) – doběhne z
+  // aktuální váhy k nule, zatímco hlavní póza už prolíná do nového klipu
+  const releaseMix = (t) => {
+    if (!mix || mix.release) return;
+    mix.release = { from: mix.action.getEffectiveWeight(), at: t };
+    delete jarvis.dataset.action;
+  };
   let eyesNow = "open";
   const setEyes = (want) => {
     const expr = s.eyes.every((e) => e[want]) ? want : want === "closed" || want === "happy" ? want : "open";
@@ -534,22 +545,36 @@ async function start() {
       return;
     }
     const next = s.actions[m];
-    once = null;
-    endMix();
+    // MRK-246: jeden řadič hlavní pózy – přechod (vstávání, přistání) se dohraje, ulehnutí / vstávání má přednost
+    const plan = moodTransition({ was, next: m, onceClip: once ? current?.getClip().name : null,
+      instant: instant || !current, hasEnter: !!s.special.enter, hasExit: !!s.special.exit });
     queued = null; // náhled ani zavrtění po kliknutí nepřebíjí nový výraz
-    if (instant || !current) {
+    if (plan === "finish") {
+      // běží vstávání / ulehání: dohrát a skončit rovnou v postoji nového výrazu (nejdřív zvedne hlavu)
+      once.after = next;
+      setEyes(exprOf(m));
+      if (m !== "idle") nextVariant = Infinity;
+      s.dots.visible = m === "thinking";
+      s.bang.visible = m === "warning";
+      s.zzz.visible = false;
+      return;
+    }
+    once = null;
+    if (plan === "instant") endMix();
+    else releaseMix(t);
+    if (plan === "instant") {
       // první snímek a omezený pohyb: rovnou cílový postoj
       current = next;
       next.reset().setEffectiveWeight(1).play();
       for (const a of all()) if (a !== next) a.stop();
       setEyes(exprOf(m));
-    } else if (m === "sleep" && s.special.enter) {
+    } else if (plan === "enter") {
       // usínání: zívne a lehne si, oči zavře až v půlce ulehání
       playOnce(s.special.enter, next, t, VARIANT_FADE);
       cue("sleep");
       setEyes("open");
       pendingEyes = { at: t + s.special.enter.getClip().duration * 0.7, expr: "closed" };
-    } else if (was === "sleep" && s.special.exit) {
+    } else if (plan === "exit") {
       // probouzení: zvedne hlavu, posadí se, protáhne se – pak teprve postoj nového výrazu
       playOnce(s.special.exit, next, t, VARIANT_FADE);
       cue("wake");
@@ -585,7 +610,15 @@ async function start() {
       s.zzz.visible = mood === "sleep";
     }
     if (once && (force || t >= once.end)) finishOnce(t, force);
-    if (mix) {
+    if (mix && mix.release) {
+      // MRK-246: přerušená akce dobíhá z aktuální váhy k nule (pod ní už prolíná nová hlavní póza)
+      const step = releaseStep(mix.release.from, t - mix.release.at, VARIANT_FADE);
+      if (force || step.done) endMix();
+      else {
+        mix.action.setEffectiveWeight(step.k);
+        mix.base.setEffectiveWeight(1 - step.k);
+      }
+    } else if (mix) {
       // čas klipu, ne hodiny: zpomalený mixer (noc, únava) akci prodlouží, ale dohraje ji celou
       const step = mixStep(mix.action.time, mix.action.getClip().duration, mix.weight, VARIANT_FADE);
       if (force || step.done) {
@@ -602,7 +635,7 @@ async function start() {
       const step = celebrationStep(celebrate, t, mood, !once && !mix, !!s.special.click);
       celebrate = step.c;
       if (step.play === "click") {
-        endMix();
+        releaseMix(t);
         playOnce(s.special.click, s.actions[mood], t, 0.15);
       } else if (step.play === "variant") {
         const a = byName(celebrationVariant(s.variants.map((v) => v.getClip().name)));
@@ -660,7 +693,11 @@ async function start() {
     sleepK += ((mood === "sleep" && !pendingEyes && !once ? 1 : 0) - sleepK) * (force ? 1 : 1 - Math.exp(-dt * 1.5));
     const pulse = mood === "thinking" ? 0.5 + 0.5 * Math.sin(t * 5) : 0.5 + 0.5 * Math.sin(t * 2.1);
     // kurzor: stojí nad drakem → zvědavě nakloní hlavu, pomalé přejíždění → „hlazení“ (přivře oči, reaktor přede)
-    const gesture = !force && mood === "idle" && !once ? pointerGesture(track, t) : null;
+    // MRK-246: jemné vrstvy jen slučitelné s hlavní pózou (kurzor nebojuje s rozhlédnutím, vstáváním, přistáním…)
+    const layers = poseLayers({ mood, clip: once ? current?.getClip().name : null, roaming,
+      mixClip: mix && !mix.release ? mix.action.getClip().name : null, mixK: mix ? mix.action.getEffectiveWeight() : 0 });
+    lookLayer += (layers.look - lookLayer) * (force ? 1 : 1 - Math.exp(-dt * 5));
+    const gesture = !force && layers.gestures && !once ? pointerGesture(track, t) : null;
     const ease = force ? 1 : 1 - Math.exp(-dt * 4);
     tiltK += ((gesture === "tilt" ? 1 : 0) - tiltK) * ease;
     petK += ((gesture === "pet" ? 1 : 0) - petK) * ease;
@@ -688,17 +725,18 @@ async function start() {
     const gain = lookGain(traits); // zvědavost: jak ochotně hlava sleduje kurzor
     lookX += ((pointer ? pointer.x * gain : 0) - lookX) * (force ? 1 : 0.12);
     lookY += ((pointer ? pointer.y * 0.22 : 0) - lookY) * (force ? 1 : 0.12);
-    look.set(lookY * awake, (HEAD_TO_VIEWER + lookX) * awake, TILT_ROLL * tiltK * awake);
+    // k divákovi se hlava natáčí vždy (klidový postoj), za kurzorem jen podle vrstvy `lookLayer`
+    look.set(lookY * awake * lookLayer, (HEAD_TO_VIEWER + lookX * lookLayer) * awake, TILT_ROLL * tiltK * awake);
     s.head.quaternion.multiply(lookQ.setFromEuler(look));
 
     // mrkání (jen otevřené oči): krátké přivření Eye_* na ose Y
     let open = 1;
-    if (!force && (mood === "idle" || mood === "thinking" || mood === "warning")) {
+    if (!force && layers.blink) {
       if (t > nextBlink) nextBlink = t + 2.8 + Math.random() * 4;
       const left = nextBlink - t;
       if (left < 0.16) open = Math.max(0.08, Math.abs(left - 0.08) / 0.08);
     }
-    const shown = mix ? mix.action : current;
+    const shown = mix && !mix.release ? mix.action : current;
     const sq = shown && SQUINT[shown.getClip().name];
     if (sq && !force) {
       const x = (shown.time / shown.getClip().duration - sq[0]) / (sq[1] - sq[0]);
@@ -709,7 +747,7 @@ async function start() {
     open = Math.min(open, 1 - 0.7 * sleepK); // MRK-200: ve spánku jen tenká štěrbina zavřených očí
     for (const e of s.eyes) e.eye.scale.y = open;
     // zornice se dívají za kurzorem (o kus dál než hlava); ve spánku a bez kurzoru doprostřed
-    const pupil = pupilOffset(awake > 0.5 ? pointer : null);
+    const pupil = pupilOffset(awake > 0.5 && lookLayer > 0.3 ? pointer : null);
     for (const e of s.eyes) {
       if (!e.pupil) continue;
       const k = force ? 1 : 0.2;
@@ -832,7 +870,7 @@ async function start() {
     const busyOnce = once && (current === s.special.enter || current === s.special.exit);
     if (reduceMotion.matches || !current || !s.special.click || mood === "sleep" || busyOnce || roaming || document.hidden) return;
     const t = performance.now() / 1000;
-    endMix();
+    releaseMix(t); // MRK-246: rozdělaná akce dobíhá, místo aby se zastavila naráz
     playOnce(s.special.click, s.actions[mood], t, 0.15);
     // hravost: občas po reakci ještě zavrtí ocasem
     if (mood === "idle" && !queued) {
@@ -855,7 +893,7 @@ async function start() {
     const m = s.moves;
     const loopTo = (action) => {
       if (!action) return;
-      endMix();
+      releaseMix(t); // MRK-246
       once = null;
       queued = null;
       const prev = current;
@@ -876,7 +914,7 @@ async function start() {
       if (current !== m.takeOff) loopTo(m.fly);
     } else if (phase === "take_off") {
       roaming = true;
-      endMix();
+      releaseMix(t); // MRK-246
       queued = null;
       if (m.takeOff && m.fly) {
         playOnce(m.takeOff, m.fly, t, 0.2, 0.12);
@@ -884,7 +922,7 @@ async function start() {
       }
     } else if (phase === "land") {
       roaming = true;
-      endMix();
+      releaseMix(t); // MRK-246
       if (m.land) {
         playOnce(m.land, s.actions[moodOf()] || s.actions.idle, t, 0.12, 0.25);
         cue("land");

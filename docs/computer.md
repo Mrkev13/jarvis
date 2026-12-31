@@ -257,6 +257,26 @@ Drak reaguje na to, co agent ví sám o PC – bez nových dat z Hubu a bez AI.
   jen klidný snímek. Stav jde v `mascot_state` jako `life: {daypart, fatigue, away, return_rev}`; logika v
   `desktop/ui/dragon-behavior.js`, testy v `desktop/scripts/dragon/dragon.test.mjs`.
 
+### Vrstvené reakce – jeden tvor, ne nezávislé klipy (MRK-246)
+
+Jeden řadič (`desktop/ui/dragon-behavior.js`, čisté funkce s testy) vybírá hlavní pózu a k ní jen slučitelné jemné
+vrstvy. `mascot3d.js` dál jen hraje klipy, nevzniká žádný druhý engine.
+- **Priorita hlavní pózy:** přechod (ulehnutí, vstávání, vzlet, přistání) > pohyb po ploše > reakce (úspěch, pozor,
+  chyba, klik) > spánek > klid.
+- **Přechody výrazu (`moodTransition`):**
+  - upozornění ve spánku: drak nejdřív zvedne hlavu a posadí se (`Sleep_Exit`), teprve pak zaujme postoj výrazu;
+  - nový výraz během vstávání nebo přistání: přechod se dohraje a skončí rovnou v novém postoji, nic se neutne v půlce.
+- **Jemné vrstvy (`poseLayers`):**
+  - sledování kurzoru hlavou a zornicemi: plně v klidu, zlehka v reakci a za cesty, vůbec při přechodu a ve spánku;
+  - nad klidovou akcí, která sama hýbe hlavou (rozhlédnutí, zívnutí…), se sledování stáhne;
+  - mrkání: jen u otevřených očí a mimo přechod;
+  - naklonění hlavy a hlazení: jen v čistém klidu.
+  
+  Váhy vrstev dojíždějí plynule.
+- **Přerušení klidové akce** (nový výraz, klik, začátek cesty): akce doběhne z aktuální váhy k nule (`releaseStep`) a
+  nezastaví se naráz. Měřeno na snímcích (Chromium, SwiftShader): největší změna mezi dvěma snímky při přerušení klesla z ~3,7 na ~1,5.
+- Omezený pohyb a skrytí okna se nemění: jeden klidný snímek bez prolínání.
+
 ### Historie s drakem (MRK-191)
 
 Drak si pamatuje, jak dlouho jste spolu a jak spolu vycházíte – jen pár souhrnných čísel v nastavení agenta
