@@ -135,6 +135,32 @@ class ExamSummaryTestCase(unittest.TestCase):
         self.assertEqual(s["unavailable"], [])
         self.assertEqual(self.db.query(ActivityLog).count(), before, "souhrn nic nezapisuje")
 
+    def test_unpracticed_questions_count_as_material(self):
+        """Codex review #302: otázka bez dokončeného pokusu je materiál (dosud neprocvičeno), ne „bez otázek“."""
+        self.plan()
+        qz.save_question(self.db, None, kind="choice", prompt="Kdo jmenuje vládu?", choices=["a", "b"],
+                         correct_choice=0, subject_id=self.subject.id, topic="  ústava ")
+        qz.save_question(self.db, None, kind="choice", prompt="Bez tématu?", choices=["a", "b"],
+                         correct_choice=0, subject_id=self.subject.id)
+        self.db.commit()
+        s = build_summary(self.db, ModuleAccess({}), self.exam.id, NOW)
+        quizzes = next(p for p in s["sources"] if p["key"] == "quizzes")
+        self.assertEqual({m["label"]: m["value"] for m in quizzes["metrics"]},
+                         {"Otázky v bance": "2", "Dokončené testy": "0"})
+        self.assertEqual(quizzes["history"], [])
+        self.assertEqual(quizzes["untopiced"], "1 otázka, dosud neprocvičeno")
+        topics = {t["topic"]: t for t in s["topics"]}
+        self.assertTrue(topics["Ústava"]["matched"], "neprocvičená otázka tématu = téma má materiál")
+        self.assertEqual([e["text"] for e in topics["Ústava"]["entries"]], ["1 otázka, dosud neprocvičeno"])
+        self.assertFalse(topics["Smlouvy"]["matched"])
+
+        # vedle procvičeného tématu nezmizí neprocvičené
+        self.quiz(correct=True, topic="Smlouvy")
+        s = build_summary(self.db, ModuleAccess({}), self.exam.id, NOW)
+        topics = {t["topic"]: t for t in s["topics"]}
+        self.assertTrue(topics["Ústava"]["matched"])
+        self.assertIn("naposledy správně", topics["Smlouvy"]["entries"][0]["text"])
+
     def test_disabled_module_and_failing_source(self):
         self.cards()
         self.quiz(correct=True)

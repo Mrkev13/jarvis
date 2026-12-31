@@ -13,7 +13,7 @@ from modules.quizzes.service import weak_topics
 from text_utils import format_date_cz
 from time_utils import to_local
 from modules.quizzes.router import router
-from text_utils import join_parts
+from text_utils import join_parts, plural_cz
 
 ROW_LIMIT = 500
 EVENTS = ("quizzes.attempt.finished",)
@@ -31,11 +31,14 @@ HISTORY_MAX = 5
 
 
 def study_progress(req: StudyProgressRequest) -> StudyProgressPart | None:
-    """MRK-266: dokončené pokusy, které obsahovaly otázky předmětu zkoušky. Předmět položky = předmět její otázky
-    (smazaná otázka → předmět pokusu). Témata a „slabé“ podle `weak_topics` (stejné jako na /quizzes); starší
-    pokusy se jen vypíšou, nic se nepřepočítává ani nemaže."""
+    """MRK-266: otázky předmětu zkoušky a dokončené pokusy s nimi. Existence materiálu = aktivní otázky v bance
+    (i bez pokusu – „dosud neprocvičeno“); výsledky z dokončených pokusů jsou nezávislé (předmět položky = předmět
+    její otázky, smazaná otázka → předmět pokusu). Témata a „slabé“ podle `weak_topics` (stejné jako na /quizzes);
+    starší pokusy se jen vypíšou, nic se nepřepočítává ani nemaže."""
     if req.subject_id is None:
         return None
+    bank = (req.db.query(QuizQuestion.topic)
+            .filter(QuizQuestion.subject_id == req.subject_id, QuizQuestion.active.is_(True)).all())
     rows = (req.db.query(QuizAttemptItem, QuizAttempt, QuizQuestion.subject_id)
             .join(QuizAttempt, QuizAttempt.id == QuizAttemptItem.attempt_id)
             .outerjoin(QuizQuestion, QuizQuestion.id == QuizAttemptItem.question_id)
@@ -46,23 +49,41 @@ def study_progress(req: StudyProgressRequest) -> StudyProgressPart | None:
         if (q_subject if it.question_id is not None and q_subject is not None else a.subject_id) == req.subject_id:
             items.append(it)
             attempts[a.id] = a
-    if not items:
+    if not items and not bank:
         return None
     ordered = sorted(attempts.values(), key=lambda a: (a.finished_at, a.id), reverse=True)
-    last = ordered[0]
-    topics = weak_topics(items)
-    untopiced = next((t for t in topics if t["topic"] is None), None)
+    practiced = weak_topics(items)
 
     def text(t: dict) -> str:
         return f"{t['recent_correct']}/{t['questions']} naposledy správně ({t['recent_pct']} %)"
 
+    def fresh(n: int) -> str:
+        return f"{n} {plural_cz(n, 'otázka', 'otázky', 'otázek')}, dosud neprocvičeno"
+
+    # Témata z banky, ke kterým ještě není žádná odpověď (párování jako v souhrnu: velikost písmen a mezery).
+    seen = {" ".join((t["topic"] or "").split()).casefold() for t in practiced}
+    unpracticed: dict[str, list[str]] = {}
+    for (topic,) in bank:
+        name = (topic or "").strip()
+        if " ".join(name.split()).casefold() not in seen:
+            unpracticed.setdefault(" ".join(name.split()).casefold(), []).append(name)
+    untopiced = next((text(t) for t in practiced if t["topic"] is None), None)
+    if untopiced is None and "" in unpracticed:
+        untopiced = fresh(len(unpracticed[""]))
+
+    metrics = [StudyProgressMetric("Otázky v bance", str(len(bank))),
+               StudyProgressMetric("Dokončené testy", str(len(ordered)))]
+    if ordered:
+        last = ordered[0]
+        metrics += [StudyProgressMetric("Poslední test", f"{last.correct_count}/{last.question_count} ({last.score_pct} %)"),
+                    StudyProgressMetric("Odpovědi k předmětu",
+                                        f"{sum(1 for i in items if i.is_correct)}/{len(items)} správně")]
     return StudyProgressPart(
         key="quizzes", label="Testy", href="/quizzes",
-        metrics=(StudyProgressMetric("Dokončené testy", str(len(ordered))),
-                 StudyProgressMetric("Poslední test", f"{last.correct_count}/{last.question_count} ({last.score_pct} %)"),
-                 StudyProgressMetric("Odpovědi k předmětu", f"{sum(1 for i in items if i.is_correct)}/{len(items)} správně")),
-        topics=tuple(StudyProgressTopic(t["topic"], text(t), weak=t["weak"]) for t in topics if t["topic"]),
-        untopiced=text(untopiced) if untopiced else None,
+        metrics=tuple(metrics),
+        topics=(*(StudyProgressTopic(t["topic"], text(t), weak=t["weak"]) for t in practiced if t["topic"]),
+                *(StudyProgressTopic(names[0], fresh(len(names))) for key, names in sorted(unpracticed.items()) if key)),
+        untopiced=untopiced,
         history=tuple(StudyProgressMetric(format_date_cz(to_local(a.finished_at).date()),
                                           f"{a.correct_count}/{a.question_count} ({a.score_pct} %)")
                       for a in ordered[:HISTORY_MAX]),

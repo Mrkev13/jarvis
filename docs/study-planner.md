@@ -48,7 +48,9 @@ under the prep panel (section „Souhrn přípravy“).
 - **Other modules** contribute through `ModuleIntegrations.study_progress` (`StudyProgressSource` →
   `StudyProgressPart`): Kartičky (`modules/flashcards/integrations.py` – active cards of active decks of the exam's
   subject: total, due today, new, reviews in the last 7 days; topic = card topic, else deck topic) and Testy
-  (`modules/quizzes/integrations.py` – finished attempts that contained questions of the subject; subject of an item
+  (`modules/quizzes/integrations.py` – material = active questions of the subject in the bank, a topic without any
+  answer yet is „dosud neprocvičeno“, not „bez otázek“; results from finished attempts with questions of the
+  subject; subject of an item
   = subject of its question, attempt subject for a deleted question; topics and „weak“ from `weak_topics`, the same
   rule as /quizzes; older attempts are listed, never recalculated). A disabled module is missing, a failing source is
   listed as unavailable (the rest still loads).
