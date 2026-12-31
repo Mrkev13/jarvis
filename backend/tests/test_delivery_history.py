@@ -161,8 +161,45 @@ class ReceiptAndViewTests(Base_):
         self.assertEqual(self.receipt(did, "read"), "invalid")
         self.assertEqual(self.receipt(999, "shown"), "unknown")
         self.assertEqual(self.receipt(did, "shown", NOW + timedelta(days=3)), "unknown", "staré potvrzení ne")
-        self.q(lambda db: (setattr(db.get(Delivery, did), "status", "failed"), db.commit()))
+        self.q(lambda db: (setattr(db.get(Delivery, did), "status", "skipped"), db.commit()))
+        self.assertEqual(self.receipt(did, "shown"), "unknown", "přeskočené doručení nikdy nic neposlalo")
+
+    def test_receipt_for_never_attempted_delivery_is_unknown(self):
+        self.fire()
+        self.q(lambda db: ds.enqueue_deliveries(db, [self.provider()], NOW + timedelta(minutes=6)))
+        did = self.q(lambda db: db.query(Delivery).one().id)
         self.assertEqual(self.receipt(did, "shown"), "unknown")
+
+    def test_receipt_during_send_is_kept(self):
+        """Regrese (review MRK-248): zařízení potvrdí zobrazení, ještě než provider.send vrátí odpověď (stav
+        `sending`, jiná DB session) – potvrzení se nesmí ztratit a po dokončení je fáze „zobrazeno“."""
+        self.fire()
+        seen = []
+
+        def send_and_receipt(target_id):
+            def go(db):
+                did = db.query(Delivery).one().id
+                self.assertEqual(db.get(Delivery, did).status, "sending")
+                seen.append(dh.record_receipt(db, did, "shown", NOW + timedelta(minutes=6)))
+                db.commit()
+            self.q(go)
+            return ds.DeliveryResult(True, message_id="m")
+
+        self.cycle(self.provider([send_and_receipt]), NOW + timedelta(minutes=6))
+        self.assertEqual(seen, ["recorded"])
+        d = self.q(lambda db: dh.history(db, NOW + timedelta(minutes=7)))["devices"][0]["deliveries"][0]
+        self.assertEqual((d["status"], d["stage"]), ("sent", "received"))
+        self.assertIsNotNone(d["received_at"])
+
+    def test_receipt_after_failed_attempt_is_kept(self):
+        """Pokus skončil chybou (timeout), ale zpráva dorazila – zobrazení se zapíše, opakování proběhne dál."""
+        self.fire()
+        p = self.provider([ds.DeliveryResult(False, error="network:Timeout")])
+        self.cycle(p, NOW + timedelta(minutes=6))
+        did = self.q(lambda db: db.query(Delivery).one().id)
+        self.assertEqual(self.receipt(did, "shown"), "recorded")
+        d = self.q(lambda db: dh.history(db, NOW + timedelta(minutes=7)))["devices"][0]["deliveries"][0]
+        self.assertEqual((d["status"], d["stage"]), ("pending", "received"))
 
     def test_view_has_no_content_or_secrets(self):
         self.sent()
