@@ -948,7 +948,7 @@ test("zvuky: každý zvuk se postaví a spustí i zastaví (falešný Web Audio 
 test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vypnuto (MRK-189)", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   for (const cue of Object.keys(sounds.CUES)) assert.match(rt, new RegExp(`cue\\("${cue}"\\)`), cue);
   assert.match(await read("../../ui/mascot.html"), /src="dragon-sounds\.js"/);
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.sound = snd/);
@@ -986,7 +986,7 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.rewards = rewards/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   assert.match(rt, /s\.reactor\.add\(group\)/);
   assert.match(rt, /disposeBadge\(group\)/);
   const main = await read("../../src-tauri/src/main.rs");
@@ -998,7 +998,7 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
 
 test("odznaky se překreslí i při omezeném pohybu (Codex review #231)", async () => {
   const { readFile } = await import("node:fs/promises");
-  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  const rt = (await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8")) + (await readFile(new URL("../../ui/dragon-cosmetics.js", import.meta.url), "utf8"));
   const i = rt.indexOf('attributeFilter: ["data-rewards"]');
   assert.ok(i > 0, "observer na data-rewards");
   const body = rt.slice(rt.lastIndexOf("new MutationObserver", i), i);
@@ -1062,7 +1062,7 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.season = season/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   assert.match(rt, /from "\.\/dragon-season\.js"/);
   assert.match(rt, /s\.head\.add\(accessory\.group\)/);
   assert.match(rt, /disposeAccessory\(accessory\)/);
@@ -1073,7 +1073,7 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
 
 test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #230)", async () => {
   const { readFile } = await import("node:fs/promises");
-  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  const rt = (await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8")) + (await readFile(new URL("../../ui/dragon-cosmetics.js", import.meta.url), "utf8"));
   assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season", "data-accessory"\] \}\)/);
   assert.match(rt, /setInterval\(seasonStill, 60000\)/);
   const body = rt.slice(rt.indexOf("const seasonStill"), rt.indexOf("new MutationObserver(seasonStill)"));
@@ -1161,12 +1161,14 @@ test("inventář je napojený: seznamy sedí s agentem, kosmetika mimo masku kli
   const m = await read("../../ui/mascot.js");
   assert.match(m, /jarvis\.dataset\.accessory = accessory/);
   assert.match(m, /jarvis\.dataset\.perch = perch/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   const alpha = rt.slice(rt.indexOf("const sendAlpha"), rt.indexOf("let alphaRaf"));
-  assert.match(alpha, /const hidden = cosmetics\(\);/, "maska kliknutí bez kosmetiky (hitbox se nemění)");
+  assert.match(alpha, /const hidden = cosmetics\.visible\(\);/, "maska kliknutí bez kosmetiky (hitbox se nemění)");
   assert.ok(alpha.indexOf("g.visible = false") < alpha.indexOf("gl.readPixels"), "skrýt před čtením masky");
   assert.ok(alpha.indexOf("g.visible = true") > alpha.indexOf("gl.readPixels"), "po čtení vrátit");
-  assert.match(rt, /const cosmetics = \(\) => \[accessory\?\.group, perch\?\.group, \.\.\.badges\.values\(\)\]/);
+  assert.match(rt, /visible: \(\) => \[accessory\?\.group, perch\?\.group, \.\.\.badges\.values\(\)\]/);
+  assert.match(rt, /cosmetics\.watch\(reduceMotion, still\);/);
   assert.match(rt, /attributeFilter: \["data-perch", "data-roam", "data-roam-reason"\]/);
-  assert.match(rt, /updatePerch\(t\);\n    renderer\.render/);
+  assert.match(rt, /cosmetics\.update\(now, t\);\n    renderer\.render/);
+  assert.match(rt, /updatePerch\(t\);\n    \},/);
 });
