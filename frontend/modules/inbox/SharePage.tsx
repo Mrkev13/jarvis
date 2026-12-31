@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { captureBody } from "./lib";
-import { composeShared, savedSlot, shareKey } from "./share";
+import { composeShared, safeGet, safeSet, savedSlot, shareKey } from "./share";
 
 /**
  * Sdílet do Inboxu (MRK-236): cíl Web Share Target (Android, nainstalovaná PWA) i ruční alternativa (iOS, desktop).
@@ -52,7 +52,7 @@ function ShareInner() {
   const [text, setText] = useState(initial.text);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(() => shared && storage()?.getItem(savedSlot(query)) === "1");
+  const [saved, setSaved] = useState(() => shared && safeGet(storage(), savedSlot(query)) === "1");
   const [clipboardNote, setClipboardNote] = useState<string | null>(null);
   const draft = useMemo(() => composeShared({ text }), [text]);
   const canPaste = typeof navigator !== "undefined" && Boolean(navigator.clipboard?.readText);
@@ -62,10 +62,10 @@ function ShareInner() {
     setSaving(true);
     setError(null);
     // u sdílení klíč podle query (obnovení = tentýž klíč); ruční vložení = klíč podle textu v této relaci
-    const key = shareKey(storage(), shared && text === initial.text ? query : `manual:${text}`);
     try {
+      const key = shareKey(storage(), shared && text === initial.text ? query : `manual:${text}`);
       await apiJson("/inbox", jsonBody("POST", captureBody(draft.text, "share", key)));
-      if (shared) storage()?.setItem(savedSlot(query), "1");
+      if (shared) safeSet(storage(), savedSlot(query), "1");
       setSaved(true);
     } catch (err) {
       setError(errorMessage(err, "Uložení do Inboxu se nepovedlo."));

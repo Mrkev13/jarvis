@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { composeShared, MAX_TEXT, safeUrl, savedSlot, shareKey } from "./share.ts";
+import { composeShared, MAX_TEXT, safeGet, safeSet, safeUrl, savedSlot, shareKey } from "./share.ts";
 import manifest from "../../app/manifest.ts";
 
 test("safeUrl: jen http(s), bez přihlašovacích údajů a obřích adres", () => {
@@ -54,4 +54,18 @@ test("shareKey: stejná query = tentýž klíč (obnovení), jiná query = nový
 test("manifest: share target GET na /inbox/share (bez souborů)", () => {
   const m = manifest();
   assert.deepEqual(m.share_target, { action: "/inbox/share", method: "GET", params: { title: "title", text: "text", url: "url" } });
+});
+
+test("shareKey: nedostupný nebo plný storage nevyhodí a klíč zůstane stabilní (review #285)", () => {
+  const broken = {
+    getItem() { throw new Error("SecurityError"); },
+    setItem() { throw Object.assign(new Error("quota"), { name: "QuotaExceededError" }); },
+  };
+  let n = 0;
+  const rand = () => `abcdef12-0000-0000-0000-00000000000${n++}`;
+  const a = shareKey(broken, "text=plno", rand);
+  assert.match(a, /^share-/);
+  assert.equal(shareKey(broken, "text=plno", rand), a, "opakované Uložit = tentýž klíč (idempotence)");
+  assert.equal(safeGet(broken, "x"), null);
+  assert.doesNotThrow(() => safeSet(broken, "x", "1"));
 });

@@ -77,11 +77,33 @@ export function composeShared(input: SharedInput): SharedDraft {
 export function shareKey(storage: Pick<Storage, "getItem" | "setItem"> | null, query: string,
                          rand: () => string = () => globalThis.crypto.randomUUID()): string {
   const slot = `inbox-share:${query}`;
-  const existing = storage?.getItem(slot);
+  const existing = safeGet(storage, slot) ?? memoryKeys.get(slot);
   if (existing && /^share-[A-Za-z0-9-]{8,58}$/.test(existing)) return existing;
   const key = `share-${rand().replace(/[^A-Za-z0-9-]/g, "").slice(0, 56)}`;
-  storage?.setItem(slot, key);
+  // Review #285: plný (QuotaExceededError) nebo zakázaný storage nesmí uložení shodit – klíč drží paměť stránky.
+  memoryKeys.set(slot, key);
+  safeSet(storage, slot, key);
   return key;
+}
+
+const memoryKeys = new Map<string, string>();
+
+/** getItem, který při nedostupném storage vrátí null místo výjimky. */
+export function safeGet(storage: Pick<Storage, "getItem"> | null, slot: string): string | null {
+  try {
+    return storage?.getItem(slot) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** setItem, který chybu storage (kvóta, zákaz) tiše spolkne. */
+export function safeSet(storage: Pick<Storage, "setItem"> | null, slot: string, value: string): void {
+  try {
+    storage?.setItem(slot, value);
+  } catch {
+    /* paměťový fallback stačí */
+  }
 }
 
 /** Bylo už sdílení s touto query uložené (obnovení stránky po uložení)? */
