@@ -230,6 +230,8 @@ async function refresh() {
   renderMascot(v);
   renderDragon(v.dragon);
   renderApps(v.apps);
+  window.jarvisLastState = v; // MRK-242: profily (profiles.js, modul se může načíst později)
+  window.jarvisProfiles?.render(v);
   renderRecent(v.state.recent);
   $("version").textContent = `Verze ${v.version}`;
 }

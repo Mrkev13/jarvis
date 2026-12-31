@@ -66,6 +66,34 @@
       </details>
     </section>
 
+    <!-- MRK-242: profily akcí – kroky jen z výčtu, spuštění vždy přes náhled -->
+    <section class="card" id="profiles-card">
+      <div class="row between">
+        <h2>Profily akcí</h2>
+        <button type="button" class="ghost" id="profiles-add">Přidat profil</button>
+      </div>
+      <p class="muted">Skupina kroků na jeden pokyn: spustit aplikaci ze seznamu, otevřít stránku Hubu nebo odkaz (https)
+        a zapnout soustředění. Spouští se jen z menu draka nebo odsud, vždy přes náhled.</p>
+      <p class="row"><span id="profile-status" class="muted" role="status"></span>
+        <button type="button" class="ghost" id="profile-end" hidden>Ukončit profil</button></p>
+      <div id="profiles" class="profiles"></div>
+      <div class="row">
+        <button type="button" id="profiles-save" disabled>Uložit profily</button>
+        <button type="button" class="ghost" id="profiles-reset">Obnovit výchozí</button>
+        <span id="profiles-dirty" class="muted" hidden>Neuložené změny</span>
+      </div>
+      <p id="profiles-msg" class="muted" role="status"></p>
+    </section>
+    <dialog id="profile-preview" aria-labelledby="preview-title">
+      <h2 id="preview-title"></h2>
+      <ol id="preview-steps" class="list"></ol>
+      <p id="preview-note" class="muted"></p>
+      <div class="row">
+        <button type="button" id="preview-run">Spustit</button>
+        <button type="button" class="ghost" id="preview-close">Zavřít</button>
+      </div>
+    </dialog>
+
     <section class="card">
       <h2>Jarvis na ploše</h2>
       <label class="check"><input type="checkbox" id="mascot-enabled"> Ukazovat postavičku Jarvise na ploše</label>
@@ -187,5 +215,6 @@
     <footer class="muted" id="version"></footer>
   </main>
   <script src="main.js"></script>
+  <script type="module" src="profiles.js"></script>
 </body>
 </html>

@@ -25,6 +25,9 @@ pub enum Action {
     /// MRK-216: soustředění na tolik minut / ukončit
     Focus(u32),
     FocusEnd,
+    /// MRK-242: náhled profilu akcí (pořadí v nastavení) / ukončit běžící profil
+    Profile(usize),
+    ProfileEnd,
 }
 
 /// Id položky (z lišty nebo z rychlého menu) → akce draka.
@@ -38,6 +41,14 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_settings" => Action::Settings,
         "dragon_chat" => Action::Chat,
         "dragon_focus_end" => Action::FocusEnd,
+        "dragon_profile_end" => Action::ProfileEnd,
+        other if other.starts_with("dragon_profile_") => {
+            let index: usize = other.strip_prefix("dragon_profile_")?.parse().ok()?;
+            if index >= agent_core::profiles::MAX_PROFILES {
+                return None;
+            }
+            Action::Profile(index)
+        }
         other => {
             let minutes: u32 = other.strip_prefix("dragon_focus_")?.parse().ok()?;
             if !agent_core::focus::DURATIONS.contains(&minutes) {
@@ -69,6 +80,11 @@ pub fn run(app: &AppHandle, action: Action) {
             roaming::go_home(&shared, app);
         }
         Action::FocusEnd => agent_core::focus::cancel(&mut lock(&shared.state)),
+        // MRK-242: z menu jen náhled v okně nastavení – spouští až potvrzení tam
+        Action::Profile(index) => crate::profiles_cmd::preview(app, index),
+        Action::ProfileEnd => {
+            agent_core::profiles::end(&mut lock(&shared.state));
+        }
     }
 }
 
@@ -161,6 +177,39 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             })
             .collect::<tauri::Result<_>>()?,
     };
+    // MRK-242: profily akcí – běžící jde ukončit, jinak náhled každého uloženého
+    let running = lock(&shared.state)
+        .profile
+        .as_ref()
+        .filter(|r| r.active)
+        .map(|r| r.name.clone());
+    let names: Vec<String> = lock(&shared.config)
+        .profiles
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    let profile_items: Vec<MenuItem<tauri::Wry>> = match running {
+        Some(name) => vec![MenuItem::with_id(
+            app,
+            id("dragon_profile_end"),
+            format!("Ukončit profil {name}"),
+            true,
+            None::<&str>,
+        )?],
+        None => names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                MenuItem::with_id(
+                    app,
+                    id(&format!("dragon_profile_{i}")),
+                    format!("Profil {name}…"),
+                    true,
+                    None::<&str>,
+                )
+            })
+            .collect::<tauri::Result<_>>()?,
+    };
     let sep = PredefinedMenuItem::separator(app)?;
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &sep];
     items.extend(
@@ -168,6 +217,14 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             .iter()
             .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>),
     );
+    if !profile_items.is_empty() {
+        items.push(&sep);
+        items.extend(
+            profile_items
+                .iter()
+                .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>),
+        );
+    }
     items.extend([
         &sep as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
         &home,
@@ -209,5 +266,10 @@ mod tests {
         assert_eq!(parse("pop_dragon_focus_end"), Some(Action::FocusEnd));
         assert_eq!(parse("pop_dragon_focus_7"), None);
         assert_eq!(parse("pop_dragon_focus_x"), None);
+        // MRK-242
+        assert_eq!(parse("pop_dragon_profile_0"), Some(Action::Profile(0)));
+        assert_eq!(parse("pop_dragon_profile_end"), Some(Action::ProfileEnd));
+        assert_eq!(parse("pop_dragon_profile_99"), None);
+        assert_eq!(parse("pop_dragon_profile_x"), None);
     }
 }

@@ -1082,3 +1082,59 @@ test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #2
   assert.match(body, /seasonCheckedAt = -Infinity/);
   assert.match(body, /still\(\)/);
 });
+
+// MRK-242: profily akcí – editor v okně nastavení (ui/profiles-lib.js) a napojení
+const profilesLib = await import("../../ui/profiles-lib.js");
+
+test("profily: kroky jen z výčtu, popisy sedí s agentem (MRK-242)", () => {
+  const opts = { apps: [{ id: "wot", name: "World of Tanks" }], pages: [["/school", "Škola"]], minutes: [25, 50, 90] };
+  const { makeStep, stepLabel, canAdd } = profilesLib;
+  assert.deepEqual(makeStep("launch_app", "wot", opts), { kind: "launch_app", app_id: "wot" });
+  assert.equal(makeStep("launch_app", "cmd.exe", opts), null);
+  assert.deepEqual(makeStep("open_hub", "/school", opts), { kind: "open_hub", page: "/school" });
+  assert.equal(makeStep("open_hub", "/admin", opts), null);
+  assert.deepEqual(makeStep("open_link", " https://moodle.example.cz/my ", opts), { kind: "open_link", url: "https://moodle.example.cz/my" });
+  for (const bad of ["http://x.cz", "file:///C:/x", "javascript:alert(1)", "https://a b", "https://u@evil.cz", "https://"]) {
+    assert.equal(makeStep("open_link", bad, opts), null, bad);
+  }
+  assert.deepEqual(makeStep("focus", "50", opts), { kind: "focus", minutes: 50 });
+  assert.equal(makeStep("focus", "600", opts), null);
+  assert.equal(makeStep("shell", "del *", opts), null, "neznámý druh");
+  assert.equal(stepLabel({ kind: "launch_app", app_id: "wot" }, opts.apps), "Spustit World of Tanks");
+  assert.equal(stepLabel({ kind: "open_hub", page: "/school" }, [], opts.pages), "Otevřít v Hubu: Škola");
+  assert.equal(stepLabel({ kind: "open_link", url: "https://moodle.example.cz/x?y" }), "Otevřít odkaz: moodle.example.cz");
+  assert.equal(stepLabel({ kind: "focus", minutes: 25 }), "Soustředění na 25 min");
+  const p = { steps: [{ kind: "focus", minutes: 25 }] };
+  assert.equal(canAdd(p, { kind: "focus", minutes: 50 }), false, "soustředění jen jednou");
+  assert.equal(canAdd(p, { kind: "open_hub", page: "/school" }), true);
+  assert.equal(canAdd({ steps: Array(8).fill({ kind: "open_hub", page: "/school" }) }, { kind: "open_hub", page: "/school" }), false);
+  assert.equal(canAdd(p, null), false);
+});
+
+test("profily: shrnutí běhu (MRK-242)", () => {
+  const ok = { label: "a", ok: true }, bad = { label: "b", ok: false, error: "x" };
+  assert.equal(profilesLib.runSummary(null), "");
+  assert.equal(profilesLib.runSummary({ name: "Studium", active: true, results: [ok, ok] }), "Běží profil Studium – všechny kroky hotové");
+  assert.equal(profilesLib.runSummary({ name: "Hraní", active: false, results: [ok, bad] }), "Profil Hraní ukončen – 1 z 2 kroků selhalo");
+});
+
+test("profily jsou napojené: menu jen náhled, spouští potvrzení v okně, Rust a JS sedí (MRK-242)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rs = await read("../../agent-core/src/profiles.rs");
+  for (const k of profilesLib.STEP_KINDS) {
+    const variant = k.kind.split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+    assert.match(rs, new RegExp(`\\b${variant} \\{`), `krok ${k.kind} v Rustu`);
+  }
+  const menu = await read("../../src-tauri/src/dragon_menu.rs");
+  assert.match(menu, /Action::Profile\(index\) => crate::profiles_cmd::preview\(app, index\)/, "menu jen otevře náhled");
+  const cmd = await read("../../src-tauri/src/profiles_cmd.rs");
+  assert.doesNotMatch(cmd, /power|Command::new/, "profil nesahá na napájení ani příkazy");
+  const ui = await read("../../ui/profiles.js");
+  assert.match(ui, /invoke\("run_profile"/);
+  assert.match(ui, /tauri\.event\.listen\("jarvis-profile-preview", \(e\) => openPreview\(e\.payload\)\)/);
+  assert.doesNotMatch(ui, /innerHTML/);
+  const html = await read("../../ui/index.html");
+  assert.match(html, /<script type="module" src="profiles\.js"><\/script>/);
+  assert.match(html, /<dialog id="profile-preview"/);
+});

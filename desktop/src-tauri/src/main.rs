@@ -9,6 +9,7 @@ mod autostart;
 mod chat_window;
 mod dragon_menu;
 mod perf_monitor;
+mod profiles_cmd;
 mod roaming;
 mod system;
 
@@ -643,6 +644,9 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
+    /// MRK-242: profily akcí a výčty pro editor
+    profiles: Vec<agent_core::profiles::Profile>,
+    profile_options: profiles_cmd::ProfileOptions,
 }
 
 #[tauri::command]
@@ -679,6 +683,8 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
+        profiles: cfg.profiles.clone(),
+        profile_options: profiles_cmd::options(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -1343,6 +1349,10 @@ fn main() {
             set_dragon_sound,
             set_dragon_rewards,
             set_dragon_season,
+            profiles_cmd::set_profiles,
+            profiles_cmd::reset_profiles,
+            profiles_cmd::run_profile,
+            profiles_cmd::end_profile,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,

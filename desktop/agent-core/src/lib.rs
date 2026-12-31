@@ -16,6 +16,7 @@ pub mod look;
 pub mod mascot;
 pub mod perf;
 pub mod personality;
+pub mod profiles;
 pub mod protocol;
 pub mod replays;
 pub mod roam;
