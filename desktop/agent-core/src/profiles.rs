@@ -197,6 +197,9 @@ pub struct ProfileRun {
     pub active: bool,
     /// profil zapnul soustředění – ukončení ho zase vypne
     pub started_focus: bool,
+    /// přesně to soustředění, které profil zapnul: ruční nové (nebo přenastavené) soustředění se nezruší
+    #[serde(skip)]
+    pub focus: Option<crate::focus::Focus>,
 }
 
 /// Co profil potřebuje od systému (Windows / testy).
@@ -215,6 +218,7 @@ pub fn run(
     now_unix: u64,
 ) -> ProfileRun {
     let mut started_focus = false;
+    let mut focus = None;
     let results = profile
         .steps
         .iter()
@@ -232,6 +236,7 @@ pub fn run(
                 Step::Focus { minutes } => {
                     crate::focus::begin(state, *minutes, now_unix);
                     started_focus = true;
+                    focus = state.focus;
                     Ok(())
                 }
             });
@@ -249,6 +254,7 @@ pub fn run(
         results,
         active: true,
         started_focus,
+        focus,
     }
 }
 
@@ -258,7 +264,8 @@ pub fn end(run: &mut Option<ProfileRun>, state: &mut AgentState) -> bool {
         return false;
     };
     run.active = false;
-    if run.started_focus {
+    // Codex review #301: jen pokud ve stavu pořád běží soustředění, které zapnul tento běh
+    if run.started_focus && run.focus.is_some() && state.focus == run.focus {
         crate::focus::cancel(state);
     }
     true
@@ -496,6 +503,24 @@ mod tests {
         ));
         assert!(end(&mut slot, &mut st));
         assert!(st.focus.is_some(), "ruční soustředění zůstane");
+    }
+
+    #[test]
+    fn end_keeps_focus_started_manually_after_profile_focus() {
+        // Codex review #301: profil zapne 25 min, uživatel ho ukončí a ručně zapne 50 min → konec profilu ho nechá
+        let mut st = AgentState::default();
+        let prof = profile("s", "S", vec![Step::Focus { minutes: 25 }]);
+        let mut slot = Some(run(&prof, &[], None, &Fake::default(), &mut st, 100));
+        crate::focus::cancel(&mut st);
+        crate::focus::begin(&mut st, 50, 200);
+        assert!(end(&mut slot, &mut st));
+        assert!(crate::focus::active(&st, 201), "ruční soustředění zůstane");
+
+        // přenastavení na jinou délku = nové soustředění, taky zůstane
+        let mut slot = Some(run(&prof, &[], None, &Fake::default(), &mut st, 300));
+        crate::focus::begin(&mut st, 90, 400);
+        assert!(end(&mut slot, &mut st));
+        assert!(crate::focus::active(&st, 401));
     }
 
     #[test]
