@@ -12,7 +12,8 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let last = null; // poslední stav z agenta
+let last = null; // poslední stav z agenta (profile_command)
+let lastKey = "";
 let draft = null; // rozpracované profily
 let dirty = false;
 
@@ -28,8 +29,10 @@ function message(text, ok = true) {
   m.className = ok ? "muted" : "bad-text";
 }
 
-function options(v) {
-  return { apps: v.apps || [], pages: v.profile_options?.hub_pages || [], minutes: v.profile_options?.focus_minutes || [] };
+const command = (cmd) => invoke("profile_command", { command: cmd });
+
+function options(st) {
+  return { apps: st.apps || [], pages: st.hub_pages || [], minutes: st.focus_minutes || [] };
 }
 
 function valueControl(kind, opts) {
@@ -125,13 +128,24 @@ function openPreview(id) {
   $("profile-preview").showModal();
 }
 
-function render(v) {
-  last = v;
-  if (!dirty) {
-    draft = cloneProfiles(v.profiles);
+// Překreslit editor jen při skutečné změně (obnova každé 2 s by jinak zavírala rozbalené selecty)
+function apply(st, force = false) {
+  last = st;
+  const key = JSON.stringify([st.profiles, st.apps]);
+  if (!dirty && (force || key !== lastKey)) {
+    lastKey = key;
+    draft = cloneProfiles(st.profiles);
     draw();
   }
-  renderStatus(v.state?.profile);
+  renderStatus(st.run);
+}
+
+async function refresh() {
+  try {
+    apply(await command({ action: "state" }));
+  } catch (e) {
+    message(String(e), false);
+  }
 }
 
 $("profiles-add").addEventListener("click", () => {
@@ -141,8 +155,9 @@ $("profiles-add").addEventListener("click", () => {
 });
 $("profiles-save").addEventListener("click", async () => {
   try {
-    await invoke("set_profiles", { profiles: draft });
+    const st = await command({ action: "save", profiles: draft });
     setDirty(false);
+    apply(st, true);
     message("Profily uloženy.");
   } catch (e) {
     message(String(e), false); // agent nic neuložil
@@ -150,15 +165,16 @@ $("profiles-save").addEventListener("click", async () => {
 });
 $("profiles-reset").addEventListener("click", async () => {
   try {
-    await invoke("reset_profiles");
+    const st = await command({ action: "reset" });
     setDirty(false);
+    apply(st, true);
     message("Vráceny výchozí profily.");
   } catch (e) {
     message(String(e), false);
   }
 });
 $("profile-end").addEventListener("click", async () => {
-  await invoke("end_profile");
+  apply(await command({ action: "end" }));
   message("Profil ukončen.");
 });
 $("preview-run").addEventListener("click", async (e) => {
@@ -166,12 +182,13 @@ $("preview-run").addEventListener("click", async (e) => {
   const button = $("preview-run");
   button.disabled = true;
   try {
-    const run = await invoke("run_profile", { id: button.dataset.id });
+    const st = await command({ action: "run", id: button.dataset.id });
+    apply(st);
+    const run = st.run;
     $("preview-steps").replaceChildren(...run.results.map((r) =>
       el("li", { className: r.ok ? "ok-text" : "bad-text", textContent: r.ok ? `✓ ${r.label}` : `✗ ${r.label}: ${r.error}` })));
     $("preview-note").textContent = runSummary(run);
     button.hidden = true;
-    renderStatus(run);
   } catch (err) {
     $("preview-note").textContent = String(err);
   } finally {
@@ -182,5 +199,5 @@ $("preview-close").addEventListener("click", () => $("profile-preview").close())
 // z menu draka: náhled profilu (spouští až tlačítko)
 tauri.event.listen("jarvis-profile-preview", (e) => openPreview(e.payload));
 
-window.jarvisProfiles = { render };
-if (window.jarvisLastState) render(window.jarvisLastState);
+window.jarvisProfiles = { refresh };
+refresh();

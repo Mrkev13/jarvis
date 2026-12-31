@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::{chat_window, lock, open_hub_now, roaming, show_window, Shared};
 
@@ -83,7 +83,7 @@ pub fn run(app: &AppHandle, action: Action) {
         // MRK-242: z menu jen náhled v okně nastavení – spouští až potvrzení tam
         Action::Profile(index) => crate::profiles_cmd::preview(app, index),
         Action::ProfileEnd => {
-            agent_core::profiles::end(&mut lock(&shared.state));
+            crate::profiles_cmd::end(&shared);
         }
     }
 }
@@ -103,6 +103,15 @@ pub fn on_popup_event(app: &AppHandle, id: &str) {
     if let Some(action) = parse(id) {
         run(app, action);
     }
+}
+
+/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
+#[tauri::command]
+pub fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let w = app
+        .get_webview_window(crate::MASCOT)
+        .ok_or_else(|| "postavička není".to_string())?;
+    popup(&app, &shared, &w).map_err(|e| e.to_string())
 }
 
 /// Ukáže rychlé menu u kurzoru. Zaškrtnutí podle aktuálního nastavení.
@@ -178,11 +187,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             .collect::<tauri::Result<_>>()?,
     };
     // MRK-242: profily akcí – běžící jde ukončit, jinak náhled každého uloženého
-    let running = lock(&shared.state)
-        .profile
-        .as_ref()
-        .filter(|r| r.active)
-        .map(|r| r.name.clone());
+    let running = crate::profiles_cmd::running_name();
     let names: Vec<String> = lock(&shared.config)
         .profiles
         .iter()

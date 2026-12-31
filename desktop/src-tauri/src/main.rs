@@ -644,9 +644,6 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
-    /// MRK-242: profily akcí a výčty pro editor
-    profiles: Vec<agent_core::profiles::Profile>,
-    profile_options: profiles_cmd::ProfileOptions,
 }
 
 #[tauri::command]
@@ -683,8 +680,6 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
-        profiles: cfg.profiles.clone(),
-        profile_options: profiles_cmd::options(),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -1049,15 +1044,6 @@ fn set_dragon(
     res
 }
 
-/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
-#[tauri::command]
-fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
-    let w = app
-        .get_webview_window(MASCOT)
-        .ok_or_else(|| "postavička není".to_string())?;
-    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
-}
-
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
 #[tauri::command]
 fn dragon_home(app: AppHandle, shared: State<'_, Arc<Shared>>) {
@@ -1349,10 +1335,6 @@ fn main() {
             set_dragon_sound,
             set_dragon_rewards,
             set_dragon_season,
-            profiles_cmd::set_profiles,
-            profiles_cmd::reset_profiles,
-            profiles_cmd::run_profile,
-            profiles_cmd::end_profile,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,
@@ -1365,7 +1347,8 @@ fn main() {
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu,
+            dragon_menu::dragon_menu,
+            profiles_cmd::profile_command,
             perf_monitor::mascot_perf,
             perf_monitor::perf_report,
             perf_monitor::perf_reset

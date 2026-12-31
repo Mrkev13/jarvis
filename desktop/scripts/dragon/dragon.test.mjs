@@ -1131,7 +1131,7 @@ test("profily jsou napojené: menu jen náhled, spouští potvrzení v okně, Ru
   const cmd = await read("../../src-tauri/src/profiles_cmd.rs");
   assert.doesNotMatch(cmd, /power|Command::new/, "profil nesahá na napájení ani příkazy");
   const ui = await read("../../ui/profiles.js");
-  assert.match(ui, /invoke\("run_profile"/);
+  assert.match(ui, /command\(\{ action: "run", id: button\.dataset\.id \}\)/);
   assert.match(ui, /tauri\.event\.listen\("jarvis-profile-preview", \(e\) => openPreview\(e\.payload\)\)/);
   assert.doesNotMatch(ui, /innerHTML/);
   const html = await read("../../ui/index.html");

@@ -168,11 +168,6 @@ pub fn local_hour() -> Option<u8> {
     platform::local_hour()
 }
 
-/// MRK-242: spustí aplikaci z místního seznamu (stejně jako příkaz `launch_app` z Hubu).
-pub fn launch(app: &AppEntry) -> Result<(), String> {
-    platform::launch(app)
-}
-
 /// MRK-17: otevře adresu Hubu ve výchozím prohlížeči. Jen http(s) – adresa je z místního nastavení, ne z Hubu.
 pub fn open_url(url: &str) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();

@@ -253,8 +253,8 @@ pub fn run(
 }
 
 /// Ukončí běžící profil: vypne soustředění, které zapnul, a nechá výsledek vidět. Aplikace nezavírá.
-pub fn end(state: &mut AgentState) -> bool {
-    let Some(run) = state.profile.as_mut().filter(|r| r.active) else {
+pub fn end(run: &mut Option<ProfileRun>, state: &mut AgentState) -> bool {
+    let Some(run) = run.as_mut().filter(|r| r.active) else {
         return false;
     };
     run.active = false;
@@ -477,19 +477,16 @@ mod tests {
     fn end_cancels_only_focus_started_by_profile() {
         let mut st = AgentState::default();
         let prof = profile("s", "S", vec![Step::Focus { minutes: 25 }]);
-        st.profile = Some(run(&prof, &[], None, &Fake::default(), &mut st, 10));
-        assert!(end(&mut st));
+        let mut slot = Some(run(&prof, &[], None, &Fake::default(), &mut st, 10));
+        assert!(end(&mut slot, &mut st));
         assert!(st.focus.is_none());
-        assert!(
-            !st.profile.as_ref().unwrap().active,
-            "výsledek zůstane vidět"
-        );
-        assert!(!end(&mut st), "podruhé už nic");
+        assert!(!slot.as_ref().unwrap().active, "výsledek zůstane vidět");
+        assert!(!end(&mut slot, &mut st), "podruhé už nic");
 
         let mut st = AgentState::default();
         crate::focus::begin(&mut st, 50, 10); // soustředění zapnuté ručně
         let prof = profile("v", "V", vec![hub("/today")]);
-        st.profile = Some(run(
+        let mut slot = Some(run(
             &prof,
             &[],
             Some("https://h"),
@@ -497,7 +494,7 @@ mod tests {
             &mut st,
             10,
         ));
-        assert!(end(&mut st));
+        assert!(end(&mut slot, &mut st));
         assert!(st.focus.is_some(), "ruční soustředění zůstane");
     }
 

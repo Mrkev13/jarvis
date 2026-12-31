@@ -194,8 +194,6 @@ pub struct AgentState {
     pub rewards: Vec<String>,
     /// MRK-216: běžící režim soustředění (jen v paměti – restart ho ukončí)
     pub focus: Option<crate::focus::Focus>,
-    /// MRK-242: naposledy spuštěný profil akcí a výsledek jeho kroků (jen v paměti)
-    pub profile: Option<crate::profiles::ProfileRun>,
 }
 
 pub fn command_label(cmd: &Command, cfg: &AgentConfig) -> String {
