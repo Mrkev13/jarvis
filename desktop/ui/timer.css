@@ -1,0 +1,15 @@
+/* MRK-244: okno časovače u draka – barvy a tlačítka z chat.css */
+.timers { gap: 12px; }
+.timers section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.timers h2 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.clock { margin: 2px 0 6px; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timers .buttons, .timers .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.timers .presets { margin-bottom: 6px; }
+.timers .presets button { padding: 4px 8px; font-size: 12.5px; }
+.timers form { padding: 0; border: 0; margin-bottom: 8px; }
+.timers input { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 8px; font: inherit; }
+.timers input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.done { color: var(--ok); margin: -6px 0 6px; }
+.small { font-size: 11.5px; margin: 6px 0 0; }
+.banner { margin: 0 12px 12px; }

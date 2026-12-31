@@ -11,6 +11,7 @@ mod dragon_menu;
 mod perf_monitor;
 mod roaming;
 mod system;
+mod timer_window;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,6 +83,8 @@ struct Shared {
     shown: Mutex<Option<bool>>,
     /// MRK-205: průběžné měření výkonu draka
     perf: Mutex<perf_monitor::PerfState>,
+    /// MRK-244: stopky a odpočet z okna časovače (běží v agentovi, i bez okna)
+    mini: Mutex<agent_core::minitimer::MiniTimers>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -443,6 +446,7 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         run_due_power(&shared.timer, &exec, &shared.state, Instant::now());
         track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app);
+        mini_timer_tick(&shared, &app);
         if Instant::now() >= next_dragon {
             next_dragon = Instant::now() + DRAGON_EVERY;
             dragon_tick(&shared, &app, shared.mascot_shown());
@@ -455,6 +459,29 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
             last_tip = tip;
         }
         thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// MRK-244: odpočet běží v agentovi; když doběhne, drak to řekne bublinou – jednou, až je bublina volná, drak je
+/// vidět a Windows nechce ticho (Nerušit, celá obrazovka). Stav Windows se ptá jen u doběhlého odpočtu.
+fn mini_timer_tick(shared: &Shared, app: &AppHandle) {
+    let now_ms = timer_window::now_ms();
+    let due = {
+        let mut t = lock(&shared.mini);
+        t.countdown.tick(now_ms);
+        t.countdown.due()
+    };
+    if !due {
+        return;
+    }
+    let now = now_ms / 1000;
+    let free = lock(&shared.config).mascot_enabled
+        && !roaming::covered_by_fullscreen(app)
+        && mascot::bubble_free(&lock(&shared.state), now);
+    let quiet = free && system::do_not_disturb();
+    let notice = lock(&shared.mini).countdown.announce(free, quiet, now);
+    if let Some(n) = notice {
+        lock(&shared.state).notice = Some(n);
     }
 }
 
@@ -1201,13 +1228,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
     // MRK-204: chat s Jarvisem u draka
     let chat = MenuItem::with_id(app, "dragon_chat", "Napsat Jarvisovi…", true, None::<&str>)?;
+    // MRK-244: stopky, odpočet a časovač směny u draka
+    let timer = MenuItem::with_id(app, "dragon_timer", "Časovač…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Ukončit", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
         &[
-            &open, &chat, &pause, &cancel, &sep2, &mascot, &home, &anchor, &through, &sep, &quit,
+            &open, &chat, &timer, &pause, &cancel, &sep2, &mascot, &home, &anchor, &through, &sep,
+            &quit,
         ],
     )?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -1303,6 +1333,7 @@ fn main() {
         shortcut_error: Mutex::new(None),
         shown: Mutex::new(None),
         perf: Mutex::new(perf_monitor::PerfState::default()),
+        mini: Mutex::new(agent_core::minitimer::MiniTimers::default()),
     });
 
     tauri::Builder::default()
@@ -1348,6 +1379,10 @@ fn main() {
             chat_window::chat_send,
             chat_window::chat_confirm,
             chat_window::chat_reject,
+            timer_window::timers_state,
+            timer_window::timers_action,
+            timer_window::work_timer_state,
+            timer_window::work_timer_action,
             reset_dragon_history,
             set_dragon,
             set_dragon_look,
