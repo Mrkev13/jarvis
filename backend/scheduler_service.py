@@ -5,7 +5,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from database import SessionLocal
 from notifications_service import create_all_overdue_and_upcoming_notifications
 from env_config import env_bool, env_int
-from module_registry import current_access
+from module_registry import all_contributions, current_access
 from scheduler_health import tracker
 
 _scheduler: BackgroundScheduler | None = None
@@ -245,6 +245,15 @@ def run_job_now() -> dict:
     return {"ok": True, "ran_at": utc_now().isoformat(), "doc": SINGLE_WORKER_ASSUMPTION_DOC}
 
 
+def run_interval_job(owner: str | None, job) -> bool:
+    """MRK-144: běh `IntervalJob` modulu – dostupnost modulu se ověřuje při každém běhu (Nastavení / env).
+    Vrací, zda se job spustil."""
+    if owner is not None and not current_access().contributes(owner, "interval_jobs"):
+        return False
+    job.run()
+    return True
+
+
 def start_scheduler() -> BackgroundScheduler | None:
     global _scheduler
     if _scheduler is not None:
@@ -266,6 +275,11 @@ def start_scheduler() -> BackgroundScheduler | None:
             max_instances=1,
             next_run_time=utc_now(),
         )
+        # MRK-144: vlastní periodické joby modulů (ModuleIntegrations.interval_jobs) – registrují se všechny,
+        # gating podle dostupnosti modulu při každém běhu (run_interval_job).
+        for owner, job in all_contributions("interval_jobs"):
+            sched.add_job(run_interval_job, args=(owner, job), trigger=IntervalTrigger(seconds=job.seconds),
+                          id=job.name, name=job.name, replace_existing=True, coalesce=True, max_instances=1)
     if REMINDERS_CHECK_ENABLED:
         sched.add_job(
             _run_reminders_job,
