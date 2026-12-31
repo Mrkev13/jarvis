@@ -1184,3 +1184,33 @@ test("MRK-246: testovací sekvence – upozornění při spánku, klik při akci
   assert.deepEqual(run([["mood", "sleep"], ["done"], ["mood", "idle"], ["mood", "success"], ["done"]]), ["enter", "exit", "finish"]);
   assert.deepEqual(run([["click"], ["mood", "success"], ["done"], ["roam", true], ["mood", "warning"], ["roam", false]]), ["blend", "blend"]);
 });
+
+test("MRK-246: klidová akce (dragon-mix.js) – sama dohraje, přerušená dobíhá z aktuální váhy", async () => {
+  const { createIdleMix } = await import("../../ui/dragon-mix.js");
+  const fake = (name, duration = 2) => ({ w: 1, time: 0, stopped: false, getClip: () => ({ name, duration }),
+    reset() { this.time = 0; return this; }, setEffectiveWeight(w) { this.w = w; return this; },
+    getEffectiveWeight() { return this.w; }, play() { this.stopped = false; return this; }, stop() { this.stopped = true; } });
+  const ended = [];
+  const mix = createIdleMix(0.5, (a) => ended.push(a.getClip().name));
+  const base = fake("Idle");
+  const look = fake("Idle_Look");
+  mix.play(look, base, 1);
+  assert.equal(mix.playing, look);
+  look.time = 1;
+  assert.equal(mix.step(0, false), false);
+  assert.ok(look.w > 0.99 && base.w < 0.01, "uprostřed klipu plná váha");
+  mix.release(10);
+  assert.equal(mix.playing, null, "dobíhající akce už nehraje pro vrstvy");
+  assert.ok(mix.busy, "ale klidová akce se zatím nespustí");
+  mix.release(10.1); // druhé přerušení nic nemění
+  assert.equal(mix.step(10.25, false), false);
+  assert.ok(look.w > 0.4 && look.w < 0.6, `doběh půlí: ${look.w}`);
+  assert.equal(mix.step(10.6, false), false, "přerušená akce se nehlásí jako dohraná");
+  assert.ok(!mix.busy && look.stopped && base.w === 1);
+  assert.deepEqual(ended, ["Idle_Look"]);
+  const yawn = fake("Idle_Yawn", 1);
+  mix.play(yawn, base, 1);
+  yawn.time = 1;
+  assert.equal(mix.step(20, false), true, "sama dohraná akce → naplánovat další");
+  assert.ok(!mix.busy);
+});

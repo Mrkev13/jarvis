@@ -14,7 +14,6 @@ import {
   lifeGlow,
   lifeSpeed,
   lookGain,
-  mixStep,
   motionWeight,
   normalizeLife,
   normalizeTraits,
@@ -38,8 +37,8 @@ import {
   pixelRatio,
   moodTransition,
   poseLayers,
-  releaseStep,
 } from "./dragon-behavior.js";
+import { createIdleMix } from "./dragon-mix.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
 import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
 import { buildAccessory, disposeAccessory, pragueDate, seasonWanted } from "./dragon-season.js";
@@ -451,7 +450,8 @@ async function start() {
   // MRK-189: podnět pro zvuk (dragon-sounds.js rozhodne, jestli a co zahrát) – synchronně se začátkem klipu
   const cue = (name) => jarvis.dispatchEvent(new CustomEvent("jarvis-sound", { detail: { cue: name } }));
   let queued = null; // { name, at } – akce, která přijde hned (náhled po změně profilu, zavrtění po kliknutí)
-  let mix = null; // klidová akce smíchaná s klidovou smyčkou: { action, base, start, end, weight }
+  // klidová akce smíchaná s klidovou smyčkou; přerušená dobíhá (MRK-246, dragon-mix.js)
+  const mix = createIdleMix(VARIANT_FADE, () => delete jarvis.dataset.action);
   let once = null; // běžící jednorázový klip: { end, after } – po něm prolnutí do smyčky `after` od začátku
   let pendingEyes = null; // usínání: oči se zavřou (a objeví „z“) až v půlce ulehání
   let sleepK = 0; // 0 = vzhůru, 1 = spí (tlumené světlo, hlava nesleduje kurzor) – plynule
@@ -469,26 +469,14 @@ async function start() {
   };
   const byName = (name) => s.variants.find((a) => a.getClip().name === name) || null;
   // klidová akce nad klidovou smyčkou: váha podle expresivity, smyčka dál dýchá pod ní (MRK-185)
-  const playMix = (action, t) => {
-    const base = current;
-    action.reset().setEffectiveWeight(0).play();
-    mix = { action, base, weight: motionWeight(traits) }; // konec podle času klipu (mixStep), ne hodin
+  const playMix = (action) => {
+    mix.play(action, current, motionWeight(traits));
     record("anim", action.getClip().name);
     if (action.getClip().name === "Idle_Yawn") cue("yawn");
     jarvis.dataset.action = action.getClip().name; // diagnostika a UI test: co drak právě dělá
   };
-  const endMix = () => {
-    if (!mix) return;
-    mix.action.stop();
-    mix.base.setEffectiveWeight(1);
-    mix = null;
-    delete jarvis.dataset.action;
-  };
-  // MRK-246: klidovou akci přerušenou výrazem, klikem nebo cestou nezastavit naráz (póza by trhla) – doběhne z
-  // aktuální váhy k nule, zatímco hlavní póza už prolíná do nového klipu
   const releaseMix = (t) => {
-    if (!mix || mix.release) return;
-    mix.release = { from: mix.action.getEffectiveWeight(), at: t };
+    mix.release(t);
     delete jarvis.dataset.action;
   };
   let eyesNow = "open";
@@ -533,34 +521,24 @@ async function start() {
     if (m === "success" && !instant && was) cue("success");
     target.setHex(moodHex(m));
     pendingEyes = null;
-    if (roaming && !instant) {
-      // během cesty se postoj nemění (jde / letí dál); výraz ukážou oči, světla a ukazatele, postoj po dosednutí
-      queued = null;
-      setEyes(exprOf(m));
-      s.dots.visible = m === "thinking";
-      s.bang.visible = m === "warning";
-      s.zzz.visible = false;
-      // přistání právě běží: dosednout rovnou do postoje nového výrazu (review #199)
-      if (once && current === s.moves.land) once.after = s.actions[m] || s.actions.idle;
-      return;
-    }
+    queued = null; // náhled ani zavrtění po kliknutí nepřebíjí nový výraz
     const next = s.actions[m];
     // MRK-246: jeden řadič hlavní pózy – přechod (vstávání, přistání) se dohraje, ulehnutí / vstávání má přednost
     const plan = moodTransition({ was, next: m, onceClip: once ? current?.getClip().name : null,
       instant: instant || !current, hasEnter: !!s.special.enter, hasExit: !!s.special.exit });
-    queued = null; // náhled ani zavrtění po kliknutí nepřebíjí nový výraz
-    if (plan === "finish") {
-      // běží vstávání / ulehání: dohrát a skončit rovnou v postoji nového výrazu (nejdřív zvedne hlavu)
-      once.after = next;
+    if ((roaming && !instant) || plan === "finish") {
+      // cesta: postoj se nemění (jde / letí dál), výraz ukážou oči, světla a ukazatele. Běží vstávání / ulehání /
+      // přistání: dohrát a skončit rovnou v postoji nového výrazu (review #199)
+      if (plan === "finish" || (roaming && once && current === s.moves.land)) once.after = next || s.actions.idle;
+      if (!roaming && m !== "idle") nextVariant = Infinity;
       setEyes(exprOf(m));
-      if (m !== "idle") nextVariant = Infinity;
       s.dots.visible = m === "thinking";
       s.bang.visible = m === "warning";
       s.zzz.visible = false;
       return;
     }
     once = null;
-    if (plan === "instant") endMix();
+    if (plan === "instant") mix.end();
     else releaseMix(t);
     if (plan === "instant") {
       // první snímek a omezený pohyb: rovnou cílový postoj
@@ -610,29 +588,10 @@ async function start() {
       s.zzz.visible = mood === "sleep";
     }
     if (once && (force || t >= once.end)) finishOnce(t, force);
-    if (mix && mix.release) {
-      // MRK-246: přerušená akce dobíhá z aktuální váhy k nule (pod ní už prolíná nová hlavní póza)
-      const step = releaseStep(mix.release.from, t - mix.release.at, VARIANT_FADE);
-      if (force || step.done) endMix();
-      else {
-        mix.action.setEffectiveWeight(step.k);
-        mix.base.setEffectiveWeight(1 - step.k);
-      }
-    } else if (mix) {
-      // čas klipu, ne hodiny: zpomalený mixer (noc, únava) akci prodlouží, ale dohraje ji celou
-      const step = mixStep(mix.action.time, mix.action.getClip().duration, mix.weight, VARIANT_FADE);
-      if (force || step.done) {
-        endMix();
-        if (mood === "idle") scheduleVariant(t);
-      } else {
-        const k = step.k;
-        mix.action.setEffectiveWeight(k);
-        mix.base.setEffectiveWeight(1 - k);
-      }
-    }
+    if (mix.step(t, force) && mood === "idle") scheduleVariant(t);
     // oslava milníku: v klidu i v radosti, až nic jiného neběží (reakce, pak oklepání)
     if (celebrate && !force) {
-      const step = celebrationStep(celebrate, t, mood, !once && !mix, !!s.special.click);
+      const step = celebrationStep(celebrate, t, mood, !once && !mix.busy, !!s.special.click);
       celebrate = step.c;
       if (step.play === "click") {
         releaseMix(t);
@@ -644,7 +603,7 @@ async function start() {
     }
     // krátké akce jen v klidu, bez kurzoru nad postavičkou a ne při omezeném pohybu (force);
     // výjimka: náhled nové osobnosti a zavrtění po kliknutí (`queued`) – ty si uživatel právě vyvolal
-    if (!force && !once && !mix && current === s.actions.idle && mood === "idle") {
+    if (!force && !once && !mix.busy && current === s.actions.idle && mood === "idle") {
       // návrat k PC: zvedne hlavu a zamává křídlem, jakmile po probuzení dosedne do klidu
       if (welcomeUntil && !queued && s.variants.length) {
         if (t < welcomeUntil) queued = { name: welcomeVariant(s.variants.map((a) => a.getClip().name)), at: t };
@@ -667,7 +626,7 @@ async function start() {
         playMix(byName(name), t);
       }
     }
-    const busy = roaming || pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix;
+    const busy = roaming || pointer || tiltK > 0.01 || petK > 0.01 || sinceMood < FADE + 0.6 || once || mix.busy;
     const fps = frameRate(busy, mood, power);
     frameFps = fps;
     if (!force && now - lastFrame < 1000 / fps - 10) return; // tolerance: probuzení těsně před termínem už kreslí
@@ -695,7 +654,7 @@ async function start() {
     // kurzor: stojí nad drakem → zvědavě nakloní hlavu, pomalé přejíždění → „hlazení“ (přivře oči, reaktor přede)
     // MRK-246: jemné vrstvy jen slučitelné s hlavní pózou (kurzor nebojuje s rozhlédnutím, vstáváním, přistáním…)
     const layers = poseLayers({ mood, clip: once ? current?.getClip().name : null, roaming,
-      mixClip: mix && !mix.release ? mix.action.getClip().name : null, mixK: mix ? mix.action.getEffectiveWeight() : 0 });
+      mixClip: mix.playing?.getClip().name ?? null, mixK: mix.weight });
     lookLayer += (layers.look - lookLayer) * (force ? 1 : 1 - Math.exp(-dt * 5));
     const gesture = !force && layers.gestures && !once ? pointerGesture(track, t) : null;
     const ease = force ? 1 : 1 - Math.exp(-dt * 4);
@@ -736,7 +695,7 @@ async function start() {
       const left = nextBlink - t;
       if (left < 0.16) open = Math.max(0.08, Math.abs(left - 0.08) / 0.08);
     }
-    const shown = mix && !mix.release ? mix.action : current;
+    const shown = mix.playing || current;
     const sq = shown && SQUINT[shown.getClip().name];
     if (sq && !force) {
       const x = (shown.time / shown.getClip().duration - sq[0]) / (sq[1] - sq[0]);
