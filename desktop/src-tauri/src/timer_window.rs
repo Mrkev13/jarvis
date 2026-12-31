@@ -9,7 +9,9 @@ use agent_core::client::{ApiError, HttpHub};
 use agent_core::minitimer::{self, TimersView, WorkTimerApi};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-use crate::{chat_window, load_token, lock, Shared};
+use agent_core::mascot;
+
+use crate::{chat_window, load_token, lock, roaming, system, Shared};
 
 pub const TIMER: &str = "timer";
 const WIDTH: f64 = 300.0;
@@ -96,4 +98,27 @@ pub async fn work_timer_action(
         return Err("Směnu ukonči v Hubu – tam je náhled a formulář.".into());
     }
     call(&shared, move |h| h.work_timer_command(&action)).await
+}
+
+/// MRK-244: odpočet běží v agentovi; když doběhne, drak to řekne bublinou – jednou, až je bublina volná, drak je
+/// vidět a Windows nechce ticho (Nerušit, celá obrazovka). Stav Windows se ptá jen u doběhlého odpočtu.
+pub fn tick(shared: &Shared, app: &AppHandle) {
+    let now_ms = now_ms();
+    let due = {
+        let mut t = lock(&shared.mini);
+        t.countdown.tick(now_ms);
+        t.countdown.due()
+    };
+    if !due {
+        return;
+    }
+    let now = now_ms / 1000;
+    let free = lock(&shared.config).mascot_enabled
+        && !roaming::covered_by_fullscreen(app)
+        && mascot::bubble_free(&lock(&shared.state), now);
+    let quiet = free && system::do_not_disturb();
+    let notice = lock(&shared.mini).countdown.announce(free, quiet, now);
+    if let Some(n) = notice {
+        lock(&shared.state).notice = Some(n);
+    }
 }

@@ -1127,7 +1127,7 @@ test("časovač u draka je zapojený v aplikaci (MRK-244)", () => {
   for (const cmd of ["timers_state", "timers_action", "work_timer_state", "work_timer_action"]) {
     assert.match(main, new RegExp(`timer_window::${cmd},`), cmd);
   }
-  assert.match(main, /mini_timer_tick\(&shared, &app\);/, "odpočet hlídá hlavní smyčka, ne okno");
+  assert.match(main, /timer_window::tick\(&shared, &app\);/, "odpočet hlídá hlavní smyčka, ne okno");
   const caps = JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json", import.meta.url), "utf8"));
   assert.ok(caps.windows.includes("timer"));
   const menu = readFileSync(new URL("../../src-tauri/src/dragon_menu.rs", import.meta.url), "utf8");
