@@ -54,6 +54,7 @@ from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from modules.life_admin import integrations as life_admin_integrations
 from modules.tasks import integrations as tasks_integrations  # MRK-233
+from modules.printing import integrations as printing_integrations  # MRK-252
 from modules.flashcards import integrations as flashcards_integrations
 from modules.quizzes import integrations as quizzes_integrations  # MRK-239
 from core_integrations import CORE_INTEGRATIONS
@@ -187,6 +188,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search", "today", "ai_context"}),
               entity_types=frozenset({"personal_task"}), context_areas=frozenset({"tasks"}), api_prefixes=("/tasks",),
               integrations=tasks_integrations.INTEGRATIONS, event_types=frozenset(tasks_integrations.EVENTS)),
+    # MRK-252: 3D tisk – evidence modelů a pokusů (docs/printing.md); výchozí vypnutý, bez AI (ruční náklad jen lokálně).
+    ModuleDef("printing", "3D tisk", default_enabled=False, implemented=True,
+              capabilities=frozenset({"nav", "search"}),
+              entity_types=frozenset({"print_model"}), api_prefixes=("/printing",),
+              integrations=printing_integrations.INTEGRATIONS, event_types=frozenset(printing_integrations.EVENTS)),
     # MRK-238: studijní kartičky a opakování (docs/flashcards.md). Deterministický plán, bez ai_context.
     ModuleDef("flashcards", "Kartičky", default_enabled=True, implemented=True,
               capabilities=frozenset({"nav", "search", "today"}),

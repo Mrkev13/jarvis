@@ -60,3 +60,17 @@ TASK_OPEN = "open"
 TASK_DONE = "done"
 TASK_STATUSES = (TASK_OPEN, TASK_DONE)
 TASK_PRIORITIES = ("low", "normal", "high")
+# MRK-252: 3D tisk – stav modelu (Print3dModel.status; archivace zvlášť přes `archived_at`) a pokusu o tisk
+# (PrintAttempt.status). Úspěšný pokus udělá z modelu „printed" ve stejné transakci (odvozeno z historie pokusů).
+PRINT_MODEL_IDEA = "idea"
+PRINT_MODEL_READY = "ready"
+PRINT_MODEL_PRINTED = "printed"
+PRINT_MODEL_STATUSES = (PRINT_MODEL_IDEA, PRINT_MODEL_READY, PRINT_MODEL_PRINTED)
+PRINT_ATTEMPT_PLANNED = "planned"
+PRINT_ATTEMPT_PRINTING = "printing"
+PRINT_ATTEMPT_SUCCESS = "success"
+PRINT_ATTEMPT_FAILED = "failed"
+PRINT_ATTEMPT_CANCELLED = "cancelled"
+PRINT_ATTEMPT_STATUSES = (PRINT_ATTEMPT_PLANNED, PRINT_ATTEMPT_PRINTING, PRINT_ATTEMPT_SUCCESS, PRINT_ATTEMPT_FAILED,
+                          PRINT_ATTEMPT_CANCELLED)
+PRINT_ATTEMPT_FINISHED = (PRINT_ATTEMPT_SUCCESS, PRINT_ATTEMPT_FAILED, PRINT_ATTEMPT_CANCELLED)
