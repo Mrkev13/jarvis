@@ -30,6 +30,7 @@ from text_utils import format_date_cz, join_parts
 from time_utils import APP_TZ, local_day_bounds_utc, local_to_utc, now_local, to_local
 from today_types import UPCOMING_DAYS, TodayItem
 from evening_review_router import router as evening_review_router  # MRK-256
+from morning_ritual_router import router as morning_ritual_router  # ranní rituál
 
 ROW_LIMIT = 500  # na tabulku (search_service.ROW_LIMIT)
 
@@ -352,5 +353,5 @@ CORE_INTEGRATIONS = ModuleIntegrations(
         QuickAddRule(60, "reminder", detect_reminder_time),
     ),
     quick_add_kinds=(QuickAddKind("reminder", parse_reminder, reminder_tool_call, reminder_display),),
-    routers=(export_service.router, evening_review_router),  # MRK-241 export, MRK-256 Denní uzávěrka (jádro, ne modul)
+    routers=(export_service.router, evening_review_router, morning_ritual_router),  # export, uzávěrka, rituál (jádro)
 )

@@ -5433,6 +5433,43 @@ for (const width of [1366, 390]) {
   await ctx.close();
 }
 
+// Ranní rituál na /today: co hoří / termíny dnes / plán, výběr nejvýš 3 priorit, priority v Denní uzávěrce.
+for (const width of [1366, 390]) {
+  await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+  await fetch("http://127.0.0.1:8000/__mock/ritual/reset", { method: "POST" });
+  const { ctx, page, errors } = await open("/today", { width, height: 900 });
+  const card = page.locator("[data-morning-ritual]");
+  await card.waitFor({ timeout: 10000 });
+  const refs = (g) => card.locator(`[data-ritual-group="${g}"] [data-ritual-candidate]`).evaluateAll((els) => els.map((e) => e.getAttribute("data-ritual-candidate")));
+  check(`rituál ${width}: hoří / dnes / plán`, JSON.stringify([await refs("burning"), await refs("today"), await refs("plan")])
+    === JSON.stringify([["assignment:1", "exam:3", "reminder:5"], ["reminder:7", "reminder:1", "assignment:8", "exam:4"], ["assignment:5"]]));
+  for (const ref of ["assignment:1", "reminder:7", "reminder:6", "assignment:8"]) {
+    const btn = card.locator(`[data-ritual-candidate="${ref}"]`);
+    if ((await btn.count()) && (await btn.isEnabled())) await btn.click();
+  }
+  check(`rituál ${width}: nejvýš 3 vybrané`, (await card.locator('[data-ritual-candidate][aria-pressed="true"]').count()) === 3
+    && (await card.locator('[data-ritual-candidate="exam:4"]').isDisabled()));
+  const small = await card.locator("[data-ritual-candidate]").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).length);
+  check(`rituál ${width}: volby ≥ 44 px`, small === 0, String(small));
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(`rituál ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
+  await card.screenshot({ path: `${OUT}today-ritual-choose-${width}.png` });
+  await card.locator("[data-ritual-save]").click();
+  await page.locator('[data-morning-ritual][data-ritual-state="chosen"]').waitFor({ timeout: 5000 }).catch(() => undefined);
+  const puts = (await (await fetch("http://127.0.0.1:8000/__mock/ritual")).json()).puts;
+  check(`rituál ${width}: uložení výběru`, JSON.stringify(puts) === JSON.stringify([["assignment:1", "reminder:7", "assignment:8"]]), JSON.stringify(puts));
+  check(`rituál ${width}: priority dne se ukážou`, (await card.locator("[data-ritual-priority]").count()) === 3
+    && (await card.getByRole("heading", { name: "Priority dne" }).count()) === 1);
+  await card.screenshot({ path: `${OUT}today-ritual-chosen-${width}.png` });
+  await page.reload();
+  const evening = page.locator('[data-evening-review] [data-evening-group="priorities"] [data-evening-priority]');
+  await evening.first().waitFor({ timeout: 10000 }).catch(() => undefined);
+  check(`rituál ${width}: uzávěrka vyhodnotí priority`, (await evening.count()) === 3);
+  check(`rituál ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/ritual/reset", { method: "POST" });
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);
