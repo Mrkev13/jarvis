@@ -11,6 +11,12 @@ import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, FEET, LEG_NODES, RIG_NODES, b
 
 const MOODS = ["idle", "thinking", "success", "warning", "error", "sleep"]; // agent-core/src/mascot.rs
 
+// Testy po issue (tests/*.test.mjs): nové testy patří do vlastního souboru, ne na konec tohohle – dva PR se pak
+// nesrazí. Načtou se tady, takže CI i `node --test scripts/dragon/dragon.test.mjs` je spustí (README ve složce).
+for (const name of (await import("node:fs")).readdirSync(new URL("./tests/", import.meta.url)).filter((n) => n.endsWith(".test.mjs")).sort()) {
+  await import(new URL(`./tests/${name}`, import.meta.url));
+}
+
 test("rig má všechny ovládané uzly (hlava, oči, křídla, ocas, reaktor)", () => {
   const { root } = buildDragon();
   for (const name of RIG_NODES) assert.ok(root.getObjectByName(name), `chybí uzel ${name}`);
