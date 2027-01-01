@@ -209,7 +209,12 @@ pub async fn vision_send(
         if let (Some(conv), Some(w)) =
             (r.conversation_id, app.get_webview_window(chat_window::CHAT))
         {
-            let _ = w.emit("chat-conversation", conv);
+            // MRK-212: s odpovědí jde i případný návrh připomínky – chat ho jen nabídne
+            let payload = serde_json::json!({
+                "conversation_id": conv,
+                "suggestion": r.suggestion,
+            });
+            let _ = w.emit("chat-conversation", payload);
         }
     }
     reply

@@ -1133,3 +1133,15 @@ test("časovač u draka je zapojený v aplikaci (MRK-244)", () => {
   const menu = readFileSync(new URL("../../src-tauri/src/dragon_menu.rs", import.meta.url), "utf8");
   assert.match(menu, /"dragon_timer" => Action::Timer/);
 });
+
+test("Ukázat Jarvisovi: návrh připomínky jen jako věta do chatu (MRK-212)", () => {
+  const { visionPayload } = chatUi;
+  assert.deepEqual(visionPayload(4), { conversationId: 4, suggestion: null });
+  const sg = { title: "Odevzdat úkol", due: "2027-01-15", due_label: "pá 15. 1. 2027", message: "Vytvoř připomínku „Odevzdat úkol“ na pá 15. 1. 2027." };
+  const v = visionPayload({ conversation_id: 4, suggestion: sg });
+  assert.equal(v.suggestion.message, sg.message);
+  assert.equal(v.suggestion.label, "pá 15. 1. 2027");
+  assert.equal(visionPayload({ conversation_id: 4, suggestion: { title: "x" } }).suggestion, null);
+  assert.equal(visionPayload({ suggestion: sg }), null);
+  assert.equal(visionPayload({ conversation_id: 4, suggestion: { ...sg, message: "x".repeat(301) } }).suggestion, null);
+});

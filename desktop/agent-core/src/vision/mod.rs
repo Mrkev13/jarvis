@@ -87,6 +87,20 @@ pub struct VisionReply {
     pub answer: String,
     #[serde(default)]
     pub remaining_today: Option<u32>,
+    /// MRK-212: termín, který Hub našel na snímku. Jen návrh – připomínka vznikne až
+    /// běžným chatem (pending action) a potvrzením uživatele.
+    #[serde(default)]
+    pub suggestion: Option<Suggestion>,
+}
+
+/// Návrh připomínky ze snímku (MRK-212). `message` je věta pro chat Jarvise.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub title: String,
+    pub due: String,
+    #[serde(default)]
+    pub due_label: String,
+    pub message: String,
 }
 
 pub trait VisionApi {
@@ -278,6 +292,7 @@ mod tests {
                 message_id: Some(9),
                 answer: "To je chyba v importu.".into(),
                 remaining_today: Some(19),
+                suggestion: None,
             })
         }
     }
@@ -554,5 +569,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.remaining_today, Some(2));
+        assert!(r.suggestion.is_none());
+    }
+
+    #[test]
+    fn reply_with_deadline_suggestion_parses() {
+        let r: VisionReply = serde_json::from_str(
+            r#"{"ok":true,"conversation_id":4,"answer":"Úkol do pátku.","suggestion":{"title":"Odevzdat úkol","due":"2027-01-15T12:00","due_label":"pá 15. 1. 2027 12:00","message":"Vytvoř připomínku „Odevzdat úkol“ na pá 15. 1. 2027 12:00."}}"#,
+        )
+        .unwrap();
+        let s = r.suggestion.expect("návrh");
+        assert_eq!(s.title, "Odevzdat úkol");
+        assert!(s.message.starts_with("Vytvoř připomínku"));
+        // návrh nese jen text pro chat – žádné ID akce, nic se nezapisuje
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back.as_object().unwrap().len(), 4);
     }
 }

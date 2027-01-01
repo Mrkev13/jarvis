@@ -24,6 +24,13 @@ v `desktop/src-tauri/src/capture.rs`. Přepínač v agentovi z Vision 3 odpadl �
 `src-tauri/src/vision_pick.rs`), přepočet tažení na fyzické px, ořez a kontrola všech protnutých oken
 v `agent-core/src/vision/region.rs`; snímek monitoru (WGC `CreateForMonitor`) a výčet oken v `capture.rs`.
 
+**Implementováno – Vision (6) termín ze snímku, MRK-212:** model smí k odpovědi přidat jeden blok
+```` ```jarvis-termin ```` s JSON `{"title","due"}` (`vision_service.SYSTEM_PROMPT`); Hub ho v
+`modules/computer/vision_deadline.py` odstraní z textu, přísně ověří (přesně dva klíče, datum včera až +730 dní,
+vyčištěný název ≤ 120 znaků) a vrátí `suggestion {title, due, due_label, message}`. Analýza snímku dál nemá
+tooly a nezakládá pending action ani připomínku. Agent návrh přepošle do chatu (`chat-conversation`
+`{conversation_id, suggestion}`), kde tlačítko pošle `message` běžným chatem → pending action → potvrzení.
+
 Cíl z MRK-190: Jarvis vysvětlí viditelný příklad, chybu, kód nebo rozhraní přímo z PC. Uživatel snímek výslovně
 vyvolá, před odesláním ho vidí, může ho zrušit a zakrýt citlivé části. Žádné nepřetržité snímání, automatické
 odesílání ani ukládání snímků. Finance se do AI nedostanou (MRK-60).

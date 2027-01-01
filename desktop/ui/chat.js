@@ -53,6 +53,21 @@ export function afterLostSend(before, view, text) {
 /** Enter odešle, Shift+Enter dělá nový řádek (a během psaní IME nic). */
 export const sendsOnKey = (e) => e.key === "Enter" && !e.shiftKey && !e.isComposing;
 
+// MRK-212: událost po „Ukázat Jarvisovi“ – číslo konverzace (starší agent) nebo objekt
+// {conversation_id, suggestion}. Návrh je jen text pro chat; připomínku založí až běžný
+// chat (pending action) a potvrzení uživatele.
+export function visionPayload(payload) {
+  const raw = Number.isInteger(payload) ? { conversation_id: payload } : payload;
+  if (!raw || !Number.isInteger(raw.conversation_id)) return null;
+  const s = raw.suggestion;
+  const text = (v) => typeof v === "string" && v.trim() !== "";
+  const suggestion =
+    s && text(s.title) && text(s.message) && s.message.length <= 300
+      ? { title: s.title, label: text(s.due_label) ? s.due_label : s.due || "", message: s.message }
+      : null;
+  return { conversationId: raw.conversation_id, suggestion };
+}
+
 function mount() {
   const tauri = window.__TAURI__;
   if (!tauri) return;
@@ -65,7 +80,7 @@ function mount() {
   const send = document.getElementById("send");
   const fresh = document.getElementById("new-chat");
 
-  const state = { conversationId: null, messages: [], actions: [], waiting: false };
+  const state = { conversationId: null, messages: [], actions: [], waiting: false, suggestion: null };
 
   const showError = (text) => {
     error.hidden = !text;
@@ -124,6 +139,43 @@ function mount() {
     return box;
   };
 
+  // MRK-212: nabídka připomínky z termínu na snímku – tlačítko jen pošle větu do chatu
+  const suggestionCard = (sg) => {
+    const box = document.createElement("section");
+    box.className = "action suggestion";
+    const h = document.createElement("h3");
+    h.textContent = "Chceš z toho udělat připomínku?";
+    const ul = document.createElement("ul");
+    for (const line of [sg.title, sg.label].filter(Boolean)) {
+      const li = document.createElement("li");
+      li.textContent = line;
+      ul.append(li);
+    }
+    const buttons = document.createElement("div");
+    buttons.className = "buttons";
+    const yes = document.createElement("button");
+    yes.type = "button";
+    yes.textContent = "Navrhnout připomínku";
+    yes.disabled = state.waiting;
+    yes.addEventListener("click", () => {
+      if (state.waiting) return;
+      state.suggestion = null;
+      input.value = sg.message;
+      form.requestSubmit();
+    });
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "ghost";
+    no.textContent = "Ne";
+    no.addEventListener("click", () => {
+      state.suggestion = null;
+      render();
+    });
+    buttons.append(yes, no);
+    box.append(h, ul, buttons);
+    return box;
+  };
+
   const render = () => {
     log.replaceChildren();
     const items = entries(state.messages, state.actions, state.waiting);
@@ -143,6 +195,7 @@ function mount() {
       div.textContent = it.text;
       log.append(div);
     }
+    if (state.suggestion) log.append(suggestionCard(state.suggestion));
     log.scrollTop = log.scrollHeight;
     send.disabled = state.waiting;
     fresh.disabled = state.waiting;
@@ -214,6 +267,7 @@ function mount() {
     try {
       apply(await invoke("chat_new"));
       state.actions = [];
+      state.suggestion = null;
       showError("");
     } catch (e) {
       showError(errorOf(e).text);
@@ -227,9 +281,11 @@ function mount() {
   });
   // MRK-209: odpověď na snímek z „Ukázat Jarvisovi“ je v konverzaci, kterou Hub právě založil
   tauri.event?.listen?.("chat-conversation", (e) => {
-    if (!Number.isInteger(e.payload) || state.waiting) return;
-    state.conversationId = e.payload;
+    const v = visionPayload(e.payload);
+    if (!v || state.waiting) return;
+    state.conversationId = v.conversationId;
     state.actions = [];
+    state.suggestion = v.suggestion;
     load();
   });
   load();
