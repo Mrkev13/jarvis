@@ -23,7 +23,7 @@ test("manifest: only implemented modules, nav for every module with the nav capa
 
 test("derived registries equal the previous hand-written lists (zero-surprise)", () => {
   assert.deepEqual(NAV_PAGES.map((p) => p.href), [
-    "/", "/today", "/review", "/planner", "/reminders", "/goals", "/tasks", "/school", "/flashcards", "/quizzes", "/work", "/finance", "/habits", "/calendar", "/fitness", "/life-admin", "/wot", "/wow", "/trading", "/devices", "/mff",
+    "/", "/today", "/review", "/archive", "/planner", "/reminders", "/goals", "/tasks", "/school", "/flashcards", "/quizzes", "/work", "/finance", "/habits", "/calendar", "/fitness", "/life-admin", "/wot", "/wow", "/trading", "/devices", "/mff",
     "/changes", "/activity", "/memory", "/ai", "/jarvis/settings", "/settings",
   ]);
   for (const p of NAV_PAGES.filter((x) => x.module)) assert.equal(p.area, p.module);
