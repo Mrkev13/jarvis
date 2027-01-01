@@ -33,6 +33,7 @@ pub const QUICK_QUESTIONS: [&str; 3] = [
 
 pub mod guard;
 mod image;
+mod sensitive;
 pub use guard::{Protection, RULES_VERSION};
 pub use image::{burn, downscale, encode_for_hub, encode_jpeg, Cover, Frame};
 

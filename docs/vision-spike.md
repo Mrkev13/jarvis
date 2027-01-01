@@ -16,7 +16,7 @@ capture.rs`), okno náhledu se zakrytím a souhlasem (`ui/vision.*`, `vision_win
 vypálení zakrytí, JPEG do limitu, „bez Odeslat nic neodchází“) v `agent-core/src/vision/`. Globální zkratka zatím
 není (jen menu draka).
 
-**Implementováno – Vision (4) místní ochrana, MRK-210:** `agent-core/src/vision/guard.rs` (zakázaná okna – vestavěný
+**Implementováno – Vision (4) místní ochrana, MRK-210:** `agent-core/src/vision/guard.rs` + `sensitive.rs` (zakázaná okna – vestavěný
 a vlastní seznam, vzory nad OCR, fail closed, `guard.rules_version = local-1`), identita okna a `Windows.Media.Ocr`
 v `desktop/src-tauri/src/capture.rs`. Přepínač v agentovi z Vision 3 odpadl – funkci dál zapíná jen Hub.
 
