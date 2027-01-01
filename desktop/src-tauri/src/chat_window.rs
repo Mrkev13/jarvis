@@ -69,6 +69,11 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn place_near_dragon(app: &AppHandle) -> Option<(f64, f64)> {
+    place_window_near_dragon(app, WIDTH, HEIGHT)
+}
+
+/// Místo pro okno o velikosti `width` × `height` vedle draka (MRK-244: sdílí ho i okno časovače).
+pub fn place_window_near_dragon(app: &AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     let w = app.get_webview_window(MASCOT)?;
     let scale = w.scale_factor().ok()?;
     let pos: LogicalPosition<f64> = w.outer_position().ok()?.to_logical(scale);
@@ -79,25 +84,35 @@ fn place_near_dragon(app: &AppHandle) -> Option<(f64, f64)> {
     let top = f64::from(area.position.y) / scale;
     let right = left + f64::from(area.size.width) / scale;
     let bottom = top + f64::from(area.size.height) / scale;
-    Some(place(
+    Some(place_sized(
         (pos.x, pos.y, size.width, size.height),
         (left, top, right, bottom),
+        (width, height),
     ))
 }
 
 /// Kam dát okno chatu: vedle draka (vpravo, jinak vlevo), svisle zarovnané se spodkem draka, celé na ploše.
+#[cfg(test)]
 pub fn place(dragon: (f64, f64, f64, f64), area: (f64, f64, f64, f64)) -> (f64, f64) {
+    place_sized(dragon, area, (WIDTH, HEIGHT))
+}
+
+fn place_sized(
+    dragon: (f64, f64, f64, f64),
+    area: (f64, f64, f64, f64),
+    (width, height): (f64, f64),
+) -> (f64, f64) {
     let (dx, dy, dw, dh) = dragon;
     let (left, top, right, bottom) = area;
-    let x = if dx + dw + GAP + WIDTH <= right {
+    let x = if dx + dw + GAP + width <= right {
         dx + dw + GAP
     } else {
-        dx - GAP - WIDTH
+        dx - GAP - width
     };
-    let y = dy + dh - HEIGHT;
+    let y = dy + dh - height;
     (
-        x.clamp(left, (right - WIDTH).max(left)),
-        y.clamp(top, (bottom - HEIGHT).max(top)),
+        x.clamp(left, (right - width).max(left)),
+        y.clamp(top, (bottom - height).max(top)),
     )
 }
 

@@ -17,9 +17,13 @@ import database
 from domain_events import now_utc
 from models import ActivityLog
 from module_registry import all_contributions, current_access
+from modules.school.exam_prep import PrepError
+from modules.school.exam_summary import build_summary as build_exam_summary
 from notifications_service import list_notifications, notifications_summary
 from planner_service import generate_plan
+from time_utils import today_local
 from timeline_service import get_day_timeline
+import load_map_service
 
 router = APIRouter()
 
@@ -130,6 +134,18 @@ def timeline_day(day: date = Query(alias="date"), free_blocks: bool = True,
         db.close()
 
 
+@router.get("/timeline/load-map")
+def timeline_load_map(start: date | None = None, days: int = Query(default=load_map_service.DEFAULT_DAYS, ge=1,
+                                                                   le=load_map_service.MAX_DAYS)):
+    """MRK-264: mapa vytíženosti – obsazeno, volno, termíny a odhad práce po dnech (bez LLM, nic neukládá).
+    Výchozí start = dnes (Praha). Kontrakt: docs/calendar.md (Load map)."""
+    db = database.SessionLocal()
+    try:
+        return load_map_service.build_load_map(db, current_access(), start=start or today_local(), days=days)
+    finally:
+        db.close()
+
+
 @router.get("/activity")
 def activity_list(
     area: str | None = None,
@@ -222,5 +238,18 @@ def activity_detail(item_id: int):
             "user_context": r.user_context,
             "dedupe_key": r.dedupe_key,
         }
+    finally:
+        db.close()
+
+
+# MRK-266: souhrn přípravy na zkoušku – skládá příspěvky `study_progress` víc modulů přes registr (modul Škola
+# registr importovat nesmí), proto žije v jádře. Cesta pod /school → vypnutá Škola = 404 (`require_module_available`).
+@router.get("/school/exam-prep/{exam_id}/summary")
+def exam_prep_summary(exam_id: int):
+    db = database.SessionLocal()
+    try:
+        return build_exam_summary(db, current_access(), exam_id)
+    except PrepError as error:
+        raise HTTPException(status_code=error.status, detail={"code": error.code, "message": str(error)}) from None
     finally:
         db.close()

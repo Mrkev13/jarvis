@@ -9,7 +9,7 @@ from __future__ import annotations
 from context_format import short
 from module_contracts import (
     BriefingItem, BriefingSource, ChangeSource, ContextSection, EntityRef, ModuleIntegrations, SearchSource,
-    TodaySource, WatchAlert, WatchRule, activity_changes, event_changes,
+    TodaySource, WatchAlert, WatchRule, WorkloadItem, WorkloadSource, activity_changes, event_changes,
 )
 from modules.tasks import service
 from modules.tasks.models import PersonalTask
@@ -140,7 +140,15 @@ def task_names(db):
     return [t.title for t, _ in service.open_tasks(db)[:50]]
 
 
+def workload_items(req) -> list[WorkloadItem]:
+    """MRK-264: otevřené úkoly s termínem v rozsahu mapy vytíženosti; odhad = `estimate_minutes` (zbývající práce)."""
+    return [WorkloadItem(id=f"task:{t.id}", kind="task", title=t.title, date=t.due_on.isoformat(),
+                         href=HREF.format(id=t.id), estimate_minutes=t.estimate_minutes)
+            for t, _r in service.open_tasks(req.db) if t.due_on and req.start <= t.due_on < req.end]
+
+
 INTEGRATIONS = ModuleIntegrations(
+    workload=(WorkloadSource("tasks", 20, workload_items),),
     briefing=(BriefingSource("tasks", order=55, kinds=("personal_task",), build=briefing_items),),
     changes=(ChangeSource(
         "tasks", areas=frozenset({"tasks"}),

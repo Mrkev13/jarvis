@@ -323,6 +323,28 @@ bez AI a bez stavu na serveru; agent (`agent-core/src/events.rs`) si pamatuje, c
 
 Testy: `backend/tests/test_device_mascot_events.py`, Rust `events::tests` a `mascot::tests`.
 
+### Časovač u draka (MRK-244)
+
+Malé okno „Časovač…“ (rychlé menu draka i lišta) se stopkami, odpočtem a časovačem směny. Bez AI a bez nových dat
+v Hubu.
+- **Stopky a odpočet** běží v agentovi (`agent-core/src/minitimer.rs`, čistá logika s testy). Okno je jen ukazuje
+  a mezi dotazy si čas dopočítá (`ui/timer.js`), takže zavřené okno ani schovaný drak nic nezastaví.
+  - Odpočet jde nastavit předvolbou (5 / 15 / 25 / 50 min) nebo zápisem `10` (min), `1:30` (h:mm) či `90s`, nejvýš
+    na 24 h.
+  - Po restartu aplikace se stopky i odpočet vynulují; nic se neukládá.
+- **Konec odpočtu** drak ohlásí jednou bublinou „Odpočet 25 min doběhl.“ Hlášení počká, dokud je bublina
+  obsazená, drak je skrytý, běží soustředění nebo něco přes celou obrazovku, nebo když Windows chce ticho
+  (Nerušit). Okno ukazuje
+  „Doběhl.“ hned.
+- **Směna** je stav Hubu (`/device/agent/work-timer`, MRK-240), takže okno ukazuje totéž co web a telefon. Z okna
+  jde jen začít, pauza a pokračovat; zápis a audit dělá Hub se zdrojem „desktop“.
+  - Ukončení s projektem, sazbou a náhledem i zahození zůstávají v Hubu, na stránce Práce → Časovač směny.
+  - Vypnutý modul Práce = česká hláška z Hubu.
+  - Ztracená odpověď Hubu se neopakuje: okno jen znovu načte stav.
+- Poznámky (z původního zadání) zatím ne – Hub nemá Inbox, kam by šly; otevřená otázka v PR.
+
+Testy: Rust `minitimer::tests`, JS `scripts/dragon/dragon.test.mjs` (formát, vstup odpočtu, stav směny, zapojení).
+
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`) a
 `0039_device_app_sessions` (MRK-164), testy `backend/tests/test_computer_devices.py`,
 `backend/tests/test_computer_ai.py`, `backend/tests/test_computer_app_time.py`.

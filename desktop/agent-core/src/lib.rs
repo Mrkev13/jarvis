@@ -14,6 +14,7 @@ pub mod hitmask;
 pub mod life;
 pub mod look;
 pub mod mascot;
+pub mod minitimer;
 pub mod perf;
 pub mod personality;
 pub mod profiles;

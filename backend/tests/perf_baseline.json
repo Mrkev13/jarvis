@@ -1,0 +1,45 @@
+{
+  "_comment": "MRK-275: horní hranice pro test_perf_budget.py (počet SQL dotazů, bajty odpovědi). Přepiš přes PERF_UPDATE_BASELINE=1 a změnu zdůvodni v PR.",
+  "endpoints": {
+    "tasks_today": {
+      "queries": 3,
+      "bytes": 180451
+    },
+    "tasks_upcoming": {
+      "queries": 3,
+      "bytes": 174904
+    },
+    "tasks_done": {
+      "queries": 3,
+      "bytes": 188913
+    },
+    "calendar_occurrences_month": {
+      "queries": 3,
+      "bytes": 24069
+    },
+    "calendar_occurrences_quarter": {
+      "queries": 3,
+      "bytes": 68094
+    },
+    "today": {
+      "queries": 162,
+      "bytes": 7114
+    },
+    "dashboard": {
+      "queries": 83,
+      "bytes": 3898
+    },
+    "reminders": {
+      "queries": 90,
+      "bytes": 42520
+    },
+    "school_assignments": {
+      "queries": 241,
+      "bytes": 44123
+    },
+    "school_exams": {
+      "queries": 41,
+      "bytes": 8357
+    }
+  }
+}

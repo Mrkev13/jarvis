@@ -5,12 +5,12 @@
 # selected checks one by one with a fresh mock for each, and always stops both servers again – also on failure
 # or Ctrl+C. Screenshots land in frontend/scripts/.ui-check/ (gitignored; CI uploads them as an artifact).
 #
-#   scripts/ui-check-run.sh                     # everything: ui, flags, flags-off, changes
+#   scripts/ui-check-run.sh                     # everything: ui, flags, flags-off, changes, a11y
 #   scripts/ui-check-run.sh ui changes          # only the named checks
 #   scripts/ui-check-run.sh --no-build ui       # reuse the existing .next build
 #
 # Checks: ui (ui-check.mjs), flags (module-flags-check.mjs), flags-off (same with wot+finance disabled),
-#         changes (changes-check.mjs).
+#         changes (changes-check.mjs), a11y (a11y-check.mjs, MRK-274: axe-core, focus, dialog, reduced motion).
 # Env:    PLAYWRIGHT_MODULE / PLAYWRIGHT_CHROMIUM are passed through (see the header of ui-check.mjs);
 #         UI_CHECK_PAGES limits the per-page layout pass of ui-check.mjs.
 # Ports 3000 (app) and 8000 (mock API) must be free – the checks use them directly.
@@ -27,12 +27,12 @@ checks=()
 for arg in "$@"; do
   case "$arg" in
     --no-build) build=0 ;;
-    ui|flags|flags-off|changes) checks+=("$arg") ;;
+    ui|flags|flags-off|changes|a11y) checks+=("$arg") ;;
     -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     *) echo "ui-check-run: unknown argument $arg (see --help)" >&2; exit 1 ;;
   esac
 done
-[[ ${#checks[@]} -eq 0 ]] && checks=(ui flags flags-off changes)
+[[ ${#checks[@]} -eq 0 ]] && checks=(ui flags flags-off changes a11y)
 
 APP_PID="" MOCK_PID=""
 stop_pid() {
@@ -87,6 +87,7 @@ for check in "${checks[@]}"; do
     flags) node scripts/module-flags-check.mjs || status=$? ;;
     flags-off) UI_FLAGS_DISABLED=wot,finance node scripts/module-flags-check.mjs || status=$? ;;
     changes) node scripts/changes-check.mjs || status=$? ;;
+    a11y) node scripts/a11y-check.mjs || status=$? ;;
   esac
   [[ $status -ne 0 ]] && failed+=("$check")
 done
