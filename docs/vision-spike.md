@@ -13,8 +13,12 @@ takže výjimka pro endpoint není potřeba – tělo se čte přes `read_body_l
 
 **Implementováno – Vision (3) agent, MRK-209:** snímek naposledy aktivního okna přes WGC (`desktop/src-tauri/src/
 capture.rs`), okno náhledu se zakrytím a souhlasem (`ui/vision.*`, `vision_window.rs`), logika a testy (jen paměť,
-vypálení zakrytí, JPEG do limitu, „bez Odeslat nic neodchází“) v `agent-core/src/vision/`. Funkce je za vypnutým
-přepínačem `LOCAL_GUARD_READY`, dokud nebude Vision 4 (MRK-210). Globální zkratka zatím není (jen menu draka).
+vypálení zakrytí, JPEG do limitu, „bez Odeslat nic neodchází“) v `agent-core/src/vision/`. Globální zkratka zatím
+není (jen menu draka).
+
+**Implementováno – Vision (4) místní ochrana, MRK-210:** `agent-core/src/vision/guard.rs` (zakázaná okna – vestavěný
+a vlastní seznam, vzory nad OCR, fail closed, `guard.rules_version = local-1`), identita okna a `Windows.Media.Ocr`
+v `desktop/src-tauri/src/capture.rs`. Přepínač v agentovi z Vision 3 odpadl – funkci dál zapíná jen Hub.
 
 Cíl z MRK-190: Jarvis vysvětlí viditelný příklad, chybu, kód nebo rozhraní přímo z PC. Uživatel snímek výslovně
 vyvolá, před odesláním ho vidí, může ho zrušit a zakrýt citlivé části. Žádné nepřetržité snímání, automatické

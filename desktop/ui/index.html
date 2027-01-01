@@ -170,6 +170,20 @@
       </form>
     </section>
 
+    <!-- MRK-210: místní ochrana pro „Ukázat Jarvisovi“ -->
+    <section class="card">
+      <h2>Ukázat Jarvisovi</h2>
+      <p class="muted">Snímek okna z rychlého menu draka (zapíná se v Hubu: Jarvis → Nastavení). Před odesláním ho
+        vždycky uvidíš. Jarvis nikdy nefotí správce hesel, bankovnictví, přihlašovací dialogy Windows, svoje okna ani
+        Finance v Hubu. Text ve snímku přečte přímo tohle PC (OCR) a e-maily, telefony, čísla účtů a karet, částky,
+        hesla a klíče sám zakryje. Když to nejde, snímek se neodešle.</p>
+      <form id="vision-form">
+        <label>Další okna, která nefotit – jedno na řádek (část názvu programu nebo titulku okna, aspoň 3 znaky)
+          <textarea id="vision-blocked" rows="3" placeholder="Signal&#10;výplatní páska"></textarea></label>
+        <button type="submit" class="ghost">Uložit seznam</button>
+      </form>
+    </section>
+
     <section class="card">
       <h2>Nastavení</h2>
       <label class="check"><input type="checkbox" id="autostart"> Spouštět s Windows (na pozadí)</label>

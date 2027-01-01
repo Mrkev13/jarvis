@@ -206,8 +206,8 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 
 ### Ukázat Jarvisovi – snímek okna (MRK-209, Vision 3)
 
-- **Zatím vypnuté.** Položka se v rychlém menu draka objeví, až bude hotová místní ochrana citlivého obsahu
-  (Vision 4, MRK-210: `agent_core::vision::LOCAL_GUARD_READY`) **a** v Hubu bude zapnutá „Analýza obrazovky z PC“.
+- **Výchozí vypnuto.** Položka se v rychlém menu draka objeví, až v Hubu zapneš „Analýza obrazovky z PC“
+  (Jarvis → Nastavení). Agent se na to ptá Hubu každých 5 minut.
 - Rychlé menu draka → **Ukázat Jarvisovi…** vyfotí okno, ve kterém jsi naposledy pracoval (nikdy okno Jarvise –
   agent si každou sekundu pamatuje jen identitu posledního cizího okna v popředí, ne obsah ani titulek). Snímek jde
   přes Windows.Graphics.Capture: jen obsah toho okna (ne drak ani okna přes něj), bez kurzoru, bez žlutého rámečku
@@ -220,6 +220,21 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Po odeslání drak přemýšlí, odpověď přijde do **chatu u draka** (nová konverzace „📷 …“ – stejná je v Hubu) a drak
   se zaraduje. Snímek se posílá jen jednou: po chybě (limit, výpadek) je pryč a nový uděláš z menu.
 - Hub snímek neukládá (MRK-207); v konverzaci je jen otázka, „📷 snímek obrazovky (neuložen)“ a text odpovědi.
+
+**Místní ochrana citlivého obsahu (MRK-210, Vision 4)** – běží jen na PC, nic z ní neodchází:
+
+- **Zakázaná okna se nevyfotí vůbec:** správci hesel (KeePass, Bitwarden, 1Password…), bankovnictví (titulek),
+  přihlašovací a UAC dialogy Windows, okna Jarvise a **Finance v Hubu** (titulek „Finance · Standa Hub“). Vlastní
+  seznam (část názvu programu nebo titulku, jedno na řádek) je v okně → **Ukázat Jarvisovi**. Když nejde zjistit,
+  co je to za okno, snímek se pro jistotu neudělá. Proces a titulek se čtou jen pro tohle rozhodnutí.
+- **Místní OCR** (`Windows.Media.Ocr`, bez sítě) přečte text ve snímku a sám zakryje: IBAN a čísla účtů, čísla
+  karet (s kontrolou Luhn), částky s měnou (Kč, CZK, €, $…), e-maily, telefony, celé řádky se slovy heslo / PIN /
+  token / API key / password / secret a dlouhé náhodné řetězce (klíče, tokeny). Zakrytí se vypálí do obrázku ještě
+  před náhledem, takže ho v náhledu **nejde sundat**; náhled řekne, co zakryl („e-mail (2)“).
+- **Fail closed:** když OCR chybí (ve Windows není jazyk s rozpoznáváním textu – Nastavení → Čas a jazyk → Jazyk)
+  nebo selže, náhled řekne proč a **Odeslat je vypnuté** – snímek se neodešle.
+- Hub dostane v hlavičce `guard` verzi pravidel (`local-1`) a počet zakrytí (automatická + ruční).
+- Detekce je heuristika – proto je vedle ní vždy ruční zakrytí a náhled.
 
 ## Napájení
 
