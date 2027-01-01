@@ -24,7 +24,7 @@ fn now_unix() -> u64 {
 }
 
 /// Spojení s Hubem jako hlavní smyčka agenta (adresa z nastavení, token ze Správce pověření).
-fn hub(shared: &Shared) -> Result<HttpHub, ChatError> {
+pub(crate) fn hub(shared: &Shared) -> Result<HttpHub, ChatError> {
     let url = lock(&shared.config).hub_url.clone();
     match load_token() {
         Some(token) if !url.is_empty() => Ok(HttpHub::new(&url, &token)),

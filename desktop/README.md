@@ -204,6 +204,23 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Po uplynutí doby drak jednou nenápadně řekne, že je konec. Ruční ukončení je bez bubliny.
 - Stav drží jen paměť agenta: restart Jarvise soustředění ukončí. Logika je v `agent-core/src/focus.rs` s testy.
 
+### Ukázat Jarvisovi – snímek okna (MRK-209, Vision 3)
+
+- **Zatím vypnuté.** Položka se v rychlém menu draka objeví, až bude hotová místní ochrana citlivého obsahu
+  (Vision 4, MRK-210: `agent_core::vision::LOCAL_GUARD_READY`) **a** v Hubu bude zapnutá „Analýza obrazovky z PC“.
+- Rychlé menu draka → **Ukázat Jarvisovi…** vyfotí okno, ve kterém jsi naposledy pracoval (nikdy okno Jarvise –
+  agent si každou sekundu pamatuje jen identitu posledního cizího okna v popředí, ne obsah ani titulek). Snímek jde
+  přes Windows.Graphics.Capture: jen obsah toho okna (ne drak ani okna přes něj), bez kurzoru, bez žlutého rámečku
+  (Win11; Win10 ho na okamžik ukáže). Chráněný obsah (DRM, okna vyloučená ze snímání) Windows vrátí černě.
+- Okno náhledu: tažením přes obrázek **zakryješ** citlivá místa (Krok zpět odebere poslední), napíšeš otázku nebo
+  zvolíš rychlou (Vysvětli chybu / příklad / Co tu mám udělat). Zakrytí se vypálí do pixelů v agentovi ještě před
+  převodem na JPEG – v odeslaném obrázku žádná vrstva není.
+- **Bez „Odeslat Jarvisovi“ nic neodchází.** Zrušit, Esc i zavření okna snímek zahodí. Snímek je jen v paměti
+  agenta (zmenšený na max. 1568 px), náhled v okně je `blob:` URL, která se po zavření revokuje. Nic na disk.
+- Po odeslání drak přemýšlí, odpověď přijde do **chatu u draka** (nová konverzace „📷 …“ – stejná je v Hubu) a drak
+  se zaraduje. Snímek se posílá jen jednou: po chybě (limit, výpadek) je pryč a nový uděláš z menu.
+- Hub snímek neukládá (MRK-207); v konverzaci je jen otázka, „📷 snímek obrazovky (neuložen)“ a text odpovědi.
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).

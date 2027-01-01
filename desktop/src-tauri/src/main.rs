@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod capture;
 mod chat_window;
 mod dragon_menu;
 mod perf_monitor;
@@ -13,6 +14,7 @@ mod roaming;
 mod system;
 mod timer_window;
 mod tray;
+mod vision_window;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -446,6 +448,8 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app);
         timer_window::tick(&shared, &app);
+        // MRK-209: které okno ukázat Jarvisovi (naposledy aktivní mimo Jarvise)
+        vision_window::track_foreground(&app);
         if Instant::now() >= next_dragon {
             next_dragon = Instant::now() + DRAGON_EVERY;
             dragon_tick(&shared, &app, shared.mascot_shown());
@@ -1240,6 +1244,7 @@ fn main() {
             Some(vec!["--hidden"]),
         ))
         .manage(shared.clone())
+        .manage(vision_window::VisionShared::default())
         .invoke_handler(tauri::generate_handler![
             get_state,
             pair,
@@ -1280,7 +1285,11 @@ fn main() {
             dragon_menu,
             perf_monitor::mascot_perf,
             perf_monitor::perf_report,
-            perf_monitor::perf_reset
+            perf_monitor::perf_reset,
+            vision_window::vision_current,
+            vision_window::vision_preview,
+            vision_window::vision_cancel,
+            vision_window::vision_send
         ])
         .setup(move |app| {
             tray::build_tray(app.handle())?;
@@ -1332,9 +1341,20 @@ fn main() {
             thread::Builder::new()
                 .name("perf".into())
                 .spawn(move || perf_monitor::perf_loop(s6))?;
+            let (s7, handle) = (shared.clone(), app.handle().clone());
+            thread::Builder::new()
+                .name("vision".into())
+                .spawn(move || vision_window::settings_loop(s7, handle))?;
             Ok(())
         })
         .on_window_event(|window, event| {
+            // MRK-209: zavření náhledu „Ukázat Jarvisovi“ = Zrušit; okno se opravdu zavře a snímek zahodí
+            if window.label() == vision_window::VISION {
+                if let WindowEvent::CloseRequested { .. } = event {
+                    vision_window::closed(window.app_handle());
+                }
+                return;
+            }
             // zavření okna jen skryje – agent běží dál v oznamovací oblasti
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
