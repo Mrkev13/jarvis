@@ -192,6 +192,26 @@ be read (errors never move), to decorate static content, or anywhere it delays n
 - Progress bars have labels; icons are `aria-hidden`; counts in icon buttons are in `aria-label`.
 - Verify with `node frontend/scripts/ui-check.mjs` (see script header) at 1920/1366/820/390 px, light & dark OS
   theme and reduced motion.
+- Form fields (`fieldClass`) also show the ring on `:focus-within`. In Chromium, keyboard focus on the native
+  calendar icon of a date or time field does not trigger `:focus` on the field itself, so without this the
+  focus would be invisible (MRK-274).
+
+### Automatic accessibility check (MRK-274)
+
+`scripts/ui-check-run.sh a11y` runs `frontend/scripts/a11y-check.mjs` against the mock API, and CI runs it in the
+UI checks job. It covers the critical pages Dnes, Úkoly, Škola and Nastavení at 1366 and 390 px:
+
+- **axe-core** (devDependency, pinned version) with WCAG 2.0/2.1 A + AA: contrast, names of inputs and buttons,
+  roles, ARIA. `serious` and `critical` findings fail the check. `minor` and `moderate` go to the report only.
+- **Keyboard**: the first 12 Tab stops must have a visible focus. That means an outline that is actually drawn, or a
+  non-transparent box-shadow ring; Tailwind's transparent default layers do not count. The focused element must
+  also be in view.
+- **Dialog** (Rychlé přidání): opens from the keyboard, focus inside, Tab does not escape, has a name, Escape closes,
+  focus returns to the trigger.
+- **Reduced motion**: no infinite animation is running.
+
+Report: `frontend/scripts/.ui-check/a11y-report.json`, uploaded with the `ui-check-screenshots` artifact. Never
+silence a finding by skipping the page or the rule. Fix it, or document the exception here with a reason.
 
 ## 8. Language
 
@@ -374,6 +394,13 @@ when non-empty, the group with the best hit first, so Enter opens the best resul
 input (`role=combobox`, `aria-activedescendant`); ↑/↓ move through all rows (wrapping), Enter opens, Esc or
 the backdrop closes and focus returns to where it was; Tab stays inside the dialog. The status line
 (`role=status`) announces "Hledám…", the result count, "Nic nenalezeno." or an error.
+
+**App shortcuts (MRK-271)** – `lib/shortcuts.ts`, handled by the same single listener in `SearchProvider`:
+`/` opens search, `?` opens the shortcut overview (also reachable without a keyboard via "Klávesové zkratky" in
+the palette footer), `g` then a letter (within 1.5 s) navigates – `g h` Řídicí centrum, `g d` Dnes, `g t` Úkoly,
+`g i` Inbox, `g r` Připomínky, `g a` AI, `g n` Nastavení; only pages that exist and whose module is on. Plain keys
+only (never Ctrl/Cmd/Alt – no browser conflicts); ignored while typing (inputs, textarea, select,
+contenteditable, combobox/slider), during IME composition and while any modal dialog is open.
 
 **States** – empty query: "Nedávno otevřené" (last 5 destinations in localStorage – destinations, never
 queries) + all pages; searching: pulse in the input, pages still visible; error: retry, pages still work;

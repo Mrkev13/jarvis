@@ -120,13 +120,18 @@ def history(db, now: datetime | None = None, days: int = HISTORY_DAYS) -> dict:
 def record_receipt(db, delivery_id: int, kind: str, now: datetime | None = None) -> str:
     """Potvrzení ze zařízení. Vrací „recorded“, „duplicate“, „unknown“ nebo „invalid“. Necommituje.
 
-    Jen pro doručení předané push službě (sent) a nedávné; každá fáze nejvýš jednou. Klik bez dřívějšího
+    `delivery_id` dostane zařízení jen ve zprávě z pokusu o odeslání, takže platí pro každé doručení s aspoň jedním
+    pokusem – i ve stavu `sending`: push služba může zprávu předat telefonu dřív, než `provider.send` vrátí odpověď,
+    a potvrzení by se jinak ztratilo (review MRK-248). Stejně tak po pokusu, který skončil chybou (timeout), ač zpráva
+    dorazila. Okno RECEIPT_WINDOW se počítá od posledního pokusu; každá fáze nejvýš jednou. Klik bez dřívějšího
     `shown` (prohlížeč push událost nenahlásil) zapíše i `shown` – zpráva na zařízení evidentně byla."""
     if kind not in RECEIPT_KINDS:
         return "invalid"
     now = now or utc_now()
     d = db.get(Delivery, delivery_id) if isinstance(delivery_id, int) and delivery_id > 0 else None
-    if d is None or d.status != "sent" or d.sent_at is None or now - d.sent_at > RECEIPT_WINDOW:
+    attempted_at = (d.last_attempt_at or d.sent_at) if d is not None else None
+    if (d is None or d.status == "skipped" or not d.attempts or attempted_at is None
+            or now - attempted_at > RECEIPT_WINDOW):
         return "unknown"
     have = {k for (k,) in db.query(DeliveryEvent.kind).filter(DeliveryEvent.delivery_id == d.id,
                                                                 DeliveryEvent.kind.in_(RECEIPT_KINDS))}

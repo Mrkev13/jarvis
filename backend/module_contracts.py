@@ -355,6 +355,37 @@ class TimelineSource:
     free_blocks: Callable[[TimelineRequest, int], Any] | None = None
 
 
+# ---------- mapa vytíženosti (load_map_service, MRK-264) ----------
+
+@dataclass(frozen=True)
+class WorkloadRequest:
+    db: Any
+    start: date  # první pražský den (včetně)
+    end: date    # konec (bez něj)
+
+
+@dataclass(frozen=True)
+class WorkloadItem:
+    """Otevřený termín v rozsahu mapy (jen datum). `estimate_minutes` = odhad zbývající práce, pokud ho zdroj vede;
+    `estimable` False = zdroj odhad nevede vůbec (chybějící odhad se pak nehlásí). Odhad není obsazený čas."""
+    id: str
+    kind: str        # task | assignment | exam …
+    title: str
+    date: str        # pražské datum termínu (ISO)
+    href: str | None = None
+    estimate_minutes: int | None = None
+    estimable: bool = True
+
+
+@dataclass(frozen=True)
+class WorkloadSource:
+    """Termíny modulu pro mapu vytíženosti: `build(req)` → otevřené WorkloadItem s termínem v [start, end),
+    jeden dotaz na celý rozsah. Obsazenost a volno bere mapa z denní osy (TimelineSource)."""
+    name: str
+    order: int
+    build: Callable[[WorkloadRequest], list[WorkloadItem]]
+
+
 # ---------- Denní přehled (briefing_snapshot, MRK-232) ----------
 
 BRIEFING_SECTIONS = ("today", "overdue", "soon")
@@ -455,6 +486,53 @@ class Connector:
     retry: Callable[[Any, datetime], int] | None = None
 
 
+# ---------- Souhrn přípravy na zkoušku (MRK-266) ----------
+
+@dataclass(frozen=True)
+class StudyProgressRequest:
+    """Dotaz souhrnu přípravy: předmět zkoušky (None = bez předmětu → zdroje nic nevrátí), témata z plánu
+    přípravy (pro párování) a pražský dnešek."""
+    db: Any
+    subject_id: int | None
+    topics: tuple[str, ...]
+    today: date
+
+
+@dataclass(frozen=True)
+class StudyProgressTopic:
+    topic: str            # název tématu tak, jak ho má zdroj (párování: casefold + strip)
+    text: str             # hotový český popis, např. „8 kartiček, 3 k opakování“
+    weak: bool = False    # zdroj ho vyhodnotil jako slabé (nic víc – žádná pravděpodobnost úspěchu)
+
+
+@dataclass(frozen=True)
+class StudyProgressMetric:
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class StudyProgressPart:
+    """Výsledek jednoho zdroje. `metrics` = souhrnná čísla, `topics` = po tématech, `untopiced` = položky bez
+    tématu (popis), `history` = starší výsledky (např. pokusy testů – nic se nepřepisuje)."""
+    key: str
+    label: str
+    href: str
+    metrics: tuple[StudyProgressMetric, ...]
+    topics: tuple[StudyProgressTopic, ...] = ()
+    untopiced: str | None = None
+    history: tuple[StudyProgressMetric, ...] = ()
+
+
+@dataclass(frozen=True)
+class StudyProgressSource:
+    """Read-only příspěvek modulu do souhrnu přípravy na zkoušku. `build(req)` → StudyProgressPart, nebo None,
+    když modul k předmětu nic nemá. Bez zápisů a bez AI."""
+    name: str
+    order: int
+    build: Callable[[StudyProgressRequest], StudyProgressPart | None]
+
+
 # ---------- souhrn příspěvků modulu ----------
 
 
@@ -473,8 +551,10 @@ class ModuleIntegrations:
     changes: tuple[ChangeSource, ...] = ()
     exports: tuple[ExportDataset, ...] = ()  # MRK-241: export osobních dat
     timeline: tuple[TimelineSource, ...] = ()
+    workload: tuple[WorkloadSource, ...] = ()  # MRK-264: termíny a odhady pro mapu vytíženosti
     briefing: tuple[BriefingSource, ...] = ()  # MRK-232: Denní přehled
     connectors: tuple[Connector, ...] = ()  # MRK-247: stav a čerstvost externích integrací
+    study_progress: tuple[StudyProgressSource, ...] = ()  # MRK-266: souhrn přípravy na zkoušku
     # REST modulu (fastapi.APIRouter). main.py připojí routery VŠECH modulů; vypnutý modul hlídá
     # main.require_module_available (404 podle `api_prefixes`) a auth platí stejně jako pro ostatní cesty.
     routers: tuple[Any, ...] = ()
@@ -499,7 +579,9 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "changes": None,
     "exports": None,
     "timeline": "today",
+    "workload": "today",
     "briefing": "today",
     "connectors": None,
+    "study_progress": None,
     "routers": None,
 }

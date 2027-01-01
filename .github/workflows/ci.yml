@@ -55,7 +55,17 @@ jobs:
       - name: Check app code
         run: python -m pyflakes backend/*.py backend/scripts/*.py backend/modules/*.py backend/modules/*/*.py
       - name: Run tests without network access
+        # MRK-275: test_perf_budget.py also writes the query/size/time report of the read endpoints
+        env:
+          PERF_REPORT_DIR: perf-report
         run: python -m pytest backend/tests --disable-socket --allow-unix-socket -x -q
+      - name: Upload performance report (MRK-275)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: perf-report/
+          if-no-files-found: warn
 
   migrations:
     name: PostgreSQL migration round-trip
@@ -123,6 +133,17 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build
+      # MRK-275: gzip size of the client JS (total + first load of key pages) against scripts/bundle-baseline.json
+      - name: Bundle size against the baseline
+        run: node scripts/bundle-size.mjs
+      - name: Upload bundle report (MRK-275)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-report
+          path: frontend/scripts/.ui-check/bundle-report.json
+          include-hidden-files: true  # .ui-check is a dot directory
+          if-no-files-found: warn
 
   # MRK-95: browser UI checks (mock API from fixtures, never Groq, no network beyond localhost).
   # Screenshots (desktop + 390 px) are uploaded as the "ui-check-screenshots" artifact for the PR review.
