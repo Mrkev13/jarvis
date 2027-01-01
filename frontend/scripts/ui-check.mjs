@@ -1233,6 +1233,52 @@ for (const [scheme, motion] of [["dark", "reduce"], ["light", "no-preference"]])
   await ctx.close();
 }
 
+// 16b) MRK-271 – klávesové zkratky: ? přehled, Esc zavře, g+t navigace, / hledání, psaní v poli zkratky blokuje,
+// přehled dostupný i bez klávesnice (tlačítko v paletě)
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/", { width, height: width > 500 ? 900 : 844 });
+  await page.waitForTimeout(400);
+  if (width > 500) {
+    await page.keyboard.press("?");
+    const help = page.getByTestId("shortcuts-dialog");
+    check(`zkratky ${label}: ? otevře přehled`, await eventually(() => help.isVisible(), 3000));
+    check(`zkratky ${label}: přehled má navigaci na Úkoly`, (await help.innerText()).includes("Přejít: Úkoly"));
+    check(`zkratky ${label}: fokus v přehledu`, await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))));
+    await help.screenshot({ path: `${OUT}shortcuts-desktop.png` });
+    await page.keyboard.press("Escape");
+    check(`zkratky ${label}: Esc zavře`, await eventually(async () => (await help.count()) === 0, 2000));
+    await page.keyboard.press("g");
+    await page.keyboard.press("t");
+    check(`zkratky ${label}: g t → Úkoly`, await eventually(() => new URL(page.url()).pathname === "/tasks", 5000), page.url());
+    await page.keyboard.press("/");
+    const palette = page.getByRole("dialog", { name: "Hledat v Standa Hubu" });
+    check(`zkratky ${label}: / otevře hledání s fokusem`, await eventually(async () => (await palette.count()) === 1
+      && await page.evaluate(() => document.activeElement?.getAttribute("role") === "combobox"), 3000));
+    await page.keyboard.type("g t");
+    check(`zkratky ${label}: psaní v hledání nenaviguje`, new URL(page.url()).pathname === "/tasks" && (await palette.count()) === 1);
+    await page.keyboard.press("Escape");
+    await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("g");
+    await page.keyboard.press("h");
+    check(`zkratky ${label}: g h → Řídicí centrum`, await eventually(() => new URL(page.url()).pathname === "/", 5000), page.url());
+  }
+  // bez klávesnice: tlačítko hledání → „Klávesové zkratky“
+  await page.getByRole("button", { name: /^Hledat/ }).first().click();
+  const btn = page.getByTestId("palette-shortcuts");
+  check(`zkratky ${label}: odkaz v paletě`, await eventually(() => btn.isVisible(), 3000));
+  await btn.click();
+  const help2 = page.getByTestId("shortcuts-dialog");
+  check(`zkratky ${label}: přehled bez klávesnice`, await eventually(() => help2.isVisible(), 3000)
+    && (await page.getByRole("dialog", { name: "Hledat v Standa Hubu" }).count()) === 0);
+  check(`zkratky ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width < 500) await page.screenshot({ path: `${OUT}shortcuts-mobile.png` });
+  await help2.getByRole("button", { name: "Zavřít" }).click();
+  check(`zkratky ${label}: Zavřít zavře`, await eventually(async () => (await help2.count()) === 0, 2000));
+  check(`zkratky ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // 17) Roadmap 4E – Rychlé přidání (Ctrl+Shift+K / „+"), mock /quick-add/parse = odpovědi skutečného parseru.
 const quickAddLog = async () => (await fetch("http://127.0.0.1:8000/__mock/quick-add")).json();
 const qaDialog = (page) => page.getByRole("dialog", { name: "Rychlé přidání" });
