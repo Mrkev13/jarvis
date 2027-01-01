@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from export_datasets import by_dates, pick
 from module_contracts import ExportDataset, ExportRequest
-from modules.fitness.models import RehabEntry, RehabSession, WorkoutSession, WorkoutSet
+from modules.fitness.models import FootballEntry, RehabEntry, RehabSession, WorkoutSession, WorkoutSet
 
 WORKOUT_COLUMNS = ("id", "performed_on", "title", "notes", "duration_minutes", "source", "created_at",
                    "updated_at")
@@ -44,6 +44,14 @@ def rehab_entry_rows(req: ExportRequest):
     for e, day in q.yield_per(500):
         yield {**pick(e, own), "performed_on": day}
 
+FOOTBALL_COLUMNS = ("id", "kind", "played_on", "attended", "position", "minutes", "opponent", "notes", "workout_id",
+                    "rehab_session_id", "created_at", "updated_at", "archived_at")  # MRK-251
+
+
+def football_rows(req: ExportRequest):
+    q = by_dates(req.db.query(FootballEntry), FootballEntry.played_on, req)
+    return (pick(r, FOOTBALL_COLUMNS) for r in q.order_by(FootballEntry.played_on, FootballEntry.id).all())
+
 
 EXPORTS = (
     ExportDataset("workouts", "Tréninky", WORKOUT_COLUMNS, workout_rows, period_field="performed_on"),
@@ -52,4 +60,5 @@ EXPORTS = (
                   period_field="performed_on"),
     ExportDataset("rehab_entries", "Cviky rehabilitace", REHAB_ENTRY_COLUMNS, rehab_entry_rows,
                   period_field="performed_on"),
+    ExportDataset("football", "Fotbal – zápasy a tréninky", FOOTBALL_COLUMNS, football_rows, period_field="played_on"),
 )

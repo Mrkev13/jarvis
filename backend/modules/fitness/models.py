@@ -113,3 +113,24 @@ class RehabEntry(Base):
     pain_after=Column(Float)
     notes=Column(Text)
     session=relationship('RehabSession',back_populates='entries')
+
+
+class FootballEntry(Base):
+    """MRK-251: fotbalový zápas nebo trénink – jen evidence (účast, minuty, pozice), žádné zdravotní hodnocení."""
+    __tablename__ = 'fitness_football_entries'
+    __table_args__ = (CheckConstraint("kind IN ('match', 'training')",name='ck_fitness_football_kind'),
+                     CheckConstraint('minutes IS NULL OR (minutes >= 0 AND minutes <= 300)',name='ck_fitness_football_minutes'),
+                     CheckConstraint('attended OR minutes IS NULL OR minutes = 0',name='ck_fitness_football_absent_minutes'))
+    id=Column(Integer,primary_key=True)
+    kind=Column(String(20),nullable=False)
+    played_on=Column(Date,nullable=False,index=True)
+    attended=Column(Boolean,nullable=False,default=True)
+    position=Column(String(40))
+    minutes=Column(Integer)
+    opponent=Column(String(120))
+    notes=Column(Text)
+    workout_id=Column(Integer,ForeignKey('fitness_workouts.id',ondelete='RESTRICT'),index=True)
+    rehab_session_id=Column(Integer,ForeignKey('fitness_rehab_sessions.id',ondelete='RESTRICT'),index=True)
+    created_at=Column(DateTime,nullable=False,default=utc_now)
+    updated_at=Column(DateTime,nullable=False,default=utc_now)
+    archived_at=Column(DateTime)

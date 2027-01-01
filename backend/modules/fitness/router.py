@@ -100,3 +100,29 @@ def progress():
 @router.get('/exercises/{identity}/progress')
 def exercise_progress(identity:int):
     return _run(lambda db:service.exercise_progress(db,identity))
+
+
+# MRK-251: fotbalová evidence
+from modules.fitness import football  # noqa: E402
+
+
+@router.get('/football')
+def football_entries(season:int|None=None,include_archived:bool=False):
+    if season is not None and not 2000<=season<=2100:
+        raise HTTPException(422,'Neplatná sezóna.')
+    return _run(lambda db:football.list_entries(db,season=season,include_archived=include_archived))
+
+
+@router.post('/football')
+def create_football(body:schemas.FootballCreate):
+    return _run(lambda db:football.entry_dict(football.create_entry(db,body)))
+
+
+@router.get('/football/{identity}')
+def football_entry(identity:int):
+    return _run(lambda db:football.entry_dict(football.get_entry(db,identity)))
+
+
+@router.patch('/football/{identity}')
+def update_football(identity:int,body:schemas.FootballPatch):
+    return _run(lambda db:football.entry_dict(football.update_entry(db,identity,body)))

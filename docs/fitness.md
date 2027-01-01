@@ -52,3 +52,18 @@ After production build/start (`npm run start -- --hostname 127.0.0.1 --port 3033
 [Desktop screenshot](images/fitness/desktop.png) · [Mobile screenshot](images/fitness/mobile.png)
 
 Post-MRK-42 integration verification against main `9de1cde`: backend 1028 passed / 9 skipped / 412 subtests; focused Fitness/framework/provider/Moodle/migration coverage 227 passed / 1 skipped / 37 subtests. Frontend 367 passed, typecheck/build/pyflakes passed; both `/fitness` and `/school/materials` build. Lint has three existing Calendar warnings. The preservation regression in `backend/tests/test_fitness_migration.py` passed on SQLite and disposable PostgreSQL: it seeds School data at `0021_study_materials` and proves subject/course mapping, extracted text, checksum and source-missing state stay identical through Fitness upgrade, downgrade and re-upgrade, while only Fitness tables disappear. Schema parity and single head `0022_fitness` passed. Browser checks passed at 1366/390 px. Independent review found no blockers. No real Windows/mobile device or user DB acceptance was performed. Groq requests: 0.
+
+## Fotbal – zápasy a tréninky (MRK-251)
+
+Záložka **Fotbal** na `/fitness` (deep link `?football=<id>`). Evidence návratu ke sportu – **bez zdravotních
+doporučení**: Hub nic nehodnotí ani nepředpovídá, jen sčítá zapsané záznamy.
+
+- Tabulka `fitness_football_entries` (migrace `0055_fitness_football`): druh (`match` / `training`), datum (dnes nebo
+  v minulosti), účast, pozice, minuty (0–300; bez účasti vždy prázdné), soupeř (jen zápas), poznámka, volitelný odkaz
+  na existující trénink (`workout_id`) nebo rehabilitaci (`rehab_session_id`), `archived_at`.
+- API: `GET /fitness/football?season=<rok začátku>&include_archived=`, `POST /fitness/football`,
+  `GET|PATCH /fitness/football/{id}` (`archived: true/false`); mazání není.
+- Sezóna = 1. 7. – 30. 6. (`2026/27`). Statistiky počítá `modules/fitness/football.py` z nearchivovaných záznamů:
+  zápasy odehrané / celkem, minuty celkem a průměr na odehraný zápas, účast na trénincích (počet a %), minuty podle pozice.
+- Audit: události `fitness.football.created|updated|archived|restored` + Aktivita ve stejné transakci.
+- Hledání (`fitness_football`), export (`football`) a AI kontext (jen jeden řádek počtů sezóny).

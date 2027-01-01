@@ -100,3 +100,35 @@ class RehabSessionCreate(WriteModel):
 class RehabSessionPatch(WriteModel):
     performed_on: date | None = None
     notes: Note | None = None
+
+
+# MRK-251: fotbalová evidence – jen fakta (účast, minuty, pozice), žádné zdravotní hodnocení.
+FootballKind = Literal['match', 'training']
+Minutes = Annotated[StrictInt, Field(ge=0, le=300)]
+Position = Annotated[str, Field(max_length=40)]
+Opponent = Annotated[str, Field(max_length=120)]
+
+
+class FootballCreate(WriteModel):
+    kind: FootballKind
+    played_on: date
+    attended: StrictBool = True
+    position: Position | None = None
+    minutes: Minutes | None = None
+    opponent: Opponent | None = None
+    notes: Note | None = None
+    workout_id: Id | None = None
+    rehab_session_id: Id | None = None
+
+
+class FootballPatch(WriteModel):
+    kind: FootballKind | None = None
+    played_on: date | None = None
+    attended: StrictBool | None = None
+    position: Position | None = None
+    minutes: Minutes | None = None
+    opponent: Opponent | None = None
+    notes: Note | None = None
+    workout_id: Id | None = None
+    rehab_session_id: Id | None = None
+    archived: StrictBool | None = None
