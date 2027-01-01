@@ -9,6 +9,7 @@ import { CalendarList } from './CalendarList';
 import { DayTimelineCard } from './DayTimelineCard';
 import { GoogleWriteCard } from './GoogleWriteCard';
 import { FreeBlocksCard } from './FreeBlocksCard';
+import { LoadMapCard } from './LoadMapCard';
 import { WeekView } from './WeekView';
 import { anySourceConfigured, connectedSources, groupEvents, syncNotice, type CalendarPayload, type SyncResult } from './lib';
 
@@ -53,6 +54,7 @@ export default function CalendarPage() {
       <WeekView today={data.today} refresh={weekRefresh} />
       <DayTimelineCard today={data.today} />
       <FreeBlocksCard today={data.today} />
+      <LoadMapCard today={data.today} />
       <Card><CardHeader title="Nadcházející" /><CalendarList events={groups.upcoming} sources={sources} empty="Žádné nadcházející události." /></Card>
       {groups.past.length ? <Card><CardHeader title="Nedávné události" /><CalendarList events={groups.past} sources={sources} empty="" /></Card> : null}
       {selectedEvent ? <Card><CardHeader title="Vybraná událost" /><CalendarList events={[selectedEvent]} sources={sources} empty="" /></Card> : null}

@@ -110,6 +110,53 @@ class TasksServiceTestCase(unittest.TestCase):
             with self.assertRaises(service.TaskError):
                 service.bulk_action(self.db, *bad)
 
+    def test_urgency_sort_groups_boundaries_and_stable_ties(self):
+        """MRK-263: po termínu → brzy končí (do SOON_DAYS včetně) → vysoká priorita → s termínem → bez termínu;
+        při shodě termín, priorita, id. Odhad se do pořadí nepočítá; hotové/archivované nemají doporučení."""
+        d = lambda n: (TODAY + timedelta(days=n)).isoformat()  # noqa: E731
+        late = self._task("Po termínu", due_on=d(-1))
+        later_overdue = self._task("Dávno po termínu", due_on=d(-5))
+        today_t = self._task("Dnes", due_on=d(0))
+        edge = self._task("Hranice soon", due_on=d(service.SOON_DAYS))
+        beyond = self._task("Za hranicí", due_on=d(service.SOON_DAYS + 1))
+        high = self._task("Vysoká bez termínu", priority="high", estimate_minutes=5)
+        high_far = self._task("Vysoká daleko", priority="high", due_on=d(30))
+        tie_a = self._task("Bez termínu A", estimate_minutes=600)
+        tie_b = self._task("Bez termínu B")
+        low = self._task("Nízká bez termínu", priority="low")
+        done = self._task("Hotový po termínu", due_on=d(-3))
+        service.complete_task(self.db, done.id)
+        self.db.commit()
+
+        def order(view):
+            body = service.list_tasks(self.db, view, today=TODAY, sort="urgency")
+            return body, [t["title"] for t in body["tasks"]]
+
+        body, today_order = order("today")
+        self.assertEqual(body["sort"], "urgency")
+        self.assertEqual(today_order, ["Dávno po termínu", "Po termínu", "Dnes", "Vysoká bez termínu",
+                                       "Bez termínu A", "Bez termínu B", "Nízká bez termínu"])
+        by_title = {t["title"]: t for t in body["tasks"]}
+        self.assertEqual(by_title["Po termínu"]["urgency"]["key"], "overdue")
+        self.assertEqual(by_title["Dnes"]["urgency"]["key"], "soon")
+        self.assertEqual(by_title["Vysoká bez termínu"]["urgency"]["label"], "vysoká priorita")
+        self.assertEqual(by_title["Bez termínu A"]["urgency"]["key"], "undated", "odhad 600 min pořadí nemění")
+        _, upcoming = order("upcoming")
+        self.assertEqual(upcoming, ["Hranice soon", "Vysoká daleko", "Za hranicí"])
+        upcoming_body = service.list_tasks(self.db, "upcoming", today=TODAY, sort="urgency")["tasks"]
+        self.assertEqual([t["urgency"]["key"] for t in upcoming_body], ["soon", "high", "dated"])
+        done_body = service.list_tasks(self.db, "done", today=TODAY, sort="urgency")
+        self.assertEqual((done_body["sort"], done_body["tasks"][0]["urgency"]), ("due", None),
+                         "dokončené mimo aktivní doporučení")
+        # stabilita: opakované volání = stejné pořadí; výchozí řazení se nezměnilo
+        self.assertEqual(order("today")[1], today_order)
+        default = [t["title"] for t in service.list_tasks(self.db, "today", today=TODAY)["tasks"]]
+        self.assertEqual(default[:3], ["Dávno po termínu", "Po termínu", "Dnes"])
+        with self.assertRaises(service.TaskError):
+            service.list_tasks(self.db, "today", today=TODAY, sort="score")
+        self.assertTrue({late.id, later_overdue.id, today_t.id, edge.id, beyond.id, high.id, high_far.id,
+                         tie_a.id, tie_b.id, low.id})
+
     def test_create_validation_and_audit(self):
         t = self._task(due_on="2027-01-12", priority="high", estimate_minutes=30, note=" poznámka ")
         self.assertEqual((t.status, t.priority, t.due_on, t.note), ("open", "high", date(2027, 1, 12), "poznámka"))
@@ -413,6 +460,8 @@ class TasksApiTestCase(unittest.TestCase):
         bulk = self.client.post("/tasks/bulk", json={"action": "complete", "items": [{"id": 999}]})  # MRK-268
         self.assertEqual((bulk.status_code, bulk.json()["counts"]["failed"]), (200, 1))
         self.assertEqual(self.client.post("/tasks/bulk", json={"action": "x", "items": [{"id": 1}]}).status_code, 422)
+        self.assertEqual(self.client.get("/tasks?sort=urgency").json()["sort"], "urgency")  # MRK-263
+        self.assertEqual(self.client.get("/tasks?sort=nope").status_code, 422)
         self.assertEqual(self.client.post("/tasks/999/archive").status_code, 404)
         self.assertEqual(self.client.get("/tasks/goals").status_code, 200)
 

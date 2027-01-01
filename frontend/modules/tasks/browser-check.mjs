@@ -168,6 +168,38 @@ const isoIn = (days) => {
   await ctx.close();
 }
 
+// 3d) MRK-263: řazení podle naléhavosti s vysvětlením (stejné na PC i mobilu)
+for (const width of [1366, 390]) {
+  await post("/tasks", { title: `Vysoká bez termínu ${width}`, priority: "high" });
+  await post("/tasks", { title: `Obyčejný bez termínu ${width}` });
+  const { ctx, page, errors } = await open("/tasks", width);
+  await page.getByTestId("tasks-sort").selectOption("urgency");
+  await page.getByTestId("task-urgency").first().waitFor({ timeout: 5000 });
+  const titles = await page.getByTestId("task-title").allInnerTexts();
+  const labels = await page.getByTestId("task-urgency").allInnerTexts();
+  const apiOrder = (await api("/tasks?view=today&sort=urgency")).tasks.map((t) => t.title);
+  check(`naléhavost (${width}): pořadí = backend`, titles.join("|") === apiOrder.join("|"), titles.join("|"));
+  check(`naléhavost (${width}): po termínu první, bez termínu poslední`,
+    labels[0] === "po termínu" && labels[labels.length - 1] === "bez termínu", labels.join("|"));
+  check(`naléhavost (${width}): vysoká priorita před obyčejným`,
+    titles.indexOf(`Vysoká bez termínu ${width}`) < titles.indexOf(`Obyčejný bez termínu ${width}`));
+  await page.getByRole("tab", { name: /Hotovo/ }).click();
+  check(`naléhavost (${width}): Hotovo bez přepínače řazení`, (await page.getByTestId("tasks-sort").count()) === 0);
+  if (width === 390) {
+    await page.getByRole("tab", { name: /Dnes/ }).click();
+    await page.getByTestId("task-urgency").first().waitFor({ timeout: 5000 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check("naléhavost (390): bez vodorovného přetečení", overflow <= 1, String(overflow));
+    await page.screenshot({ path: OUT + "tasks-urgency-mobile.png", fullPage: true });
+  } else {
+    await page.getByRole("tab", { name: /Dnes/ }).click();
+    await page.getByTestId("task-urgency").first().waitFor({ timeout: 5000 });
+    await page.screenshot({ path: OUT + "tasks-urgency-desktop.png", fullPage: true });
+  }
+  check(`naléhavost (${width}): bez chyb JS`, errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
 // 4) mobil 390 px: bez vodorovného přetečení (i s vybraným úkolem a lištou hromadných akcí)
 {
   const { ctx, page, errors } = await open("/tasks", 390);

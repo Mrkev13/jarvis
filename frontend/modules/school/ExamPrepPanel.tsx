@@ -17,6 +17,7 @@ import {
   type PrepDraft,
   type PrepView,
 } from "./examPrepLib";
+import { ExamSummaryCard } from "./ExamSummaryCard";
 
 /**
  * MRK-172: příprava na zkoušku. Nastavení (hodiny, max. denně, blok, témata, čas připomínky) → backend navrhne
@@ -224,6 +225,9 @@ export function ExamPrepPanel({ examId, onStatus }: { examId: number; onStatus?:
           </ul>
         </div>
       ) : null}
+
+      {/* MRK-266: plán + kartičky + testy předmětu po tématech (jen čtení) */}
+      <ExamSummaryCard examId={examId} version={`${view.status.done}/${view.status.total}/${view.settings?.topics.join("|") ?? ""}`} />
 
       {view.settings && view.exam.open ? (
         <Button

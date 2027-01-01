@@ -37,3 +37,27 @@ Deterministic, no AI writes. Jarvis may only explain the plan; every change is a
 `POST /school/exam-prep/{exam_id}/apply` · `POST /school/exam-prep/blocks/{id}/complete|reopen`.
 Errors: `{detail: {code, message}}` – `invalid`, `not_found`, `closed`, `no_date`, `no_prep`, `stale`, `empty`,
 `already_done`, `not_done`.
+
+## Exam prep summary (MRK-266)
+
+`GET /school/exam-prep/{exam_id}/summary` – read only, no migration, nothing goes to AI. Shown in the exam card
+under the prep panel (section „Souhrn přípravy“).
+
+- **Plan** (from this module): blocks done / total, hours done / needed / remaining, days left. Same numbers as
+  the prep status (`exam_prep.view`).
+- **Other modules** contribute through `ModuleIntegrations.study_progress` (`StudyProgressSource` →
+  `StudyProgressPart`): Kartičky (`modules/flashcards/integrations.py` – active cards of active decks of the exam's
+  subject: total, due today, new, reviews in the last 7 days; topic = card topic, else deck topic) and Testy
+  (`modules/quizzes/integrations.py` – material = active questions of the subject in the bank, a topic without any
+  answer yet is „dosud neprocvičeno“, not „bez otázek“; results from finished attempts with questions of the
+  subject; subject of an item
+  = subject of its question, attempt subject for a deleted question; topics and „weak“ from `weak_topics`, the same
+  rule as /quizzes; older attempts are listed, never recalculated). A disabled module is missing, a failing source is
+  listed as unavailable (the rest still loads).
+- **Topics** are matched ignoring case and extra spaces. Plan topics come first in plan order; a plan topic with no
+  cards and no questions is flagged „Bez kartiček a otázek“; a topic only a source has is „Mimo témata plánu“
+  (only when the plan has topics). No knowledge model, no chance-of-passing estimate.
+- The composition lives in `modules/school/exam_summary.py` (`build_summary(db, access, exam_id)`); the route is in
+  the core `overview_router.py`, because module packages must not import the registry. The path is under
+  `/school`, so a disabled Škola returns 404 like the rest of its REST.
+

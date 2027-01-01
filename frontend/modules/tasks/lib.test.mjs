@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import {
   BULK_MAX, bulkActionsFor, bulkBody, bulkSummary, emptyTaskForm, emptyText, estimateLabel, pruneSelected, selectableView,
-  targetTaskId, taskBody, taskForm, taskMeta, toggleAll, toggleSelected,
+  sortableView, targetTaskId, taskBody, taskForm, taskMeta, tasksUrl, toggleAll, toggleSelected, urgencyBadge,
 } from "./lib.ts";
 import { TASKS_UI } from "./manifest.ts";
 import { MODULES, MODULE_UI } from "../../lib/modules.ts";
@@ -86,4 +86,17 @@ test("hromadné akce (MRK-268): výběr, tělo s verzemi, souhrn s chybami po ú
   assert.deepEqual(s.failures, ["Zavolat: Úkol se mezitím změnil – načti ho znovu.", "Úkol #9: Úkol neexistuje."]);
   const ok = bulkSummary({ ok: true, action: "archive", counts: { done: 5, already: 2, failed: 0 }, results: [] });
   assert.deepEqual([ok.tone, ok.text], ["success", "Archivováno 5 úkolů · 2 už byly archivované"]);
+});
+
+// MRK-263: řazení podle naléhavosti
+test("tasksUrl/sortableView/urgencyBadge: řazení jen u otevřených pohledů, odznak jen v režimu naléhavosti", () => {
+  assert.equal(tasksUrl("today", "urgency"), "/tasks?view=today&sort=urgency");
+  assert.equal(tasksUrl("today", "due"), "/tasks?view=today");
+  assert.equal(tasksUrl("done", "urgency"), "/tasks?view=done", "Hotovo se neřadí podle naléhavosti");
+  assert.deepEqual(["today", "upcoming", "done", "archived"].map(sortableView), [true, true, false, false]);
+  const overdue = { ...task, urgency: { key: "overdue", rank: 0, label: "po termínu" } };
+  assert.deepEqual(urgencyBadge(overdue, "urgency"), { label: "po termínu", tone: "danger" });
+  assert.equal(urgencyBadge(overdue, "due"), null);
+  assert.equal(urgencyBadge({ ...task, urgency: null }, "urgency"), null, "hotový úkol bez doporučení");
+  assert.equal(urgencyBadge({ ...task }, "urgency"), null, "starší backend bez pole");
 });

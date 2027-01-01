@@ -72,8 +72,9 @@ def _values(db, body: TaskWrite) -> service.TaskValues:
 
 
 @router.get("")
-def tasks_list(view: str = "today"):
-    return _run(lambda db: service.list_tasks(db, view))
+def tasks_list(view: str = "today", sort: str = "due"):
+    """`sort=due` (termín, priorita) nebo `sort=urgency` (MRK-263: skupiny naléhavosti s vysvětlením)."""
+    return _run(lambda db: service.list_tasks(db, view, sort=sort))
 
 
 @router.get("/goals")
