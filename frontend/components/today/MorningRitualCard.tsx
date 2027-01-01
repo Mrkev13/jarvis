@@ -202,7 +202,7 @@ function CandidateRow({ c, order, disabled, onToggle }: { c: RitualCandidate; or
           {c.time ? <span className="mr-1 font-mono text-xs tabular-nums text-ink-muted">{c.time}</span> : null}
           {c.title}
         </span>
-        {c.area ? <AreaBadge area={c.area} className="hidden sm:inline-flex" /> : null}
+        {c.area ? <AreaBadge area={c.area} className="hidden sm:inline-flex md:hidden xl:inline-flex" /> : null}
       </button>
     </li>
   );
