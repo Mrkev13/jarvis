@@ -228,6 +228,17 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
   payload). Category overrides collapse into one item per Prague day („Změny kategorií transakcí: N“) through the
   generic `ChangeDraft.group` (`change_feed._collapse_groups`).
 
+## Year overview and custom period (MRK-270)
+
+- `GET /finance/overview/period?year=YYYY` (default = current Prague year) or `?from=YYYY-MM-DD&to=YYYY-MM-DD`
+  (inclusive, at most 36 months; `year` and `from/to` together → 422). Same rules as the month overview: voided rows
+  never count, transfers separately, every currency on its own without conversion, Prague `booked_on` dates.
+- Result: period totals, one row per month (clipped to the period, `partial` / `future` flags) whose sums equal the
+  period totals exactly, spending by category, the 5 largest expenses and other currencies (period + per month).
+  Computed on request (one SQL `SUM … GROUP BY currency` per month) – no new tables, no stored summaries.
+- **UI only**: the `/finance` page section „Roční přehled a období“ (year navigation, custom from–to). Never an AI tool,
+  context or Jarvis on the PC (MRK-60); a test checks the AI layer does not reference it.
+
 ## Real-data acceptance (MRK-68)
 
 After the real mBank import, `backend/scripts/finance_acceptance.py` checks the rest of the gate read-only and prints

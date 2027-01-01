@@ -5205,6 +5205,36 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
 }
 await fetch(`${MOCK}/__mock/finance/reset`);
 
+// MRK-270 – Finance: roční přehled po měsících, posun roku, vlastní období a jeho validace, prázdné období.
+for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  const { ctx, page, errors } = await open("/finance", viewport);
+  const section = page.locator("[data-finance-period]");
+  check(`období financí ${label}: aktuální rok`, await eventually(() => page.getByRole("heading", { name: "Období · Rok 2026" }).isVisible(), 6000));
+  const rows = section.locator("[data-period-months] tbody tr");
+  check(`období financí ${label}: 12 měsíců + celkem`, await eventually(async () => (await rows.count()) === 12
+    && (await section.locator("[data-period-total]").count()) === 1, 4000), String(await rows.count()));
+  check(`období financí ${label}: jiné měny zvlášť`, (await section.locator("[data-period-currencies]").count()) === 1);
+  check(`období financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await section.screenshot({ path: `${OUT}finance-period-${label === "desktop" ? "desktop" : "mobile"}.png` });
+  await page.getByRole("button", { name: "Předchozí rok" }).click();
+  check(`období financí ${label}: předchozí rok je prázdný`, await eventually(async () => await page.getByRole("heading", { name: "Období · Rok 2025" }).isVisible()
+    && (await section.locator("[data-period-empty]").count()) === 1, 4000));
+  await section.getByRole("radio", { name: "Vlastní období" }).click();
+  await section.locator("[data-period-from]").fill("2026-12-01");
+  await section.locator("[data-period-to]").fill("2026-11-01");
+  check(`období financí ${label}: neplatné období se nehledá`, await eventually(() => section.getByText("Datum do je před datem od.").isVisible(), 3000)
+    && await section.getByRole("button", { name: "Zobrazit" }).isDisabled());
+  await section.locator("[data-period-from]").fill("2026-09-01");
+  await section.locator("[data-period-to]").fill("2026-10-31");
+  await section.getByRole("button", { name: "Zobrazit" }).click();
+  check(`období financí ${label}: vlastní období po měsících`, await eventually(async () => await page.getByRole("heading", { name: "Období · 1. 9. 2026 – 31. 10. 2026" }).isVisible()
+    && (await rows.count()) === 2, 4000), String(await rows.count()));
+  check(`období financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch(`${MOCK}/__mock/finance/reset`);
+
 // MRK-66 – Finance: měsíční přehled na /finance (součty, kategorie, největší výdaje, ke kontrole, posun měsíce).
 for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
   await fetch(`${MOCK}/__mock/finance/reset`);
