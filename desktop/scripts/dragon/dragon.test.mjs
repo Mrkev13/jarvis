@@ -6,6 +6,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, WALK, buildClips, walkStance } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, FEET, LEG_NODES, RIG_NODES, buildDragon } from "./model.mjs";
 
 const MOODS = ["idle", "thinking", "success", "warning", "error", "sleep"]; // agent-core/src/mascot.rs
@@ -1081,4 +1082,54 @@ test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #2
   assert.match(body, /seasonTarget\(\) === seasonKey/);
   assert.match(body, /seasonCheckedAt = -Infinity/);
   assert.match(body, /still\(\)/);
+});
+
+// MRK-244: malé okno časovače u draka (ui/timer.js) – stopky a odpočet v agentovi, směna je stav Hubu
+const timerUi = await import("../../ui/timer.js");
+
+test("časovač u draka: formát času a délka odpočtu (MRK-244)", () => {
+  const { clock, parseCountdown } = timerUi;
+  assert.equal(clock(0), "0:00");
+  assert.equal(clock(65_400), "1:05");
+  assert.equal(clock(3_725_000), "1:02:05");
+  assert.equal(clock(-5), "0:00");
+  assert.equal(parseCountdown("10"), 600);
+  assert.equal(parseCountdown("1:30"), 5400);
+  assert.equal(parseCountdown("90s"), 90);
+  assert.equal(parseCountdown("2 h"), 7200);
+  assert.equal(parseCountdown("2,5"), 150);
+  for (const bad of ["", "0", "abc", "25:00", "1:75", "1441", "-5"]) assert.equal(parseCountdown(bad), null, bad);
+});
+
+test("časovač u draka: běžící čas se dopočítá mezi dotazy na agenta (MRK-244)", () => {
+  const { liveMs } = timerUi;
+  assert.equal(liveMs(5000, true, 1000, 3000, 1), 7000, "stopky přičítají");
+  assert.equal(liveMs(5000, true, 1000, 3000, -1), 3000, "odpočet odečítá");
+  assert.equal(liveMs(1000, true, 0, 9000, -1), 0, "odpočet nejde pod nulu");
+  assert.equal(liveMs(5000, false, 0, 9000, 1), 5000, "v pauze stojí");
+});
+
+test("časovač u draka: směna z Hubu jen start / pauza / pokračovat (MRK-244)", () => {
+  const { workView } = timerUi;
+  assert.deepEqual(workView({ status: "idle", timer: null }), { status: "Neběží.", ms: null, action: "start", label: "Začít směnu" });
+  const running = workView({ status: "running", timer: { elapsed_seconds: 60 } }, 1000, 4000);
+  assert.deepEqual([running.ms, running.action], [63_000, "pause"]);
+  const paused = workView({ status: "paused", timer: { elapsed_seconds: 60 } }, 1000, 99_000);
+  assert.deepEqual([paused.ms, paused.action, paused.label], [60_000, "resume", "Pokračovat"]);
+  // ukončení a zahození směny okno nenabízí – v Hubu je náhled a formulář
+  const js = readFileSync(new URL("../../ui/timer.js", import.meta.url), "utf8");
+  assert.doesNotMatch(js, /"finish"|"discard"/);
+  assert.doesNotMatch(js, /innerHTML/, "text jen přes textContent");
+});
+
+test("časovač u draka je zapojený v aplikaci (MRK-244)", () => {
+  const main = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
+  for (const cmd of ["timers_state", "timers_action", "work_timer_state", "work_timer_action"]) {
+    assert.match(main, new RegExp(`timer_window::${cmd},`), cmd);
+  }
+  assert.match(main, /timer_window::tick\(&shared, &app\);/, "odpočet hlídá hlavní smyčka, ne okno");
+  const caps = JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json", import.meta.url), "utf8"));
+  assert.ok(caps.windows.includes("timer"));
+  const menu = readFileSync(new URL("../../src-tauri/src/dragon_menu.rs", import.meta.url), "utf8");
+  assert.match(menu, /"dragon_timer" => Action::Timer/);
 });

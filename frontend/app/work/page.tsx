@@ -1,6 +1,7 @@
 "use client";
 
 import { HudCore } from "@/components/jarvis/HudCore";
+import { WorkForecastCard } from "@/components/work/WorkForecastCard";
 import { WorkTimerCard } from "@/components/work/WorkTimerCard";
 import { pragueMonthDay, workCore } from "@/lib/hudModules";
 import { useMemo, useState } from "react";
@@ -285,6 +286,10 @@ export default function WorkPage() {
                   value={<AnimatedNumber value={summary?.total_earnings} format={formatCzkExact} fallback="–" />}
                 />
               </StatGrid>
+            </div>
+            {/* MRK-269: skutečnost vs. orientační odhad do konce měsíce */}
+            <div className="mt-4">
+              <WorkForecastCard version={sessionsRes.data} />
             </div>
           </PageSection>
 

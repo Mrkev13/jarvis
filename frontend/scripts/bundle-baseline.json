@@ -1,0 +1,15 @@
+{
+  "_comment": "MRK-275: baseline velikosti bundlu (gzip bajty). Přepiš přes node scripts/bundle-size.mjs --update a zdůvodni v PR.",
+  "total_js_gzip": 572418,
+  "largest_chunk_gzip": 71417,
+  "routes": {
+    "/": 255226,
+    "/today": 241308,
+    "/tasks": 234971,
+    "/calendar": 239799,
+    "/school": 252141,
+    "/finance": 243910,
+    "/settings": 247824,
+    "/server": 237048
+  }
+}

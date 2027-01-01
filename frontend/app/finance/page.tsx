@@ -24,6 +24,7 @@ import {
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
 import { MonthOverview, type MonthOverviewHandle } from "@/modules/finance/MonthOverview";
+import { PeriodOverview, type PeriodOverviewHandle } from "@/modules/finance/PeriodOverview";
 import { financeCategoryLabel } from "@/lib/labels";
 import { apiJson, jsonBody } from "@/lib/api";
 import { formatCzkExact, formatDate, formatSigned, plural } from "@/lib/format";
@@ -95,9 +96,10 @@ export default function FinancePage() {
 
   // MRK-66: po zápisu (přidání/smazání) i měsíční přehled – ten má vlastní resource a vybraný měsíc
   const overviewRef = useRef<MonthOverviewHandle>(null);
+  const periodRef = useRef<PeriodOverviewHandle>(null);
 
   async function loadData() {
-    await Promise.all([summary.reload(), txs.reload(), overviewRef.current?.reload()]);
+    await Promise.all([summary.reload(), txs.reload(), overviewRef.current?.reload(), periodRef.current?.reload()]);
   }
 
   function openForm(type: "income" | "expense") {
@@ -289,6 +291,9 @@ export default function FinancePage() {
 
           {/* MRK-66: měsíc z ledgeru (bez převodů a zrušených řádků) */}
           <MonthOverview ref={overviewRef} />
+
+          {/* MRK-270: rok nebo vlastní období po měsících */}
+          <PeriodOverview ref={periodRef} />
 
           <PageSection
             labelledBy="finance-transactions"
