@@ -1020,8 +1020,7 @@ install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState,
-                 LearningItem, LearningMilestone, LearningTimeEntry)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState, LearningItem, LearningMilestone, LearningTimeEntry)
 
 
 class DomainEvent(Base):

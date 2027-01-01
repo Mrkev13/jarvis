@@ -1,16 +1,16 @@
 """Export vzdělávání mimo školu (MRK-253). Allowlist sloupců, viz docs/data-export.md.
 
-Položky a milníky celé (evidence, ne časová řada), zápisy času podle dne. Odkazy (`url`, `evidence_url`) jsou
-uživatelem zadané doklady, ne zdroje synchronizace."""
+Položky a milníky celé (evidence, ne časová řada), zápisy času podle dne. Odkazy (`url`, `evidence_url`) se podle
+kontraktu exportu (žádné URL) nevypisují – doklad zůstává v Hubu, export nese číslo certifikátu."""
 from __future__ import annotations
 
 from export_datasets import by_dates, pick
 from module_contracts import ExportDataset, ExportRequest
 from modules.learning.models import LearningItem, LearningMilestone, LearningTimeEntry
 
-ITEM_COLUMNS = ("id", "kind", "title", "provider", "status", "url", "credential_id", "goal_id", "started_on",
+ITEM_COLUMNS = ("id", "kind", "title", "provider", "status", "credential_id", "goal_id", "started_on",
                 "completed_on", "valid_until", "note", "created_at", "updated_at", "archived_at")
-MILESTONE_COLUMNS = ("id", "item_id", "title", "evidence_url", "done_on", "position", "created_at")
+MILESTONE_COLUMNS = ("id", "item_id", "title", "done_on", "position", "created_at")
 TIME_COLUMNS = ("id", "item_id", "day", "minutes", "note", "created_at")
 
 

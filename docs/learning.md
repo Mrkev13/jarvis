@@ -25,7 +25,8 @@ Každý zápis jde do Aktivity ve stejné transakci (`entity_type = learning_ite
   Založení položky rovnou jako „dokončeno" = zápis dřívějšího kurzu, bez události.
 - **Cíl**: položka se může navázat na existující otevřený cíl (ne finanční – MRK-60). Postup cíle se nepřepisuje.
 - **Vyhledávání**: název, poskytovatel, číslo certifikátu i názvy milníků → `/learning?item=…` (otevře detail).
-- **Export** (MRK-241): `learning_items`, `learning_milestones`, `learning_time` (období podle `day`).
+- **Export** (MRK-241): `learning_items`, `learning_milestones`, `learning_time` (období podle `day`). Odkazy
+  (`url`, `evidence_url`) export podle kontraktu nevypisuje (žádné URL v exportu).
 
 ## Hranice
 
