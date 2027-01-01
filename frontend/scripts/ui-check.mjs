@@ -5280,6 +5280,40 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
 }
 
+// MRK-264: Kalendář – mapa vytíženosti 14 dní (desktop + mobil): dlaždice, detail dne, termíny s odkazy, odhad zvlášť
+// Mock API Kalendář nemá → /calendar a jeho read endpointy se tu podstrčí jen pro tuto sekci.
+async function stubCalendar(page) {
+  const headers = { "Access-Control-Allow-Origin": BASE, "Access-Control-Allow-Credentials": "true" };
+  await page.route(/^http:\/\/127\.0\.0\.1:8000\/calendar(\/(occurrences|free-blocks|timetable))?(\?.*)?$/, async (route) => {
+    const u = new URL(route.request().url());
+    const start = u.searchParams.get("start"), end = u.searchParams.get("end");
+    const body = u.pathname === "/calendar"
+      ? { today: "2026-10-11", events: [], history: [], sources: [], moodle_configured: false, configured: false, available_sources: [] }
+      : u.pathname === "/calendar/timetable" ? { entries: [] }
+      : u.pathname === "/calendar/occurrences" ? { start, end, truncated: false, occurrences: [] }
+      : { start, end, truncated: false, blocks: [] };
+    await route.fulfill({ status: 200, contentType: "application/json", headers, body: JSON.stringify(body) });
+  });
+}
+for (const width of [1366, 390]) {
+  const { ctx, page, errors } = await open("/calendar", { width, height: 900, setup: stubCalendar });
+  const map = page.getByTestId("load-map");
+  await map.waitFor({ timeout: 5000 });
+  check(`vytíženost ${width}: 14 dní`, (await map.getByTestId("load-day").count()) === 14);
+  check(`vytíženost ${width}: plný den označený`, (await map.locator('[data-testid="load-day"][data-level="full"]').count()) === 1);
+  await map.getByTestId("load-day").nth(2).click();
+  const detail = map.getByTestId("load-day-detail");
+  check(`vytíženost ${width}: odhad práce zvlášť`, (await detail.getByTestId("load-day-estimate").innerText()).includes("odhad práce 1 h 30 min · 1 bez odhadu"));
+  check(`vytíženost ${width}: termíny s odkazy`, (await detail.getByRole("link", { name: "Napsat esej" }).getAttribute("href")) === "/tasks?task=5"
+    && (await detail.getByRole("link", { name: "Písemka z matiky" }).getAttribute("href")) === "/school?exam=1");
+  check(`vytíženost ${width}: celodenní čas neblokuje`, (await detail.innerText()).includes("Exkurze") && (await detail.getByTestId("load-day-text").innerText()) === "obsazeno 3 h · volno 12 h");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(`vytíženost ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
+  await map.screenshot({ path: `${OUT}calendar-load-map-${width}.png` });
+  check(`vytíženost ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);

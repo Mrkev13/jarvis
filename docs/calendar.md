@@ -244,6 +244,27 @@ full backend **955 passed, 8 skipped**; frontend **347 passed**; lint,
 TypeScript, pyflakes and production build passed; Alembic head unchanged.
 40 weekly series over 31 days: ~27 ms per query. **Real Groq requests: 0.**
 
+## Load map – next 14 days (MRK-264)
+
+`GET /timeline/load-map?start=YYYY-MM-DD&days=14` (1–31, start defaults to today in Prague) →
+`load_map_service.build_load_map`. Deterministic projection, never stored, no LLM, no writes. Per Prague day:
+
+- **busy** = merged `busy` timed items of the day timeline (today only Calendar) clipped to the 07:00–22:00 window
+  of the free blocks (a test keeps both windows equal). Overlapping and nested events count once; an event across
+  midnight counts its own part on each day. All-day events never block time (same contract as free blocks) – they
+  are listed separately. The window is always 15 h, also on DST days (the switch is at 02–03 h);
+- **free** = the day timeline's free blocks (≥ 30 min) – total and longest;
+- **deadlines** = open items from `ModuleIntegrations.workload` (School: exams, assignments; Tasks: personal tasks
+  with `due_on`), with links into the module;
+- **estimate** of remaining work = sum of `estimate_minutes` of the day's deadlines plus a count of deadlines
+  without an estimate (School has no estimates → not counted as missing). Shown separately, never as busy time;
+- **level** free / light / medium / full from the busy share (< 15 / 40 / 70 %), `unknown` without a busy source.
+
+Missing data is marked: no busy source (Calendar disabled) → `busy_known: false`, `busy_minutes: null`, level
+`unknown`, deadlines still shown; a failing workload source → `workload_complete: false`; a capped timeline →
+`truncated`. No blocks are assigned (focus planning is MRK-35). UI: Calendar → „Vytíženost 14 dní" (tiles + day
+detail, same data on desktop and mobile).
+
 ## Several read-only sources: Moodle + Google Calendar (MRK-77)
 
 - `modules/calendar/service.SOURCES` is an allowlist in code: `moodle` → `MOODLE_ICS_URL` (alias

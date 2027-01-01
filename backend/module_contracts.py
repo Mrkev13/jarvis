@@ -355,6 +355,37 @@ class TimelineSource:
     free_blocks: Callable[[TimelineRequest, int], Any] | None = None
 
 
+# ---------- mapa vytíženosti (load_map_service, MRK-264) ----------
+
+@dataclass(frozen=True)
+class WorkloadRequest:
+    db: Any
+    start: date  # první pražský den (včetně)
+    end: date    # konec (bez něj)
+
+
+@dataclass(frozen=True)
+class WorkloadItem:
+    """Otevřený termín v rozsahu mapy (jen datum). `estimate_minutes` = odhad zbývající práce, pokud ho zdroj vede;
+    `estimable` False = zdroj odhad nevede vůbec (chybějící odhad se pak nehlásí). Odhad není obsazený čas."""
+    id: str
+    kind: str        # task | assignment | exam …
+    title: str
+    date: str        # pražské datum termínu (ISO)
+    href: str | None = None
+    estimate_minutes: int | None = None
+    estimable: bool = True
+
+
+@dataclass(frozen=True)
+class WorkloadSource:
+    """Termíny modulu pro mapu vytíženosti: `build(req)` → otevřené WorkloadItem s termínem v [start, end),
+    jeden dotaz na celý rozsah. Obsazenost a volno bere mapa z denní osy (TimelineSource)."""
+    name: str
+    order: int
+    build: Callable[[WorkloadRequest], list[WorkloadItem]]
+
+
 # ---------- Denní přehled (briefing_snapshot, MRK-232) ----------
 
 BRIEFING_SECTIONS = ("today", "overdue", "soon")
@@ -473,6 +504,7 @@ class ModuleIntegrations:
     changes: tuple[ChangeSource, ...] = ()
     exports: tuple[ExportDataset, ...] = ()  # MRK-241: export osobních dat
     timeline: tuple[TimelineSource, ...] = ()
+    workload: tuple[WorkloadSource, ...] = ()  # MRK-264: termíny a odhady pro mapu vytíženosti
     briefing: tuple[BriefingSource, ...] = ()  # MRK-232: Denní přehled
     connectors: tuple[Connector, ...] = ()  # MRK-247: stav a čerstvost externích integrací
     # REST modulu (fastapi.APIRouter). main.py připojí routery VŠECH modulů; vypnutý modul hlídá
@@ -499,6 +531,7 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "changes": None,
     "exports": None,
     "timeline": "today",
+    "workload": "today",
     "briefing": "today",
     "connectors": None,
     "routers": None,

@@ -248,3 +248,26 @@ test('projectionView: vypnuto, dosmazání, zapnuto s čekajícími změnami, Go
   assert.deepEqual([down.label, down.tone], ['Google nedostupný', 'warning']);
   assert.match(down.detail, /Další pokus 11:05/);
 });
+
+test('MRK-264 mapa vytíženosti: popisky dne, odhad zvlášť, chybějící údaje', async () => {
+  const { busyPercent, estimateText, loadDayLabel, loadDayText, loadMapNotes, loadMapPath } = await import('./lib.ts');
+  const day = {
+    date: '2026-10-19', window_minutes: 900, busy_known: true, busy_minutes: 120, free_minutes: 780, longest_free_minutes: 600,
+    free_blocks: [], events: [], all_day: [], deadlines: [], estimate_minutes: 90, unestimated: 1, level: 'light', level_label: 'lehce', truncated: false,
+  };
+  assert.equal(loadMapPath('2026-10-19'), '/timeline/load-map?start=2026-10-19&days=14');
+  assert.equal(loadMapPath('nope'), null);
+  assert.equal(loadDayLabel('2026-10-19'), 'po 19. 10.');
+  assert.equal(loadDayLabel('2026-10-25'), 'ne 25. 10.');
+  assert.equal(busyPercent(day), 13);
+  assert.equal(loadDayText(day), 'obsazeno 2 h · volno 13 h (nejdelší 10 h)');
+  assert.equal(loadDayText({ ...day, busy_minutes: 0, free_minutes: 900, longest_free_minutes: 900 }), 'obsazeno 0 min · volno 15 h');
+  assert.equal(loadDayText({ ...day, busy_minutes: 900, free_minutes: 0 }), 'obsazeno 15 h · bez volného bloku');
+  const unknown = { ...day, busy_known: false, busy_minutes: null, free_minutes: null };
+  assert.equal(loadDayText(unknown), 'obsazenost neznámá');
+  assert.equal(busyPercent(unknown), 0);
+  assert.equal(estimateText(day), 'odhad práce 1 h 30 min · 1 bez odhadu');
+  assert.equal(estimateText({ ...day, estimate_minutes: 0, unestimated: 0 }), null);
+  assert.deepEqual(loadMapNotes({ busy_known: true, workload_complete: true, truncated: false }), []);
+  assert.equal(loadMapNotes({ busy_known: false, workload_complete: false, truncated: true }).length, 3);
+});
