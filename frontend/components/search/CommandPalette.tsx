@@ -32,12 +32,12 @@ function saveRecent(list: SearchResult[]) {
  * Enter otevře, Esc zavře a vrátí fokus. Jen navigace – paleta nic neukládá ani neprovádí (to je Quick Add).
  * Desktop: kompaktní panel nahoře; mobil: celá obrazovka s polem nahoře.
  */
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; onClose: () => void; onShortcuts?: () => void }) {
   if (!open) return null;
-  return <PaletteDialog onClose={onClose} />;
+  return <PaletteDialog onClose={onClose} onShortcuts={onShortcuts} />;
 }
 
-function PaletteDialog({ onClose }: { onClose: () => void }) {
+function PaletteDialog({ onClose, onShortcuts }: { onClose: () => void; onShortcuts?: () => void }) {
   const router = useRouter();
   const ids = { title: useId(), input: useId(), list: useId(), status: useId() };
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -217,6 +217,13 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
               <kbd className="font-mono">Esc</kbd> zavřít
             </span>
           </span>
+          {onShortcuts ? (
+            // MRK-271: přehled zkratek dostupný i bez klávesnice
+            <button type="button" onClick={onShortcuts} data-testid="palette-shortcuts"
+              className="min-h-9 rounded px-1 text-[11px] text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70">
+              Klávesové zkratky <kbd className="font-mono">?</kbd>
+            </button>
+          ) : null}
           <span id={ids.status} role="status" aria-live="polite" className="ml-auto tabular-nums">
             {statusText}
           </span>

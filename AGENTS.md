@@ -52,10 +52,13 @@ python3 scripts/arch_check.py   # principy P4/P6/P12/P16 – dluh smí jen klesa
 
 Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm run build`
 
+- Výkon (MRK-275): `backend/tests/test_perf_budget.py` (SQL dotazy a velikost odpovědí proti `perf_baseline.json`) a
+  `node scripts/bundle-size.mjs` po buildu (proti `bundle-baseline.json`). Záměrný nárůst = přepsat baseline a zdůvodnit
+  v PR; viz [docs/performance-budget.md](docs/performance-budget.md).
 - Migrace: CI dělá na PostgreSQL `upgrade head → downgrade -1 → upgrade head` + kontrolu driftu.
   Lokálně opt-in přes `TEST_POSTGRES_URL` (jednorázová DB s `test` v názvu).
-- UI: `frontend/scripts/ui-check-run.sh [ui|flags|flags-off|changes] [--no-build]` – build, mock API z fixtures
-  (žádný Groq), `next start`, kontroly (`ui-check.mjs`, `module-flags-check.mjs`, `changes-check.mjs`) a úklid
+- UI: `frontend/scripts/ui-check-run.sh [ui|flags|flags-off|changes|a11y] [--no-build]` – build, mock API z fixtures
+  (žádný Groq), `next start`, kontroly (`ui-check.mjs`, `module-flags-check.mjs`, `changes-check.mjs`, `a11y-check.mjs` – MRK-274) a úklid
   serverů → screenshoty do `frontend/scripts/.ui-check/`. CI to spouští (job `ui`) a screenshoty nahraje jako
   artefakt `ui-check-screenshots`.
 - Než napíšeš „hotovo“, spusť kontroly, kterých se změna týká. Neprošlo = napiš to i s výstupem.

@@ -184,3 +184,93 @@ def month_overview(db: Session, month_start: date | None = None, *, today: date 
         "review": review_counts(db, uncategorized),
         "other_currencies": others,
     }
+
+
+# ---------- MRK-270: roční přehled a vlastní období ----------
+
+MAX_PERIOD_MONTHS = 36  # omezené dotazy: nejvýš 36 měsíčních součtů na jedno zobrazení
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_day(raw: str, label: str) -> date:
+    if not _DATE_RE.match(raw.strip()):
+        raise FinanceError(422, f"Neplatné datum {label} (čekám RRRR-MM-DD).")
+    try:
+        value = date.fromisoformat(raw.strip())
+    except ValueError:
+        raise FinanceError(422, f"Neplatné datum {label} (čekám RRRR-MM-DD).")
+    if not 2000 <= value.year <= 2100:
+        raise FinanceError(422, f"Datum {label} mimo rozsah 2000–2100.")
+    return value
+
+
+def parse_period(year: str | None, date_from: str | None, date_to: str | None,
+                 today: date | None = None) -> tuple[date, date, str]:
+    """Rok („2026“) nebo vlastní období (od–do včetně, pražská data `booked_on`). Vrací (od, do včetně, druh)."""
+    if year and (date_from or date_to):
+        raise FinanceError(422, "Zadej buď rok, nebo období od–do.")
+    if date_from or date_to:
+        if not (date_from and date_to):
+            raise FinanceError(422, "Období potřebuje datum od i do.")
+        start, last = _parse_day(date_from, "od"), _parse_day(date_to, "do")
+        if last < start:
+            raise FinanceError(422, "Datum do je před datem od.")
+        months = (last.year - start.year) * 12 + last.month - start.month + 1
+        if months > MAX_PERIOD_MONTHS:
+            raise FinanceError(422, f"Období může mít nejvýš {MAX_PERIOD_MONTHS} měsíců.")
+        return start, last, "custom"
+    if year is None or not year.strip():
+        y = (today or today_local()).year
+    elif not re.fullmatch(r"\d{4}", year.strip()) or not 2000 <= int(year) <= 2100:
+        raise FinanceError(422, "Neplatný rok (čekám RRRR).")
+    else:
+        y = int(year)
+    return date(y, 1, 1), date(y, 12, 31), "year"
+
+
+def _month_slices(start: date, last: date) -> list[tuple[date, date, date]]:
+    """Měsíce období oříznuté na hranice: (začátek měsíce, od, do vyjma)."""
+    out = []
+    cursor = start.replace(day=1)
+    end_excl = date.fromordinal(last.toordinal() + 1)
+    while cursor <= last:
+        _m_start, m_end = month_bounds(cursor)
+        out.append((cursor, max(cursor, start), min(m_end, end_excl)))
+        cursor = m_end
+    return out
+
+
+def period_overview(db: Session, start: date, last: date, kind: str = "custom", *, today: date | None = None) -> dict:
+    """Souhrn období + jednotlivé měsíce. Měsíční součty se sčítají přesně na celkový součet (stejná pravidla:
+    bez voided, převody zvlášť, každá měna samostatně bez převodu kurzu)."""
+    today = today or today_local()
+    end = date.fromordinal(last.toordinal() + 1)
+    transfers = _transfer_ids(db)
+    uncategorized = builtin_category_id(db.connection(), "uncategorized")
+    cats = _categories(db)
+    total = _totals(db, start, end, transfers)
+    months = []
+    for m_start, f, t in _month_slices(start, last):
+        per = _totals(db, f, t, transfers)
+        months.append({
+            "month": m_start.strftime("%Y-%m"), "date_from": f.isoformat(),
+            "date_to": date.fromordinal(t.toordinal() - 1).isoformat(),
+            "partial": f != m_start or t != month_bounds(m_start)[1],
+            "future": f > today,
+            "totals": per.get(MAIN_CURRENCY, _empty()),
+            "other_currencies": [{"currency": c, **v} for c, v in sorted(per.items()) if c != MAIN_CURRENCY],
+        })
+    main = total.get(MAIN_CURRENCY, _empty())
+    return {
+        "kind": kind,
+        "year": start.year if kind == "year" else None,
+        "date_from": start.isoformat(),
+        "date_to": last.isoformat(),
+        "currency": MAIN_CURRENCY,
+        "totals": main,
+        "months": months,
+        "by_category": _spending(db, start, end, transfers, cats, uncategorized),
+        "largest_expenses": _largest(db, start, end, transfers, cats),
+        "other_currencies": [{"currency": c, **v} for c, v in sorted(total.items()) if c != MAIN_CURRENCY],
+        "is_empty": not total,
+    }

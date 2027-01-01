@@ -80,3 +80,41 @@ class CalendarEvent(Base):
     source_missing_at = Column(UTCDateTime(), nullable=True)
     # MRK-76: ICS CATEGORIES (Moodle: course short name). Metadata only – matched to a subject at read time.
     course_ref = Column(String(100), nullable=True)
+
+
+class CalendarGoogleLink(Base):
+    """MRK-144: co Hub zapsal do kalendáře „Standa Hub“ v Googlu. Jeden řádek na (druh, záznam Hubu).
+
+    `google_event_id` je deterministický z (kind, hub_id) → opakovaný pokus nevytvoří duplikát. `ical_uid` = UID, které
+    Google skutečně vrátil – ICS import takové UID nepřevezme (ochrana proti zpětnému importu). `content_hash` = otisk
+    toho, co Hub naposledy zapsal; `etag` = verze v Googlu po zápisu (jiný etag při stejném hashi = ruční úprava).
+    `exception_keys` = JSON seznam výskytů, které Hub zapsal jako výjimky (aby šlo obnovit zrušenou hodinu)."""
+    __tablename__ = 'calendar_google_links'
+    __table_args__ = (
+        UniqueConstraint('kind', 'hub_id', name='uq_calendar_google_links_kind_hub'),
+        CheckConstraint("status IN ('active', 'deleted', 'error')", name='ck_calendar_google_links_status'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(20), nullable=False)
+    hub_id = Column(Integer, nullable=False)
+    google_event_id = Column(String(100), nullable=False)
+    ical_uid = Column(String(300), nullable=True, index=True)
+    content_hash = Column(String(64), nullable=True)
+    etag = Column(String(100), nullable=True)
+    exception_keys = Column(Text, nullable=True)
+    synced_at = Column(UTCDateTime(), nullable=True)
+    status = Column(String(10), nullable=False, default='active')
+
+
+class CalendarGoogleSyncState(Base):
+    """MRK-144: stav projekce jednoho druhu (zatím jen `timetable`): zapnuto, pozice ve frontě doménových událostí
+    (`cursor_event_id`), poslední běh a poslední úplné porovnání. Chyby a prodleva jsou v `integration_sync_states`."""
+    __tablename__ = 'calendar_google_sync_state'
+
+    kind = Column(String(20), primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    cursor_event_id = Column(Integer, nullable=False, default=0)
+    last_sync_at = Column(UTCDateTime(), nullable=True)
+    last_full_at = Column(UTCDateTime(), nullable=True)
+    updated_at = Column(UTCDateTime(), nullable=False, default=now_utc)
