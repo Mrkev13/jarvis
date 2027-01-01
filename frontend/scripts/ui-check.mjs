@@ -1243,7 +1243,8 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     const help = page.getByTestId("shortcuts-dialog");
     check(`zkratky ${label}: ? otevře přehled`, await eventually(() => help.isVisible(), 3000));
     check(`zkratky ${label}: přehled má navigaci na Úkoly`, (await help.innerText()).includes("Přejít: Úkoly"));
-    check(`zkratky ${label}: fokus v přehledu`, await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))));
+    // fokus přesouvá useModal až po vykreslení – na pomalém runneru až chvíli po viditelnosti dialogu
+    check(`zkratky ${label}: fokus v přehledu`, await eventually(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))), 2000));
     await help.screenshot({ path: `${OUT}shortcuts-desktop.png` });
     await page.keyboard.press("Escape");
     check(`zkratky ${label}: Esc zavře`, await eventually(async () => (await help.count()) === 0, 2000));
