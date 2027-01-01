@@ -486,6 +486,53 @@ class Connector:
     retry: Callable[[Any, datetime], int] | None = None
 
 
+# ---------- Souhrn přípravy na zkoušku (MRK-266) ----------
+
+@dataclass(frozen=True)
+class StudyProgressRequest:
+    """Dotaz souhrnu přípravy: předmět zkoušky (None = bez předmětu → zdroje nic nevrátí), témata z plánu
+    přípravy (pro párování) a pražský dnešek."""
+    db: Any
+    subject_id: int | None
+    topics: tuple[str, ...]
+    today: date
+
+
+@dataclass(frozen=True)
+class StudyProgressTopic:
+    topic: str            # název tématu tak, jak ho má zdroj (párování: casefold + strip)
+    text: str             # hotový český popis, např. „8 kartiček, 3 k opakování“
+    weak: bool = False    # zdroj ho vyhodnotil jako slabé (nic víc – žádná pravděpodobnost úspěchu)
+
+
+@dataclass(frozen=True)
+class StudyProgressMetric:
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class StudyProgressPart:
+    """Výsledek jednoho zdroje. `metrics` = souhrnná čísla, `topics` = po tématech, `untopiced` = položky bez
+    tématu (popis), `history` = starší výsledky (např. pokusy testů – nic se nepřepisuje)."""
+    key: str
+    label: str
+    href: str
+    metrics: tuple[StudyProgressMetric, ...]
+    topics: tuple[StudyProgressTopic, ...] = ()
+    untopiced: str | None = None
+    history: tuple[StudyProgressMetric, ...] = ()
+
+
+@dataclass(frozen=True)
+class StudyProgressSource:
+    """Read-only příspěvek modulu do souhrnu přípravy na zkoušku. `build(req)` → StudyProgressPart, nebo None,
+    když modul k předmětu nic nemá. Bez zápisů a bez AI."""
+    name: str
+    order: int
+    build: Callable[[StudyProgressRequest], StudyProgressPart | None]
+
+
 # ---------- souhrn příspěvků modulu ----------
 
 
@@ -507,6 +554,7 @@ class ModuleIntegrations:
     workload: tuple[WorkloadSource, ...] = ()  # MRK-264: termíny a odhady pro mapu vytíženosti
     briefing: tuple[BriefingSource, ...] = ()  # MRK-232: Denní přehled
     connectors: tuple[Connector, ...] = ()  # MRK-247: stav a čerstvost externích integrací
+    study_progress: tuple[StudyProgressSource, ...] = ()  # MRK-266: souhrn přípravy na zkoušku
     # REST modulu (fastapi.APIRouter). main.py připojí routery VŠECH modulů; vypnutý modul hlídá
     # main.require_module_available (404 podle `api_prefixes`) a auth platí stejně jako pro ostatní cesty.
     routers: tuple[Any, ...] = ()
@@ -534,5 +582,6 @@ CONTRIBUTION_CAPABILITY: dict[str, str | None] = {
     "workload": "today",
     "briefing": "today",
     "connectors": None,
+    "study_progress": None,
     "routers": None,
 }
