@@ -354,9 +354,23 @@ are green**.
 
 The gate (`.github/workflows/review-gate.yml`) is green only when the newest review **on the PR's current head
 commit**, posted by the repository owner's account and not dismissed, contains the line `Codex-Verdict: MERGE`.
-`BLOCK` makes it red, no verdict keeps it pending, and every new push needs a new review. Each pass sets `pending`
-first and any API error ends in `error` (fail closed). The gate **never merges** and never enables GitHub
-auto-merge; a leftover auto-merge is switched off, and if that fails the status ends in `error`, never `success`.
+`BLOCK` makes it red, no verdict keeps it pending, and every new push needs a new review - with one exception:
+
+- **A clean merge of the base branch keeps the verdict.** When the head has no verdict of its own, the newest verdict
+  of the PR is `MERGE` on an older commit, that commit is an ancestor of the head, and the PR's own changes against
+  the base (`base...commit` via the compare API: file, status and hunk bodies, line numbers ignored - like
+  `git patch-id`) are identical on both commits, the verdict is carried to the head. The status says so
+  ("carried from abc1234: same PR changes after merging main"). A conflict resolved by hand, a new commit, a newer
+  `BLOCK`, a file without a patch (binary, too large) or 300+ changed files = no carry, a new review is needed.
+
+Each pass sets `pending` first and any API error ends in `error` (fail closed). The gate **never merges** and never
+enables GitHub auto-merge.
+
+**Auto-merge (optional).** Standa may turn on GitHub auto-merge (merge method *merge*) on a PR - himself, or by
+asking an agent to do it (button *Enable auto-merge* on the PR, or the GraphQL `enablePullRequestAutoMerge`). GitHub then merges it
+by itself once every required check and this status are green. The gate switches auto-merge **off** on every critical
+PR (`manual-merge`, see below) and on every PR that does not target the default branch (release PRs); if that fails
+the status ends in `error`, never `success`. The repository setting *Allow auto-merge* must be on.
 
 **The gate is trusted code.** It runs only the copy on `main` and never checks out or runs PR code:
 - `pull_request_target` (every push / label change) runs the base branch's file;
