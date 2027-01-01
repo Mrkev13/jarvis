@@ -60,3 +60,10 @@ TASK_OPEN = "open"
 TASK_DONE = "done"
 TASK_STATUSES = (TASK_OPEN, TASK_DONE)
 TASK_PRIORITIES = ("low", "normal", "high")
+
+# MRK-254: Hry – stav hry v osobní knihovně (modules/games)
+GAME_WISHLIST = "wishlist"
+GAME_PLAYING = "playing"
+GAME_FINISHED = "finished"
+GAME_SHELVED = "shelved"
+GAME_STATUSES = (GAME_WISHLIST, GAME_PLAYING, GAME_FINISHED, GAME_SHELVED)
