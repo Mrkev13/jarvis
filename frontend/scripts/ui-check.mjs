@@ -695,6 +695,32 @@ for (const width of [1920, 1366]) {
   await ctx.close();
 }
 for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
+  // MRK-269: výdělek tento měsíc – skutečnost oddělená od orientačního odhadu, scénář hodin
+  const { ctx, page, errors } = await open("/work", { width, height: 900 });
+  const card = page.locator("[data-work-forecast]");
+  await card.locator("[data-forecast-actual]").waitFor({ timeout: 5000 }).catch(() => undefined);
+  const actual = (await card.locator("[data-forecast-actual]").innerText().catch(() => "")).replace(/\s+/g, " ");
+  check(`práce ${label}: skutečný výdělek s oběma sazbami`, /4\s?240/.test(actual) && /200 \/ 220 Kč\/h/.test(actual), actual);
+  const estimate = await card.locator("[data-forecast-estimate]").innerText().catch(() => "");
+  check(`práce ${label}: odhad je označený jako orientační`, /Orientační/.test(estimate) && /≈/.test(estimate), estimate);
+  check(`práce ${label}: základ odhadu podle tempa`, /Podle tempa: 5 z 10 dní/.test(await card.locator("[data-forecast-basis]").innerText()));
+  check(`práce ${label}: směny zapsané dopředu zvlášť`, (await card.locator("[data-forecast-ahead]").count()) === 1);
+  await card.locator("[data-forecast-scenario]").fill("10");
+  await card.getByText("Scénář: ještě 10 h × 220 Kč/h.").waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`práce ${label}: scénář přepočítá odhad`, /Scénář: ještě 10 h × 220 Kč\/h\./.test(await card.locator("[data-forecast-basis]").innerText()));
+  check(`práce ${label}: scénář zahrnuje zapsané směny (bez dvojího započtení)`,
+    /zahrnuto ve scénáři/.test(await card.locator("[data-forecast-ahead]").innerText().catch(() => ""))
+    && /≈ 30 h celkem/.test(await card.locator("[data-forecast-estimate]").innerText().catch(() => "")),
+    await card.locator("[data-forecast-estimate]").innerText().catch(() => ""));
+  await card.locator("[data-forecast-scenario]").fill("abc");
+  check(`práce ${label}: neplatný scénář je hlášen`, /Zadej číslo 0–744/.test(await card.innerText()));
+  check(`práce ${label}: odhad bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await card.locator("[data-forecast-scenario]").fill("10");
+  await card.screenshot({ path: `${OUT}work-forecast-${label}.png` });
+  check(`práce ${label}: odhad bez chyb JS`, errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
   // MRK-240: časovač směny – start → Ukončit (náhled s ruční korekcí) → Uložit; nic se nespustí samo
   const { ctx, page, errors } = await open("/work", { width, height: 900 });
   const card = page.locator('section[aria-labelledby="work-timer-title"]');
