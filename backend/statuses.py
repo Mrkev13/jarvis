@@ -60,3 +60,8 @@ TASK_OPEN = "open"
 TASK_DONE = "done"
 TASK_STATUSES = (TASK_OPEN, TASK_DONE)
 TASK_PRIORITIES = ("low", "normal", "high")
+# MRK-253: vzdělávání mimo školu (LearningItem.kind / .status). Archivace je zvlášť (`archived_at`), ne stav.
+LEARNING_KINDS = ("skill", "course", "certification")
+LEARNING_IN_PROGRESS = "in_progress"
+LEARNING_COMPLETED = "completed"
+LEARNING_STATUSES = ("planned", LEARNING_IN_PROGRESS, "paused", LEARNING_COMPLETED, "dropped")

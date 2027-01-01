@@ -61,6 +61,7 @@ declaration. Pilot types:
 | `school.subject.credit_changed` | `modules/school/progress.set_credit` (MRK-86; only when status or date changes; weekly attendance is Activity history only) | `subject_id`, `credit_status`, `previous_status`, `credit_date` |
 | `school.prep_block.completed` / `.reopened` | `modules/school/exam_prep` (MRK-172; a block done via its reminder is derived, no event) | `block_id`, `exam_id`, `day`, `hours`, `completed_at` |
 | `habits.entry.done` / `.skipped` | `modules/habits/service.set_entry` (only when the state changes; a note/value edit is Activity history only) | `habit_id`, `entry_id`, `date`, `state`, `previous_state` |
+| `learning.item.completed` / `learning.milestone.completed` | `modules/learning/service.set_status` / `.set_milestone_done` (MRK-253; jen při změně stavu; vrácení je jen Aktivita) | `item_id`, `kind`, `completed_on`, `previous_status` / `item_id`, `milestone_id`, `done_on` |
 | `life_admin.subscription.charged` | `modules/life_admin/service.mark_charged` (MRK-34; „Zaplaceno" posune další platbu o interval) | `subscription_id`, `charged_on`, `next_charge` (bez částky) |
 | `tasks.task.completed` | `modules/tasks/service.complete_task` (MRK-233; zároveň dokončí aktivní navázanou připomínku) | `task_id`, `completed_at` |
 | `tasks.task.reopened` | `modules/tasks/service.reopen_task` (MRK-233; hotovou připomínku odpojí) | `task_id` |

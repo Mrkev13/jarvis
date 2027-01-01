@@ -56,6 +56,7 @@ from modules.life_admin import integrations as life_admin_integrations
 from modules.tasks import integrations as tasks_integrations  # MRK-233
 from modules.flashcards import integrations as flashcards_integrations
 from modules.quizzes import integrations as quizzes_integrations  # MRK-239
+from modules.learning import integrations as learning_integrations  # MRK-253
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
@@ -197,6 +198,11 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search"}),
               entity_types=frozenset({"quiz_question", "quiz_attempt"}), api_prefixes=("/quizzes",),
               integrations=quizzes_integrations.INTEGRATIONS, event_types=frozenset(quizzes_integrations.EVENTS)),
+    # MRK-253: vzdělávání mimo školu – dovednosti, kurzy, certifikace (docs/learning.md). Nepřepisuje data ČZU.
+    ModuleDef("learning", "Vzdělávání", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search"}),
+              entity_types=frozenset({"learning_item"}), api_prefixes=("/learning",),
+              integrations=learning_integrations.INTEGRATIONS, event_types=frozenset(learning_integrations.EVENTS)),
     _planned("projects", "Projekty"),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),
