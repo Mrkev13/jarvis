@@ -695,6 +695,32 @@ for (const width of [1920, 1366]) {
   await ctx.close();
 }
 for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
+  // MRK-269: výdělek tento měsíc – skutečnost oddělená od orientačního odhadu, scénář hodin
+  const { ctx, page, errors } = await open("/work", { width, height: 900 });
+  const card = page.locator("[data-work-forecast]");
+  await card.locator("[data-forecast-actual]").waitFor({ timeout: 5000 }).catch(() => undefined);
+  const actual = (await card.locator("[data-forecast-actual]").innerText().catch(() => "")).replace(/\s+/g, " ");
+  check(`práce ${label}: skutečný výdělek s oběma sazbami`, /4\s?240/.test(actual) && /200 \/ 220 Kč\/h/.test(actual), actual);
+  const estimate = await card.locator("[data-forecast-estimate]").innerText().catch(() => "");
+  check(`práce ${label}: odhad je označený jako orientační`, /Orientační/.test(estimate) && /≈/.test(estimate), estimate);
+  check(`práce ${label}: základ odhadu podle tempa`, /Podle tempa: 5 z 10 dní/.test(await card.locator("[data-forecast-basis]").innerText()));
+  check(`práce ${label}: směny zapsané dopředu zvlášť`, (await card.locator("[data-forecast-ahead]").count()) === 1);
+  await card.locator("[data-forecast-scenario]").fill("10");
+  await card.getByText("Scénář: ještě 10 h × 220 Kč/h.").waitFor({ timeout: 4000 }).catch(() => undefined);
+  check(`práce ${label}: scénář přepočítá odhad`, /Scénář: ještě 10 h × 220 Kč\/h\./.test(await card.locator("[data-forecast-basis]").innerText()));
+  check(`práce ${label}: scénář zahrnuje zapsané směny (bez dvojího započtení)`,
+    /zahrnuto ve scénáři/.test(await card.locator("[data-forecast-ahead]").innerText().catch(() => ""))
+    && /≈ 30 h celkem/.test(await card.locator("[data-forecast-estimate]").innerText().catch(() => "")),
+    await card.locator("[data-forecast-estimate]").innerText().catch(() => ""));
+  await card.locator("[data-forecast-scenario]").fill("abc");
+  check(`práce ${label}: neplatný scénář je hlášen`, /Zadej číslo 0–744/.test(await card.innerText()));
+  check(`práce ${label}: odhad bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await card.locator("[data-forecast-scenario]").fill("10");
+  await card.screenshot({ path: `${OUT}work-forecast-${label}.png` });
+  check(`práce ${label}: odhad bez chyb JS`, errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+for (const [label, width] of [["desktop", 1366], ["mobil", 390]]) {
   // MRK-240: časovač směny – start → Ukončit (náhled s ruční korekcí) → Uložit; nic se nespustí samo
   const { ctx, page, errors } = await open("/work", { width, height: 900 });
   const card = page.locator('section[aria-labelledby="work-timer-title"]');
@@ -1204,6 +1230,52 @@ for (const [scheme, motion] of [["dark", "reduce"], ["light", "no-preference"]])
   });
   if (motion === "reduce") check("hledání reduced motion: paleta bez animace", style.anim === "none", style.anim);
   else check("hledání (světlý motiv OS): paleta zůstává tmavá", !/255, 255, 255/.test(style.bg) && style.bg !== "", style.bg);
+  await ctx.close();
+}
+
+// 16b) MRK-271 – klávesové zkratky: ? přehled, Esc zavře, g+t navigace, / hledání, psaní v poli zkratky blokuje,
+// přehled dostupný i bez klávesnice (tlačítko v paletě)
+for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
+  const { ctx, page, errors } = await open("/", { width, height: width > 500 ? 900 : 844 });
+  await page.waitForTimeout(400);
+  if (width > 500) {
+    await page.keyboard.press("?");
+    const help = page.getByTestId("shortcuts-dialog");
+    check(`zkratky ${label}: ? otevře přehled`, await eventually(() => help.isVisible(), 3000));
+    check(`zkratky ${label}: přehled má navigaci na Úkoly`, (await help.innerText()).includes("Přejít: Úkoly"));
+    check(`zkratky ${label}: fokus v přehledu`, await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))));
+    await help.screenshot({ path: `${OUT}shortcuts-desktop.png` });
+    await page.keyboard.press("Escape");
+    check(`zkratky ${label}: Esc zavře`, await eventually(async () => (await help.count()) === 0, 2000));
+    await page.keyboard.press("g");
+    await page.keyboard.press("t");
+    check(`zkratky ${label}: g t → Úkoly`, await eventually(() => new URL(page.url()).pathname === "/tasks", 5000), page.url());
+    await page.keyboard.press("/");
+    const palette = page.getByRole("dialog", { name: "Hledat v Standa Hubu" });
+    check(`zkratky ${label}: / otevře hledání s fokusem`, await eventually(async () => (await palette.count()) === 1
+      && await page.evaluate(() => document.activeElement?.getAttribute("role") === "combobox"), 3000));
+    await page.keyboard.type("g t");
+    check(`zkratky ${label}: psaní v hledání nenaviguje`, new URL(page.url()).pathname === "/tasks" && (await palette.count()) === 1);
+    await page.keyboard.press("Escape");
+    await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("g");
+    await page.keyboard.press("h");
+    check(`zkratky ${label}: g h → Řídicí centrum`, await eventually(() => new URL(page.url()).pathname === "/", 5000), page.url());
+  }
+  // bez klávesnice: tlačítko hledání → „Klávesové zkratky“
+  await page.getByRole("button", { name: /^Hledat/ }).first().click();
+  const btn = page.getByTestId("palette-shortcuts");
+  check(`zkratky ${label}: odkaz v paletě`, await eventually(() => btn.isVisible(), 3000));
+  await btn.click();
+  const help2 = page.getByTestId("shortcuts-dialog");
+  check(`zkratky ${label}: přehled bez klávesnice`, await eventually(() => help2.isVisible(), 3000)
+    && (await page.getByRole("dialog", { name: "Hledat v Standa Hubu" }).count()) === 0);
+  check(`zkratky ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width < 500) await page.screenshot({ path: `${OUT}shortcuts-mobile.png` });
+  await help2.getByRole("button", { name: "Zavřít" }).click();
+  check(`zkratky ${label}: Zavřít zavře`, await eventually(async () => (await help2.count()) === 0, 2000));
+  check(`zkratky ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
 
@@ -2850,6 +2922,23 @@ for (const width of [1366, 390]) {
     check("příprava: plán uložen", (await panel.getByText(/^Plán uložen/).count()) === 1 && /\d\/\d bloků/.test(await row.innerText()));
   } else {
     await page.screenshot({ path: `${OUT}school-exam-prep-mobile.png`, fullPage: true });
+  }
+  // MRK-266: souhrn přípravy v kartě zkoušky (plán + kartičky + testy po tématech, jen čtení)
+  const summary = panel.getByTestId("exam-summary");
+  check(`souhrn ${width}: plán, kartičky a testy`, await eventually(async () => /Plán: \d\/\d bloků/.test(await summary.innerText())
+    && (await summary.getByRole("group", { name: "Souhrn: Kartičky" }).count()) === 1
+    && (await summary.getByRole("group", { name: "Souhrn: Testy" }).count()) === 1, 5000));
+  check(`souhrn ${width}: neznámé téma označené`, (await summary.getByRole("list", { name: "Témata" }).locator("li", { hasText: "Integrály" }).innerText()).includes("Bez kartiček a otázek")
+    && (await summary.getByRole("list", { name: "Témata" }).locator("li", { hasText: "Posloupnosti" }).innerText()).includes("Mimo témata plánu"));
+  check(`souhrn ${width}: starší pokusy testů zůstávají`, (await summary.getByRole("list", { name: "Starší výsledky: Testy" }).locator("li").count()) === 2);
+  check(`souhrn ${width}: odkaz na kartičky`, (await summary.getByRole("link", { name: "Kartičky" }).getAttribute("href")) === "/flashcards?deck=1");
+  check(`souhrn ${width}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width < 800) {
+    await summary.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-exam-summary-mobile.png` });
+  } else {
+    await summary.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-exam-summary-desktop.png` });
   }
   check(`příprava ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
@@ -5179,6 +5268,36 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
 }
 await fetch(`${MOCK}/__mock/finance/reset`);
 
+// MRK-270 – Finance: roční přehled po měsících, posun roku, vlastní období a jeho validace, prázdné období.
+for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
+  await fetch(`${MOCK}/__mock/finance/reset`);
+  const { ctx, page, errors } = await open("/finance", viewport);
+  const section = page.locator("[data-finance-period]");
+  check(`období financí ${label}: aktuální rok`, await eventually(() => page.getByRole("heading", { name: "Období · Rok 2026" }).isVisible(), 6000));
+  const rows = section.locator("[data-period-months] tbody tr");
+  check(`období financí ${label}: 12 měsíců + celkem`, await eventually(async () => (await rows.count()) === 12
+    && (await section.locator("[data-period-total]").count()) === 1, 4000), String(await rows.count()));
+  check(`období financí ${label}: jiné měny zvlášť`, (await section.locator("[data-period-currencies]").count()) === 1);
+  check(`období financí ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  await section.screenshot({ path: `${OUT}finance-period-${label === "desktop" ? "desktop" : "mobile"}.png` });
+  await page.getByRole("button", { name: "Předchozí rok" }).click();
+  check(`období financí ${label}: předchozí rok je prázdný`, await eventually(async () => await page.getByRole("heading", { name: "Období · Rok 2025" }).isVisible()
+    && (await section.locator("[data-period-empty]").count()) === 1, 4000));
+  await section.getByRole("radio", { name: "Vlastní období" }).click();
+  await section.locator("[data-period-from]").fill("2026-12-01");
+  await section.locator("[data-period-to]").fill("2026-11-01");
+  check(`období financí ${label}: neplatné období se nehledá`, await eventually(() => section.getByText("Datum do je před datem od.").isVisible(), 3000)
+    && await section.getByRole("button", { name: "Zobrazit" }).isDisabled());
+  await section.locator("[data-period-from]").fill("2026-09-01");
+  await section.locator("[data-period-to]").fill("2026-10-31");
+  await section.getByRole("button", { name: "Zobrazit" }).click();
+  check(`období financí ${label}: vlastní období po měsících`, await eventually(async () => await page.getByRole("heading", { name: "Období · 1. 9. 2026 – 31. 10. 2026" }).isVisible()
+    && (await rows.count()) === 2, 4000), String(await rows.count()));
+  check(`období financí ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch(`${MOCK}/__mock/finance/reset`);
+
 // MRK-66 – Finance: měsíční přehled na /finance (součty, kategorie, největší výdaje, ke kontrole, posun měsíce).
 for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mobil", { width: 390, height: 844 }]]) {
   await fetch(`${MOCK}/__mock/finance/reset`);
@@ -5278,6 +5397,40 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
     await ctx.close();
   }
   await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
+}
+
+// MRK-264: Kalendář – mapa vytíženosti 14 dní (desktop + mobil): dlaždice, detail dne, termíny s odkazy, odhad zvlášť
+// Mock API Kalendář nemá → /calendar a jeho read endpointy se tu podstrčí jen pro tuto sekci.
+async function stubCalendar(page) {
+  const headers = { "Access-Control-Allow-Origin": BASE, "Access-Control-Allow-Credentials": "true" };
+  await page.route(/^http:\/\/127\.0\.0\.1:8000\/calendar(\/(occurrences|free-blocks|timetable))?(\?.*)?$/, async (route) => {
+    const u = new URL(route.request().url());
+    const start = u.searchParams.get("start"), end = u.searchParams.get("end");
+    const body = u.pathname === "/calendar"
+      ? { today: "2026-10-11", events: [], history: [], sources: [], moodle_configured: false, configured: false, available_sources: [] }
+      : u.pathname === "/calendar/timetable" ? { entries: [] }
+      : u.pathname === "/calendar/occurrences" ? { start, end, truncated: false, occurrences: [] }
+      : { start, end, truncated: false, blocks: [] };
+    await route.fulfill({ status: 200, contentType: "application/json", headers, body: JSON.stringify(body) });
+  });
+}
+for (const width of [1366, 390]) {
+  const { ctx, page, errors } = await open("/calendar", { width, height: 900, setup: stubCalendar });
+  const map = page.getByTestId("load-map");
+  await map.waitFor({ timeout: 5000 });
+  check(`vytíženost ${width}: 14 dní`, (await map.getByTestId("load-day").count()) === 14);
+  check(`vytíženost ${width}: plný den označený`, (await map.locator('[data-testid="load-day"][data-level="full"]').count()) === 1);
+  await map.getByTestId("load-day").nth(2).click();
+  const detail = map.getByTestId("load-day-detail");
+  check(`vytíženost ${width}: odhad práce zvlášť`, (await detail.getByTestId("load-day-estimate").innerText()).includes("odhad práce 1 h 30 min · 1 bez odhadu"));
+  check(`vytíženost ${width}: termíny s odkazy`, (await detail.getByRole("link", { name: "Napsat esej" }).getAttribute("href")) === "/tasks?task=5"
+    && (await detail.getByRole("link", { name: "Písemka z matiky" }).getAttribute("href")) === "/school?exam=1");
+  check(`vytíženost ${width}: celodenní čas neblokuje`, (await detail.innerText()).includes("Exkurze") && (await detail.getByTestId("load-day-text").innerText()) === "obsazeno 3 h · volno 12 h");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(`vytíženost ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
+  await map.screenshot({ path: `${OUT}calendar-load-map-${width}.png` });
+  check(`vytíženost ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
 }
 
 await browser.close();

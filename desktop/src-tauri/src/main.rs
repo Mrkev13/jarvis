@@ -12,6 +12,8 @@ mod look_cmd;
 mod perf_monitor;
 mod roaming;
 mod system;
+mod timer_window;
+mod tray;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,8 +39,6 @@ use agent_core::roam::Roamer;
 use agent_core::shortcuts;
 use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_updater::UpdaterExt;
@@ -83,6 +83,8 @@ struct Shared {
     shown: Mutex<Option<bool>>,
     /// MRK-205: průběžné měření výkonu draka
     perf: Mutex<perf_monitor::PerfState>,
+    /// MRK-244: stopky a odpočet z okna časovače (běží v agentovi, i bez okna)
+    mini: Mutex<agent_core::minitimer::MiniTimers>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -447,6 +449,7 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         run_due_power(&shared.timer, &exec, &shared.state, Instant::now());
         track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app);
+        timer_window::tick(&shared, &app);
         if Instant::now() >= next_dragon {
             next_dragon = Instant::now() + DRAGON_EVERY;
             dragon_tick(&shared, &app, shared.mascot_shown());
@@ -1151,92 +1154,6 @@ fn show_window(app: &AppHandle) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Otevřít Jarvise", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause", "Pozastavit / obnovit", true, None::<&str>)?;
-    let cancel = MenuItem::with_id(app, "cancel", "Zrušit časovač napájení", true, None::<&str>)?;
-    let mascot = MenuItem::with_id(
-        app,
-        "mascot",
-        "Jarvis na ploše: zobrazit / skrýt",
-        true,
-        None::<&str>,
-    )?;
-    // MRK-188: ruční ovládání draka – má přednost před osobností i rozběhnutým výletem
-    let home = MenuItem::with_id(
-        app,
-        "dragon_home",
-        "Drak: zpět na bidýlko",
-        true,
-        None::<&str>,
-    )?;
-    let anchor = MenuItem::with_id(
-        app,
-        "dragon_anchor",
-        "Drak: ukotvit / pustit na procházky",
-        true,
-        None::<&str>,
-    )?;
-    let through = MenuItem::with_id(
-        app,
-        "dragon_through",
-        "Drak: průchozí pro myš (zapnout / vypnout)",
-        true,
-        None::<&str>,
-    )?;
-    // MRK-204: chat s Jarvisem u draka
-    let chat = MenuItem::with_id(app, "dragon_chat", "Napsat Jarvisovi…", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Ukončit", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &open, &chat, &pause, &cancel, &sep2, &mascot, &home, &anchor, &through, &sep, &quit,
-        ],
-    )?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Jarvis pro PC")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            let shared = app.state::<Arc<Shared>>();
-            match event.id().as_ref() {
-                "open" => show_window(app),
-                "pause" => {
-                    let _ = shared.set_paused(None);
-                }
-                "cancel" => {
-                    lock(&shared.timer).cancel();
-                    lock(&shared.state).pending_power = None;
-                }
-                "quit" => app.exit(0),
-                // ovládání draka sdílí s rychlým menu (MRK-202); položky rychlého menu mají vlastní handler
-                id if !id.starts_with("pop_") => {
-                    if let Some(action) = dragon_menu::parse(id) {
-                        dragon_menu::run(app, action);
-                    }
-                }
-                _ => {}
-            }
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_window(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
-    Ok(())
-}
-
 fn config_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -1288,6 +1205,7 @@ fn main() {
         shortcut_error: Mutex::new(None),
         shown: Mutex::new(None),
         perf: Mutex::new(perf_monitor::PerfState::default()),
+        mini: Mutex::new(agent_core::minitimer::MiniTimers::default()),
     });
 
     tauri::Builder::default()
@@ -1334,6 +1252,10 @@ fn main() {
             chat_window::chat_send,
             chat_window::chat_confirm,
             chat_window::chat_reject,
+            timer_window::timers_state,
+            timer_window::timers_action,
+            timer_window::work_timer_state,
+            timer_window::work_timer_action,
             reset_dragon_history,
             set_dragon,
             look_cmd::set_dragon_look,
@@ -1347,7 +1269,7 @@ fn main() {
             perf_monitor::perf_reset
         ])
         .setup(move |app| {
-            build_tray(app.handle())?;
+            tray::build_tray(app.handle())?;
             // MRK-205: velikost draka z nastavení ještě před umístěním (uložené bidýlko je pro tuhle velikost)
             roaming::resize_mascot(&shared, app.handle(), false);
             if let Some(w) = app.get_webview_window(MASCOT) {
