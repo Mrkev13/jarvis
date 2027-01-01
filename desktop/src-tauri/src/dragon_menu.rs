@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{chat_window, lock, open_hub_now, roaming, show_window, Shared};
+use crate::{chat_window, lock, open_hub_now, roaming, show_window, timer_window, Shared};
 
 /// Položky rychlého menu mají předponu, aby je nezpracoval i handler menu v liště.
 const POPUP: &str = "pop_";
@@ -22,6 +22,8 @@ pub enum Action {
     Settings,
     /// MRK-204: okno chatu u draka
     Chat,
+    /// MRK-244: okno časovače (stopky, odpočet, směna)
+    Timer,
     /// MRK-216: soustředění na tolik minut / ukončit
     Focus(u32),
     FocusEnd,
@@ -37,6 +39,7 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_hub" => Action::Hub,
         "dragon_settings" => Action::Settings,
         "dragon_chat" => Action::Chat,
+        "dragon_timer" => Action::Timer,
         "dragon_focus_end" => Action::FocusEnd,
         other => {
             let minutes: u32 = other.strip_prefix("dragon_focus_")?.parse().ok()?;
@@ -62,6 +65,9 @@ pub fn run(app: &AppHandle, action: Action) {
         Action::Settings => show_window(app),
         Action::Chat => {
             let _ = chat_window::open(app);
+        }
+        Action::Timer => {
+            let _ = timer_window::open(app);
         }
         // MRK-216: drak si sedne na bidýlko (stranou) a ztichne; výlety a uhýbání hlídá `bubble_free`
         Action::Focus(minutes) => {
@@ -131,6 +137,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         true,
         None::<&str>,
     )?;
+    let timer = MenuItem::with_id(app, id("dragon_timer"), "Časovač…", true, None::<&str>)?;
     let hub = MenuItem::with_id(app, id("dragon_hub"), "Otevřít Hub", true, None::<&str>)?;
     let settings = MenuItem::with_id(
         app,
@@ -162,7 +169,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             .collect::<tauri::Result<_>>()?,
     };
     let sep = PredefinedMenuItem::separator(app)?;
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &sep];
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &timer, &sep];
     items.extend(
         focus_items
             .iter()
@@ -196,6 +203,7 @@ mod tests {
             ("dragon_hub", Action::Hub),
             ("dragon_settings", Action::Settings),
             ("dragon_chat", Action::Chat),
+            ("dragon_timer", Action::Timer),
         ] {
             assert_eq!(parse(id), Some(action));
             assert_eq!(parse(&format!("{POPUP}{id}")), Some(action));

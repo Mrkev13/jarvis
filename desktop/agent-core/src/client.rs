@@ -277,6 +277,29 @@ impl crate::chat::ChatApi for HttpHub {
     }
 }
 
+/// MRK-244: časovač směny (MRK-240) z malého okna u draka – stejná služba Hubu jako na webu a v telefonu.
+impl crate::minitimer::WorkTimerApi for HttpHub {
+    fn work_timer(&self) -> Result<serde_json::Value, ApiError> {
+        self.agent
+            .get(&format!("{}/device/agent/work-timer", self.base))
+            .set("Authorization", &self.auth())
+            .call()
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn work_timer_command(&self, action: &str) -> Result<serde_json::Value, ApiError> {
+        self.agent
+            .post(&format!("{}/device/agent/work-timer", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(serde_json::json!({"action": action}))
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+}
+
 impl GreetingApi for HttpHub {
     fn greeting(&self) -> Result<Greeting, ApiError> {
         let resp = self

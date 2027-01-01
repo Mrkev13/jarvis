@@ -52,3 +52,6 @@ media/
 
 # idempotent dev bootstrap stamps (scripts/setup-dev.sh)
 .dev-setup/
+
+# MRK-275: local performance report (PERF_REPORT_DIR)
+perf-report/

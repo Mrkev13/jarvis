@@ -171,6 +171,8 @@ Only when a module truly needs user files (e.g. WoT milestone screenshots, `docs
 ## 13. Operations and quality
 - [ ] Config via `env_config` (documented in `.env.template` and AGENTS.md); feature toggle only if needed.
 - [ ] Scheduler work (if any): an idempotent, bounded `ScheduledStep(name, run(db))` in `integrations.hourly`
+- [ ] A job that needs its own interval (not hourly): `IntervalJob(name, seconds, run())` in `integrations.interval_jobs` –
+  the scheduler skips it while the module is disabled; never register module jobs directly in `scheduler_service`.
       (runs only while the module is available; infrastructure jobs stay in `scheduler_service`).
 - [ ] Logs without secrets or private content.
 - [ ] Tests: domain behaviour, boundaries (DST, empty data, caps), failure handling; fake clocks/LLMs only;

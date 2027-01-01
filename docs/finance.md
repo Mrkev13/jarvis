@@ -25,6 +25,15 @@ What that means in code (one rule, `backend/finance_ai_policy.py`):
 Not affected: the Finance page and REST API, Search, the dashboard widget, Quick Add, What Changed
 (all deterministic, no LLM). Any future AI access to Finance is a separate, explicit decision.
 
+**Regression sieve (MRK-276, `backend/tests/test_finance_ai_sieve.py`).** Synthetic canaries (unique counterparty,
+account name, amounts in every written form, a Finance goal, a Finance notification and Activity row) are put into
+Finance, then the existing AI paths run and none may contain them: the chat (`ai.ask_ai` with a fake LLM that calls
+every offered READ tool – system prompt, CURRENT STATE, tool schemas, tool results, answer sources of MRK-257), the
+daily briefing (snapshot and LLM messages), the weekly review, the evening review (MRK-256) and the Vision payload
+(only question + image). The user's own question is not counted as a leak. A test injects a leak on purpose and the
+sieve must catch it; removing the `finance_ai_policy` filters makes the sieve fail. The local Finance export (no AI)
+must still contain the canaries. New AI-facing paths (e.g. cross-module links, MRK-237) belong in this sieve.
+
 ## Work no longer writes Finance (MRK-60)
 
 Work sessions used to create a Finance income transaction (`sync_to_finance`, default true). With bank imports
@@ -227,6 +236,17 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
   31. 10. 2026“, link to the import's transactions) built from the payload counts only (`adapter` added to the
   payload). Category overrides collapse into one item per Prague day („Změny kategorií transakcí: N“) through the
   generic `ChangeDraft.group` (`change_feed._collapse_groups`).
+
+## Year overview and custom period (MRK-270)
+
+- `GET /finance/overview/period?year=YYYY` (default = current Prague year) or `?from=YYYY-MM-DD&to=YYYY-MM-DD`
+  (inclusive, at most 36 months; `year` and `from/to` together → 422). Same rules as the month overview: voided rows
+  never count, transfers separately, every currency on its own without conversion, Prague `booked_on` dates.
+- Result: period totals, one row per month (clipped to the period, `partial` / `future` flags) whose sums equal the
+  period totals exactly, spending by category, the 5 largest expenses and other currencies (period + per month).
+  Computed on request (one SQL `SUM … GROUP BY currency` per month) – no new tables, no stored summaries.
+- **UI only**: the `/finance` page section „Roční přehled a období“ (year navigation, custom from–to). Never an AI tool,
+  context or Jarvis on the PC (MRK-60); a test checks the AI layer does not reference it.
 
 ## Real-data acceptance (MRK-68)
 

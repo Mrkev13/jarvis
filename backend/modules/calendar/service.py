@@ -128,7 +128,11 @@ def import_ics(db, source: CalendarSource, data: bytes, *, now=None) -> dict:
         raise ValueError('Calendar import time must be aware')
     parsed = parse_ics(data, source.timezone)
     stats['errors'] = parsed.errors
+    from modules.calendar.google_projection import projected_uids
+    echoes = projected_uids(db)  # MRK-144: co Hub sám zapsal do Googlu, se zpět nepřevezme (skutečné iCalUID)
     for incoming in parsed.events:
+        if incoming.external_uid in echoes:
+            continue
         row = db.query(CalendarEvent).filter_by(source_id=source.id, external_uid=incoming.external_uid,
                                                recurrence_id=incoming.recurrence_id).populate_existing().one_or_none()
         created = row is None

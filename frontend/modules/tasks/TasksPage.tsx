@@ -29,14 +29,19 @@ import {
   emptyTaskForm,
   emptyText,
   PRIORITY_OPTIONS,
+  SORT_OPTIONS,
+  sortableView,
   taskBody,
   taskForm,
   targetTaskId,
   taskMeta,
   TASK_VIEWS,
+  tasksUrl,
+  urgencyBadge,
   VIEW_OPTIONS,
   type Task,
   type TaskForm,
+  type TaskSort,
   type TasksPayload,
   type TaskView,
 } from "./lib";
@@ -79,7 +84,8 @@ function TasksPageInner() {
       .catch(() => undefined); // neexistující úkol = zůstane výchozí pohled
     return () => { alive = false; };
   }, [target, router]);
-  const res = useApiResource<TasksPayload>(`/tasks?view=${view}`);
+  const [sort, setSort] = useState<TaskSort>("due");
+  const res = useApiResource<TasksPayload>(tasksUrl(view, sort));
   const goals = useApiResource<{ goals: { id: number; title: string }[] }>("/tasks/goals");
   const [form, setForm] = useState<TaskForm>(() => emptyTaskForm());
   const [editing, setEditing] = useState<Task | null>(null);
@@ -137,6 +143,7 @@ function TasksPageInner() {
   function renderTask(t: Task, idx: number) {
     const busy = busyId === t.id;
     const done = t.status === "done";
+    const urgent = urgencyBadge(t, sort);
     return (
       <EntityRow
         key={t.id}
@@ -149,8 +156,9 @@ function TasksPageInner() {
         title={<span data-testid="task-title">{t.title}</span>}
         badges={
           <>
-            {t.overdue ? <StatusBadge tone="danger" dot>po termínu</StatusBadge> : null}
-            {t.priority === "high" ? <StatusBadge tone="warning">vysoká priorita</StatusBadge> : null}
+            {urgent ? <span data-testid="task-urgency"><StatusBadge tone={urgent.tone}>{urgent.label}</StatusBadge></span> : null}
+            {t.overdue && !urgent ? <StatusBadge tone="danger" dot>po termínu</StatusBadge> : null}
+            {t.priority === "high" && urgent?.label !== "vysoká priorita" ? <StatusBadge tone="warning">vysoká priorita</StatusBadge> : null}
             {t.priority === "low" ? <StatusBadge tone="neutral">nízká priorita</StatusBadge> : null}
             {done ? <StatusBadge tone="success" dot>hotovo</StatusBadge> : null}
           </>
@@ -202,7 +210,20 @@ function TasksPageInner() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className="min-w-0 space-y-4">
-          <Tabs id="tasks-view" label="Pohled na úkoly" items={tabs} value={view} onChange={setView} className="max-w-full flex-wrap" />
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <Tabs id="tasks-view" label="Pohled na úkoly" items={tabs} value={view} onChange={setView} className="max-w-full flex-wrap" />
+            {sortableView(view) ? (
+              <label className="flex items-center gap-2 text-sm text-ink-muted">
+                Řazení
+                <select value={sort} onChange={(e) => setSort(e.target.value as TaskSort)} className={`${fieldClass} w-auto`} data-testid="tasks-sort">
+                  {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            ) : null}
+          </div>
+          {sortableView(view) && sort === "urgency" ? (
+            <p className="text-xs text-ink-muted">Nahoře po termínu, pak co končí do týdne, vysoká priorita, ostatní s termínem a nakonec bez termínu. Odhad času pořadí nemění.</p>
+          ) : null}
           <div role="tabpanel" id="tasks-view-panel" aria-labelledby={`tasks-view-${view}`}>
             {res.loading && !data ? (
               <LoadingState lines={4} label="Načítám úkoly…" />
