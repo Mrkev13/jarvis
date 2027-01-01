@@ -52,6 +52,9 @@ python3 scripts/arch_check.py   # principy P4/P6/P12/P16 – dluh smí jen klesa
 
 Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm run build`
 
+- Výkon (MRK-275): `backend/tests/test_perf_budget.py` (SQL dotazy a velikost odpovědí proti `perf_baseline.json`) a
+  `node scripts/bundle-size.mjs` po buildu (proti `bundle-baseline.json`). Záměrný nárůst = přepsat baseline a zdůvodnit
+  v PR; viz [docs/performance-budget.md](docs/performance-budget.md).
 - Migrace: CI dělá na PostgreSQL `upgrade head → downgrade -1 → upgrade head` + kontrolu driftu.
   Lokálně opt-in přes `TEST_POSTGRES_URL` (jednorázová DB s `test` v názvu).
 - UI: `frontend/scripts/ui-check-run.sh [ui|flags|flags-off|changes] [--no-build]` – build, mock API z fixtures
