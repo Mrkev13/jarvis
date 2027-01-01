@@ -14,6 +14,7 @@ mod roaming;
 mod system;
 mod timer_window;
 mod tray;
+mod vision_pick;
 mod vision_window;
 
 use std::path::PathBuf;
@@ -1257,6 +1258,7 @@ fn main() {
         ))
         .manage(shared.clone())
         .manage(vision_window::VisionShared::default())
+        .manage(vision_pick::PickState::default())
         .invoke_handler(tauri::generate_handler![
             get_state,
             pair,
@@ -1302,7 +1304,9 @@ fn main() {
             vision_window::vision_current,
             vision_window::vision_preview,
             vision_window::vision_cancel,
-            vision_window::vision_send
+            vision_window::vision_send,
+            vision_pick::vision_pick_done,
+            vision_pick::vision_pick_cancel
         ])
         .setup(move |app| {
             tray::build_tray(app.handle())?;
@@ -1366,6 +1370,10 @@ fn main() {
                 if let WindowEvent::CloseRequested { .. } = event {
                     vision_window::closed(window.app_handle());
                 }
+                return;
+            }
+            // MRK-211: výběr výřezu se zavře doopravdy (Alt+F4 = zrušit)
+            if window.label() == vision_pick::PICK {
                 return;
             }
             // zavření okna jen skryje – agent běží dál v oznamovací oblasti

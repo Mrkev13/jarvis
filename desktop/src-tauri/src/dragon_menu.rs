@@ -28,6 +28,8 @@ pub enum Action {
     Timer,
     /// MRK-209: vyfotit naposledy aktivní okno a ukázat náhled (odešle se až po Odeslat)
     Vision,
+    /// MRK-211: vybrat výřez obrazovky tažením
+    VisionRegion,
     /// MRK-216: soustředění na tolik minut / ukončit
     Focus(u32),
     FocusEnd,
@@ -45,6 +47,7 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_chat" => Action::Chat,
         "dragon_timer" => Action::Timer,
         "dragon_vision" => Action::Vision,
+        "dragon_vision_region" => Action::VisionRegion,
         "dragon_focus_end" => Action::FocusEnd,
         other => {
             let minutes: u32 = other.strip_prefix("dragon_focus_")?.parse().ok()?;
@@ -78,6 +81,11 @@ pub fn run(app: &AppHandle, action: Action) {
         Action::Vision => {
             if app.state::<vision_window::VisionShared>().offered() {
                 vision_window::start(app);
+            }
+        }
+        Action::VisionRegion => {
+            if app.state::<vision_window::VisionShared>().offered() {
+                crate::vision_pick::start(app);
             }
         }
         // MRK-216: drak si sedne na bidýlko (stranou) a ztichne; výlety a uhýbání hlídá `bubble_free`
@@ -157,6 +165,13 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         true,
         None::<&str>,
     )?;
+    let vision_region = MenuItem::with_id(
+        app,
+        id("dragon_vision_region"),
+        "Ukázat Jarvisovi výřez…",
+        true,
+        None::<&str>,
+    )?;
     let vision_offered = app.state::<vision_window::VisionShared>().offered();
     let hub = MenuItem::with_id(app, id("dragon_hub"), "Otevřít Hub", true, None::<&str>)?;
     let settings = MenuItem::with_id(
@@ -192,6 +207,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat];
     if vision_offered {
         items.push(&vision);
+        items.push(&vision_region);
     }
     items.extend([&timer as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &sep]);
     items.extend(
@@ -229,6 +245,7 @@ mod tests {
             ("dragon_chat", Action::Chat),
             ("dragon_timer", Action::Timer),
             ("dragon_vision", Action::Vision),
+            ("dragon_vision_region", Action::VisionRegion),
         ] {
             assert_eq!(parse(id), Some(action));
             assert_eq!(parse(&format!("{POPUP}{id}")), Some(action));
