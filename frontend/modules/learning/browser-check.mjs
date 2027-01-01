@@ -71,7 +71,7 @@ const api = async (p) => (await fetch(API + p)).json();
   const body = await api("/learning");
   const ccna = body.items.find((i) => i.title.startsWith("CCNA"));
   check("learning: dokončeno má den dokončení", Boolean(ccna?.completed_on) && ccna.status === "completed");
-  check("learning: souhrn „Dokončeno letos" = 1", body.summary.completed_this_year === 1);
+  check("learning: souhrn „Dokončeno letos“ = 1", body.summary.completed_this_year === 1);
 
   // archivace a obnovení
   await page.getByRole("button", { name: "Archivovat: Python pro analýzu dat" }).click();
