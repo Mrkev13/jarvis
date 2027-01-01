@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
+  ActionMenu,
   Button,
   Card,
   CardHeader,
@@ -43,6 +44,7 @@ import {
   type ItemForm,
   type LearningItem,
   type LearningPayload,
+  type LearningStatus,
 } from "./lib";
 
 /** Odkaz na doklad mimo Hub (nová karta, bez předání referreru). */
@@ -142,18 +144,18 @@ export default function LearningPage() {
 
   function renderDetail(item: LearningItem) {
     return (
-      <div className="mt-3 space-y-4 border-t border-white/10 pt-3" data-testid="learning-detail">
+      <div className="space-y-4 pt-3" data-testid="learning-detail">
         {item.url || item.credential_id || item.goal_title || item.note ? (
-          <dl className="grid gap-1 text-sm text-slate-300">
-            {item.url ? <div><dt className="inline text-slate-400">Doklad / odkaz: </dt><dd className="inline break-all"><ExtLink href={item.url}>{item.url}</ExtLink></dd></div> : null}
-            {item.credential_id ? <div><dt className="inline text-slate-400">Číslo certifikátu: </dt><dd className="inline">{item.credential_id}</dd></div> : null}
-            {item.goal_title ? <div><dt className="inline text-slate-400">Cíl: </dt><dd className="inline"><TextLink href="/goals">{item.goal_title}</TextLink></dd></div> : null}
-            {item.note ? <div><dt className="inline text-slate-400">Poznámka: </dt><dd className="inline whitespace-pre-line">{item.note}</dd></div> : null}
+          <dl className="grid gap-1 text-sm text-ink-muted">
+            {item.url ? <div><dt className="inline text-ink-muted">Doklad / odkaz: </dt><dd className="inline break-all"><ExtLink href={item.url}>{item.url}</ExtLink></dd></div> : null}
+            {item.credential_id ? <div><dt className="inline text-ink-muted">Číslo certifikátu: </dt><dd className="inline">{item.credential_id}</dd></div> : null}
+            {item.goal_title ? <div><dt className="inline text-ink-muted">Cíl: </dt><dd className="inline"><TextLink href="/goals">{item.goal_title}</TextLink></dd></div> : null}
+            {item.note ? <div><dt className="inline text-ink-muted">Poznámka: </dt><dd className="inline whitespace-pre-line">{item.note}</dd></div> : null}
           </dl>
         ) : null}
 
         <section aria-label={`Milníky: ${item.title}`} className="space-y-2">
-          <h3 className="text-sm font-semibold text-slate-200">Milníky</h3>
+          <h3 className="text-sm font-semibold text-ink">Milníky</h3>
           {item.milestones.length ? (
             <ul className="space-y-1">
               {item.milestones.map((m) => {
@@ -165,8 +167,8 @@ export default function LearningPage() {
                       onClick={() => void act(key, `/learning/milestones/${m.id}/done`, { done: !m.done })}>
                       <span aria-hidden="true">{m.done ? "✓" : "○"}</span>
                     </Button>
-                    <span className={m.done ? "text-slate-300" : "text-slate-100"}>{m.title}</span>
-                    {m.done_on ? <span className="text-xs text-slate-400">splněno {dateCz(m.done_on)}</span> : null}
+                    <span className={m.done ? "text-ink-muted" : "text-ink"}>{m.title}</span>
+                    {m.done_on ? <span className="text-xs text-ink-muted">splněno {dateCz(m.done_on)}</span> : null}
                     {m.evidence_url ? <ExtLink href={m.evidence_url} className="text-xs">doklad</ExtLink> : null}
                     <Button size="sm" variant="ghost" disabled={busyKey === key} aria-label={`Smazat milník: ${m.title}`}
                       onClick={() => void act(key, `/learning/milestones/${m.id}`, undefined, "DELETE")}>
@@ -177,7 +179,7 @@ export default function LearningPage() {
               })}
             </ul>
           ) : (
-            <p className="text-sm text-slate-400">Zatím bez milníků – přidej ověřitelné kroky (modul, test, projekt).</p>
+            <p className="text-sm text-ink-muted">Zatím bez milníků – přidej ověřitelné kroky (modul, test, projekt).</p>
           )}
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
             <FormField label="Nový milník">
@@ -193,7 +195,7 @@ export default function LearningPage() {
         </section>
 
         <section aria-label={`Čas: ${item.title}`} className="space-y-2">
-          <h3 className="text-sm font-semibold text-slate-200">Čas · celkem {item.minutes_total_label}</h3>
+          <h3 className="text-sm font-semibold text-ink">Čas · celkem {item.minutes_total_label}</h3>
           <div className="grid gap-2 sm:grid-cols-[8rem_10rem_minmax(0,1fr)_auto] sm:items-end">
             <FormField label="Kolik">
               {(p) => <input {...p} value={timeDraft.minutes} placeholder="90 nebo 1:30" onChange={(e) => setTimeDraft((d) => ({ ...d, minutes: e.target.value }))} className={fieldClass} />}
@@ -209,7 +211,7 @@ export default function LearningPage() {
             </Button>
           </div>
           {item.time_entries.length ? (
-            <ul className="space-y-1 text-sm text-slate-300">
+            <ul className="space-y-1 text-sm text-ink-muted">
               {item.time_entries.map((t) => (
                 <li key={t.id} className="flex flex-wrap items-center gap-2">
                   <span>{dateCz(t.day)} · {t.label}{t.note ? ` · ${t.note}` : ""}</span>
@@ -230,52 +232,61 @@ export default function LearningPage() {
     const key = `item-${item.id}`;
     const busy = busyKey === key;
     const open = openId === item.id;
+    const [primary, ...other] = nextStatuses(item.status);
+    const setStatus = (s: LearningStatus) =>
+      void act(key, `/learning/items/${item.id}/status`, { status: s, expected_status: item.status });
     return (
-      <EntityRow
-        key={item.id}
-        searchTarget={`item-${item.id}`}
-        style={staggerStyle(idx)}
-        className="motion-card"
-        tone={item.expired ? "warning" : "neutral"}
-        muted={item.status === "dropped"}
-        busy={busy}
-        title={<span data-testid="learning-title">{item.title}</span>}
-        badges={
-          <>
-            <StatusBadge tone={STATUS_TONE[item.status]} dot><span data-testid="learning-status">{item.status_label}</span></StatusBadge>
-            {item.expired ? <StatusBadge tone="warning">platnost skončila</StatusBadge> : null}
-          </>
-        }
-        meta={<span data-testid="learning-meta">{itemMeta(item)}</span>}
-        actions={
-          <>
-            {nextStatuses(item.status).map((s) => (
-              <Button key={s} size="sm" variant={s === "completed" ? "secondary" : "ghost"} busy={busy} busyLabel="Ukládám…"
-                aria-label={`${STATUS_ACTION[s]}: ${item.title}`}
-                onClick={() => void act(key, `/learning/items/${item.id}/status`, { status: s, expected_status: item.status })}>
-                {STATUS_ACTION[s]}
+      <Fragment key={item.id}>
+        <EntityRow
+          searchTarget={`item-${item.id}`}
+          style={staggerStyle(idx)}
+          className="motion-card"
+          tone={item.expired ? "warning" : "neutral"}
+          muted={item.status === "dropped"}
+          busy={busy}
+          title={<span data-testid="learning-title">{item.title}</span>}
+          badges={
+            <>
+              <StatusBadge tone={STATUS_TONE[item.status]} dot><span data-testid="learning-status">{item.status_label}</span></StatusBadge>
+              {item.expired ? <StatusBadge tone="warning">platnost skončila</StatusBadge> : null}
+            </>
+          }
+          meta={<span data-testid="learning-meta">{itemMeta(item)}</span>}
+          actions={
+            <>
+              <Button size="sm" variant="secondary" busy={busy} busyLabel="Ukládám…"
+                aria-label={`${STATUS_ACTION[primary]}: ${item.title}`} onClick={() => setStatus(primary)}>
+                {STATUS_ACTION[primary]}
               </Button>
-            ))}
-            <Button size="sm" variant="ghost" aria-expanded={open} aria-label={`${open ? "Skrýt" : "Detail"}: ${item.title}`}
-              onClick={() => setOpenId(open ? null : item.id)}>
-              {open ? "Skrýt" : "Detail"}
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} aria-label={`Upravit: ${item.title}`}
-              onClick={() => { setEditId(item.id); setForm(itemForm(item)); }}>
-              Upravit
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} aria-label={`Archivovat: ${item.title}`}
-              onClick={() => setArchiveTarget(item)}>
-              Archivovat
-            </Button>
-          </>
-        }
-      >
-        {item.progress_pct !== null ? (
-          <Progress value={item.progress_pct} size="sm" label={`Milníky ${item.title}`} className="mt-2" />
+              <Button size="sm" variant="ghost" aria-expanded={open} aria-controls={`learning-detail-${item.id}`}
+                aria-label={`${open ? "Skrýt" : "Detail"}: ${item.title}`} onClick={() => setOpenId(open ? null : item.id)}>
+                {open ? "Skrýt" : "Detail"}
+              </Button>
+              <ActionMenu
+                icon="more"
+                variant="ghost"
+                ariaLabel={`Další akce: ${item.title}`}
+                disabled={busy}
+                items={[
+                  ...other.map((s) => ({ label: STATUS_ACTION[s], ariaLabel: `${STATUS_ACTION[s]}: ${item.title}`, onSelect: () => setStatus(s) })),
+                  { label: "Upravit", ariaLabel: `Upravit: ${item.title}`, onSelect: () => { setEditId(item.id); setForm(itemForm(item)); } },
+                  { label: "Archivovat", ariaLabel: `Archivovat: ${item.title}`, tone: "danger" as const, onSelect: () => setArchiveTarget(item) },
+                ]}
+              />
+            </>
+          }
+        >
+          {item.progress_pct !== null ? (
+            <Progress value={item.progress_pct} size="sm" label={`Milníky ${item.title}`} className="mt-2" />
+          ) : null}
+        </EntityRow>
+        {/* detail na celou šířku pod řádkem (ve sloupci vedle akcí by byl moc úzký) */}
+        {open ? (
+          <li id={`learning-detail-${item.id}`} className="rounded-[var(--radius-control)] border border-line-subtle bg-surface-2 px-3 pb-3 md:px-4">
+            {renderDetail(item)}
+          </li>
         ) : null}
-        {open ? renderDetail(item) : null}
-      </EntityRow>
+      </Fragment>
     );
   }
 

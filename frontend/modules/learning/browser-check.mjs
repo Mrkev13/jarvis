@@ -74,10 +74,11 @@ const api = async (p) => (await fetch(API + p)).json();
   check("learning: souhrn „Dokončeno letos“ = 1", body.summary.completed_this_year === 1);
 
   // archivace a obnovení
-  await page.getByRole("button", { name: "Archivovat: Python pro analýzu dat" }).click();
+  await page.getByRole("button", { name: "Další akce: Python pro analýzu dat" }).click();
+  await page.getByRole("menuitem", { name: "Archivovat: Python pro analýzu dat" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Archivovat" }).click();
   await page.getByRole("button", { name: "Obnovit: Python pro analýzu dat" }).click();
-  await page.getByRole("button", { name: "Archivovat: Python pro analýzu dat" }).waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Další akce: Python pro analýzu dat" }).waitFor({ timeout: 5000 });
   check("learning: archivace a obnovení", (await api("/learning")).archived.length === 0);
   check("learning: bez chyb stránky", errors.length === 0, errors.join(" | "));
   await ctx.close();
