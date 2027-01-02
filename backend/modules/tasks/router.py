@@ -28,6 +28,16 @@ class VersionBody(BaseModel):
     expected_updated_at: str | None = None
 
 
+class BulkItem(BaseModel):
+    id: int
+    expected_updated_at: str | None = None
+
+
+class BulkBody(BaseModel):
+    action: str
+    items: list[BulkItem]
+
+
 class ReminderBody(BaseModel):
     remind_at_local: str | None = None
 
@@ -79,6 +89,12 @@ def tasks_goal_options():
                           if not is_goal_inactive(g.status) and not is_finance_goal(g.source)
                           and (g.area or "").strip().lower() != "finance"]}
     return _run(go)
+
+
+@router.post("/bulk")
+def tasks_bulk(body: BulkBody):
+    """MRK-268: hromadné dokončení / archivace; výsledek po položkách (částečné selhání se hlásí, nic nepředstírá)."""
+    return _run(lambda db: service.bulk_action(db, body.action, [i.model_dump() for i in body.items]))
 
 
 @router.get("/{task_id}")
