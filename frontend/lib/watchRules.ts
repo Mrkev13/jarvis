@@ -31,6 +31,10 @@ export const PARAM_LABELS: Record<string, { label: string; unit: string; min: nu
   // MRK-171 hraní před zkouškou
   days_before: { label: "Dní před zkouškou", unit: "dní", min: 1, max: 30, integer: true },
   hours_threshold: { label: "Upozornit od", unit: "h hraní/den", min: 0.5, max: 12 },
+  // chytrá upozornění (zkouška bez procvičení, předplatné, návyky, úkoly bez času)
+  lookback_days: { label: "Procvičování za posledních", unit: "dní", min: 1, max: 30, integer: true },
+  days_ahead: { label: "Kolik dní dopředu", unit: "dní", min: 0, max: 14, integer: true },
+  missed_days: { label: "Upozornit po", unit: "vynechaných dnech", min: 2, max: 14, integer: true },
 };
 
 export function editableParams(rule: WatchRule): [string, number][] {
