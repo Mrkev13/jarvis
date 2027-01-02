@@ -4,14 +4,14 @@ MRK-251: fotbalová evidence zápasů a tréninků v modulu Fitness – tabulka 
 účast, pozice, minuty, soupeř, poznámka, volitelný odkaz na existující trénink / rehabilitaci, archivace).
 Jen nová tabulka, nic existujícího se nemění; downgrade ji zahodí.
 
-Revision ID: 0055_fitness_football
-Revises: 0057_record_links
+Revision ID: 0061_fitness_football
+Revises: 0060_finance_budgets
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0055_fitness_football"
-down_revision = "0057_record_links"
+revision = "0061_fitness_football"
+down_revision = "0060_finance_budgets"
 branch_labels = None
 depends_on = None
 

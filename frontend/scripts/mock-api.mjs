@@ -69,6 +69,24 @@ const EXPORT_CATALOG = {
 };
 const exportState = { calls: [] };
 
+// MRK-273: tvar `GET /system/consistency` (consistency_checks.run_checks) – pevné texty, počty a id, žádný obsah.
+const consistencyCheck = (key, label, status, count = 0, ids = [], error = null) => ({ key, area: "x", label,
+  hint: "Oprav záznam v příslušném modulu.", status, count, sample_ids: ids, error, duration_ms: 3 });
+const CONSISTENCY_REPORT = {
+  checked_at: "2027-01-10T09:00:00Z", sample_limit: 10, summary: { ok: 2, issues: 1, error: 1 },
+  checks: [
+    consistencyCheck("goals_progress_range", "Cíl s průběhem mimo 0–100 %", "ok"),
+    consistencyCheck("notifications_duplicate_open", "Víc nevyřešených upozornění se stejným klíčem", "issues", 12, [3, 5, 8, 9, 11, 14, 15, 20, 21, 22]),
+    consistencyCheck("delivery_events_orphan", "Historie doručení bez doručení", "error", 0, [], "OperationalError"),
+    consistencyCheck("work_sessions_invalid", "Směna s neplatnými hodinami nebo sazbou", "ok"),
+  ],
+};
+const CONSISTENCY_FINANCE = {
+  checked_at: "2027-01-10T09:00:00Z", sample_limit: 10, summary: { ok: 2, issues: 0, error: 0 },
+  checks: [consistencyCheck("finance_effective_category", "Transakce s účinnou kategorií jinou než ruční / pravidlová", "ok"),
+    consistencyCheck("work_sessions_missing_finance_tx", "Směna odkazuje na smazanou transakci", "ok")],
+};
+
 // MRK-269: tvar `GET /work/forecast` (work_forecast.forecast) – listopad, den 10, 5 směn, změna sazby 200 → 220.
 function workForecast(scenarioRaw) {
   const hours = scenarioRaw === null ? null : Number(scenarioRaw);
@@ -778,6 +796,18 @@ function eveningPayload(todayCalls) {
       errors: {},
     },
   };
+}
+// Ranní rituál – tvar morning_ritual.payload nad fixtures/today.json; PUT uloží výběr (jen refy kandidátů).
+const ritualState = { refs: [], puts: [] };
+const RITUAL_DONE = new Set(["reminder:6"]);
+function ritualPayload() {
+  const t = fixture("today");
+  const pick = (items, group, open) => items.filter((it) => /^[a-z_]+:\d+$/.test(it.id) && it.type !== "notification" && (!open || ["open", "due", "upcoming", "overdue"].includes(it.status)))
+    .map((it) => ({ ref: it.id, title: it.title, area: it.area, type: it.type, time: it.time, date: it.date, href: it.href, severity: it.severity, group }));
+  const candidates = { burning: pick(t.attention, "burning"), today: pick(t.timeline, "today", true), plan: pick(t.priorities, "plan") };
+  const all = Object.values(candidates).flat();
+  const items = ritualState.refs.map((ref) => { const c = all.find((x) => x.ref === ref); return { ref, title: c.title, area: c.area, href: c.href, done: RITUAL_DONE.has(ref) }; });
+  return { date: t.date, max_priorities: 3, candidates, priorities: { items, done: items.filter((x) => x.done).length, total: items.length }, errors: {} };
 }
 const sessionOf = (req) => /(?:^|;\s*)standa_hub_session=([^;]+)/.exec(req.headers.cookie || "")?.[1] ?? null;
 
@@ -1499,7 +1529,25 @@ createServer(async (req, res) => {
     return respond(200, { ok: true });
   }
   if (url.pathname === "/__mock/evening") return respond(200, { puts: eveningState.puts });
-  if (url.pathname === "/evening-review" && req.method === "GET") return respond(200, eveningPayload(todayState.calls));
+  if (url.pathname === "/evening-review" && req.method === "GET") {
+    const ev = eveningPayload(todayState.calls);
+    ev.review.priorities = ritualPayload().priorities;
+    return respond(200, ev);
+  }
+  if (url.pathname === "/__mock/ritual/reset") {
+    Object.assign(ritualState, { refs: [], puts: [] });
+    return respond(200, { ok: true });
+  }
+  if (url.pathname === "/__mock/ritual") return respond(200, { puts: ritualState.puts });
+  if (url.pathname === "/morning-ritual" && req.method === "GET") return respond(200, ritualPayload());
+  if (url.pathname === "/morning-ritual/priorities" && req.method === "PUT") {
+    const refs = Array.isArray(body?.refs) ? body.refs : [];
+    const known = new Set(Object.values(ritualPayload().candidates).flat().map((c) => c.ref));
+    if (refs.length > 3 || !refs.every((r) => known.has(r))) return respond(422, { detail: { category: "invalid_priorities", message: "Neplatný výběr." } });
+    ritualState.refs = refs;
+    ritualState.puts.push(refs);
+    return respond(200, ritualPayload(), ACTION_DELAY_MS);
+  }
   if (url.pathname === "/evening-review/settings" && req.method === "PUT") {
     const ok = typeof body?.enabled === "boolean" && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(body?.time ?? ""));
     if (!ok) return respond(422, { detail: { category: "invalid_settings", message: "Čas musí být HH:MM (00:00–23:59)." } }, ACTION_DELAY_MS);
@@ -1918,6 +1966,9 @@ createServer(async (req, res) => {
     });
   }
   // MRK-249: Systém → Provozní chyby (tvar backend/ops_center.py); opakování doručení chybu vyřeší
+  // MRK-273: read-only kontrola konzistence (jedna kontrola s nálezem, jedna selhaná, zbytek v pořádku; Finance zvlášť)
+  if (url.pathname === "/system/consistency" && req.method === "GET") return respond(200, CONSISTENCY_REPORT, 150);
+  if (url.pathname === "/system/consistency/finance" && req.method === "GET") return respond(200, CONSISTENCY_FINANCE, 150);
   if (url.pathname === "/system/errors" && req.method === "GET") {
     const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
     const groups = [

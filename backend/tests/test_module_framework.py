@@ -155,7 +155,7 @@ class RegistryContractTestCase(unittest.TestCase):
             off = ModuleAccess({m.id: False})
             for kind in KINDS:
                 self.assertNotIn(m.id, {o for o, _ in off.contributions(kind)}, (m.id, kind))
-            on = ModuleAccess({})
+            on = ModuleAccess({m.id: True})  # i modul výchozí vypnutý (3D tisk, MRK-252) přispívá po zapnutí
             self.assertTrue(any(o == m.id for k in KINDS for o, _ in on.contributions(k)), m.id)
 
     def test_capability_level_gating(self):

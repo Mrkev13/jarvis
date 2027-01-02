@@ -105,6 +105,9 @@ pub struct AgentConfig {
     /// MRK-214: sezónní doplňky (čepice, dýně, ohňostroj) – výchozí zapnuto
     #[serde(default = "crate::look::default_true")]
     pub mascot_season: bool,
+    /// MRK-210: vlastní zakázaná okna pro „Ukázat Jarvisovi“ (část názvu procesu nebo titulku). Jen v tomto PC.
+    #[serde(default)]
+    pub vision_blocked: Vec<String>,
     /// MRK-243: doplněk na hlavě (`auto` = sezónní, `none`, předmět z inventáře) a vzhled bidýlka
     #[serde(default = "crate::wardrobe::default_accessory")]
     pub mascot_accessory: String,
@@ -179,6 +182,7 @@ impl Default for AgentConfig {
             mascot_sound_quiet: true,
             mascot_rewards: true,
             mascot_season: true,
+            vision_blocked: Vec::new(),
             mascot_accessory: crate::wardrobe::default_accessory(),
             mascot_perch: crate::wardrobe::default_perch(),
             mascot_unlocked: Vec::new(),

@@ -25,6 +25,7 @@ import {
 import { useApiResource } from "@/hooks/useApiResource";
 import { MonthOverview, type MonthOverviewHandle } from "@/modules/finance/MonthOverview";
 import { PeriodOverview, type PeriodOverviewHandle } from "@/modules/finance/PeriodOverview";
+import { Budgets, type BudgetsHandle } from "@/modules/finance/Budgets";
 import { financeCategoryLabel } from "@/lib/labels";
 import { apiJson, jsonBody } from "@/lib/api";
 import { formatCzkExact, formatDate, formatSigned, plural } from "@/lib/format";
@@ -97,9 +98,10 @@ export default function FinancePage() {
   // MRK-66: po zápisu (přidání/smazání) i měsíční přehled – ten má vlastní resource a vybraný měsíc
   const overviewRef = useRef<MonthOverviewHandle>(null);
   const periodRef = useRef<PeriodOverviewHandle>(null);
+  const budgetsRef = useRef<BudgetsHandle>(null);
 
   async function loadData() {
-    await Promise.all([summary.reload(), txs.reload(), overviewRef.current?.reload(), periodRef.current?.reload()]);
+    await Promise.all([summary.reload(), txs.reload(), overviewRef.current?.reload(), periodRef.current?.reload(), budgetsRef.current?.reload()]);
   }
 
   function openForm(type: "income" | "expense") {
@@ -291,6 +293,9 @@ export default function FinancePage() {
 
           {/* MRK-66: měsíc z ledgeru (bez převodů a zrušených řádků) */}
           <MonthOverview ref={overviewRef} />
+
+          {/* MRK-255: měsíční limity kategorií, čerpání z ledgeru (jen Finance UI, nic do AI) */}
+          <Budgets ref={budgetsRef} />
 
           {/* MRK-270: rok nebo vlastní období po měsících */}
           <PeriodOverview ref={periodRef} />

@@ -102,7 +102,7 @@ Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm r
    - **Kritické změny** – migrace (`backend/alembic/`), přihlašování a bezpečnost (`backend/auth*.py`,
      `frontend/proxy.ts`), zálohy a obnova, CI / review / deploy (`.github/`, `scripts/`, Docker/Compose), nebo
      PR s víc soubory, než GitHub API vypíše – dostanou od gate label `manual-merge`: Standa je kontroluje pečlivěji.
-   - Review gate běží jen z `main` (`pull_request_target`, ruční spuštění, každých 10 min přepočet všech PR),
+   - Review gate běží jen z `main` (`workflow_run` po workflow *Review signal*, ruční spuštění, každých 10 min přepočet všech PR),
      nikdy z kopie v PR; nikdy nemerguje.
    - **Auto-merge:** Standa může na PR zapnout GitHub auto-merge (sám, nebo požádá agenta); GitHub PR mergne sám,
      až je zelené CI i Review gate. Agent ho zapíná jen na Standův pokyn. U kritických PR (`manual-merge`) a PR mimo

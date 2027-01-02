@@ -58,7 +58,7 @@ Post-MRK-42 integration verification against main `9de1cde`: backend 1028 passed
 Záložka **Fotbal** na `/fitness` (deep link `?football=<id>`). Evidence návratu ke sportu – **bez zdravotních
 doporučení**: Hub nic nehodnotí ani nepředpovídá, jen sčítá zapsané záznamy.
 
-- Tabulka `fitness_football_entries` (migrace `0055_fitness_football`): druh (`match` / `training`), datum (dnes nebo
+- Tabulka `fitness_football_entries` (migrace `0061_fitness_football`): druh (`match` / `training`), datum (dnes nebo
   v minulosti), účast, pozice, minuty (0–300; bez účasti vždy prázdné), soupeř (jen zápas), poznámka, volitelný odkaz
   na existující trénink (`workout_id`) nebo rehabilitaci (`rehab_session_id`), `archived_at`.
 - API: `GET /fitness/football?season=<rok začátku>&include_archived=`, `POST /fitness/football`,

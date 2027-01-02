@@ -91,7 +91,8 @@ test("routeDecision with known state", () => {
   const on = ready(response());
   assert.equal(routeDecision(on, accessFor(on), "/wot"), "allow");
   assert.deepEqual(availableWidgets(accessFor(on)), WIDGETS, "výchozí stav = jako dřív");
-  assert.deepEqual(navPagesFor(accessFor(on)), NAV_PAGES);
+  // ve výchozím stavu chybí jen moduly vypnuté z výroby (3D tisk, MRK-252)
+  assert.deepEqual(navPagesFor(accessFor(on)), NAV_PAGES.filter((p) => !p.module || MODULES.find((m) => m.id === p.module)?.defaultEnabled));
 });
 
 test("Settings list: implemented modules only, locked state preserved", () => {

@@ -1001,6 +1001,8 @@ class JarvisSetting(Base):
 from modules.habits.models import Habit, HabitEntry  # noqa: E402
 from modules.life_admin.models import LifeDocument, LifeSubscription  # noqa: E402  (MRK-34)
 from modules.tasks.models import PersonalTask  # noqa: E402  (MRK-233)
+from modules.games.models import Game  # noqa: E402  (MRK-254)
+from modules.printing.models import Print3dModel, PrintAttempt  # noqa: E402  (MRK-252)
 from modules.flashcards.models import Flashcard, FlashcardDeck, FlashcardReview  # noqa: E402  (MRK-238)
 from modules.calendar.models import CalendarSource, CalendarEvent, CalendarGoogleLink, CalendarGoogleSyncState  # noqa: E402  (MRK-144)
 from integration_models import IntegrationSyncState  # noqa: E402  (MRK-247)
@@ -1013,14 +1015,14 @@ from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry, FootballEntry  # noqa: E402
 from modules.wow.models import WowCharacter, WowCollectionSnapshot, WowWish  # noqa: E402  (MRK-127, MRK-128)
 from modules.computer.models import Device, DeviceAppSession, DeviceCommand, DevicePairingCode  # noqa: E402  (MRK-155, MRK-164)
-from modules.finance.models import FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision  # noqa: E402
+from modules.finance.models import FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, FinanceBudget  # noqa: E402
 from modules.finance.legacy_compat import install_legacy_compat  # noqa: E402
 
 install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry, FootballEntry,
-                 FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState, InboxItem, PersonalProject, ProjectMilestone, ProjectTaskLink, RecordLink)
+                 FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, FinanceBudget, WowCharacter,
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState, InboxItem, PersonalProject, ProjectMilestone, ProjectTaskLink, RecordLink, Game, Print3dModel, PrintAttempt)
 
 
 class DomainEvent(Base):

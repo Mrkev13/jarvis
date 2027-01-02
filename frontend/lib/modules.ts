@@ -15,6 +15,8 @@ import type { WidgetDef } from "./dashboardLayout.ts";
 import { HABITS_UI } from "../modules/habits/manifest.ts";
 import { LIFE_ADMIN_UI } from "../modules/life_admin/manifest.ts";
 import { TASKS_UI } from "../modules/tasks/manifest.ts";
+import { GAMES_UI } from "../modules/games/manifest.ts";
+import { PRINTING_UI } from "../modules/printing/manifest.ts";
 import { FLASHCARDS_UI } from "../modules/flashcards/manifest.ts";
 import { QUIZZES_UI } from "../modules/quizzes/manifest.ts";
 import { INBOX_UI } from "../modules/inbox/manifest.ts";
@@ -65,6 +67,8 @@ export const MODULES: ModuleDef[] = [
   { id: "computer", label: "Počítač", defaultEnabled: true, implemented: true, capabilities: ["nav", "ai_context"], entityTypes: [], routes: ["/devices", "/device"], quickAddKinds: [] },
   { id: "life_admin", label: "Předplatné a doklady", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today"], entityTypes: ["life_document", "life_subscription"], routes: ["/life-admin"], quickAddKinds: [] },
   { id: "tasks", label: "Úkoly", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today", "ai_context"], entityTypes: ["personal_task"], routes: ["/tasks"], quickAddKinds: [] },
+  { id: "games", label: "Hry", defaultEnabled: true, implemented: true, capabilities: ["nav", "search"], entityTypes: ["game"], routes: ["/games"], quickAddKinds: [] },
+  { id: "printing", label: "3D tisk", defaultEnabled: false, implemented: true, capabilities: ["nav", "search"], entityTypes: ["print_model"], routes: ["/printing"], quickAddKinds: [] },
   { id: "flashcards", label: "Kartičky", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today"], entityTypes: ["flashcard", "flashcard_deck"], routes: ["/flashcards"], quickAddKinds: [] },
   { id: "quizzes", label: "Testy", defaultEnabled: true, implemented: true, capabilities: ["nav", "search"], entityTypes: ["quiz_attempt", "quiz_question"], routes: ["/quizzes"], quickAddKinds: [] },
   { id: "inbox", label: "Inbox", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "ai_context"], entityTypes: ["inbox_item"], routes: ["/inbox"], quickAddKinds: [] },
@@ -118,6 +122,8 @@ export const MODULE_UI: Record<string, ModuleUi> = {
   habits: HABITS_UI,
   life_admin: LIFE_ADMIN_UI,
   tasks: TASKS_UI,
+  games: GAMES_UI,
+  printing: PRINTING_UI,
   flashcards: FLASHCARDS_UI,
   quizzes: QUIZZES_UI,
   inbox: INBOX_UI,
