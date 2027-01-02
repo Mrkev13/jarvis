@@ -1,7 +1,7 @@
 # Zápis z Hubu do Google Kalendáře – rozhodnutí a návrh (MRK-88)
 
-Stav: rozhodnuto (MRK-88). Krok 1 – připojení účtu – je implementovaný (MRK-143, viz §9); zápis událostí přijde
-v navazujících issues.
+Stav: rozhodnuto (MRK-88). Připojení účtu (MRK-143, §9) a projekce rozvrhu (MRK-144, §10) jsou implementované;
+školní termíny (fáze 2) přijdou v MRK-145.
 
 ## 1. Výchozí stav
 
@@ -134,7 +134,7 @@ review). Viz diff v `home-server.md`.
 ## 9. Připojení účtu (MRK-143) – nastavení a provoz
 
 Implementace: `backend/modules/calendar/google_write.py`, karta „Zápis do Google Kalendáře“ na `/calendar`,
-skript `backend/scripts/google_calendar_authorize.py`. Žádné události se zatím nezapisují.
+skript `backend/scripts/google_calendar_authorize.py`. Zápis událostí je v §10.
 
 **Jednorázové nastavení (Standa, Google Cloud Console)**
 
@@ -166,3 +166,31 @@ nezahodí, jen se ukáže kategorie chyby. Stav ověření je i v Systém → In
 
 **Ověřit při prvním nasazení:** že token přežije > 7 dní (aplikace opravdu *In production*) – *Ověřit* na kartě po
 týdnu musí skončit „připojeno“.
+
+## 10. Projekce rozvrhu (MRK-144) – jak funguje
+
+Implementace: `backend/modules/calendar/google_projection.py`, migrace `calendar_google_links` +
+`calendar_google_sync_state`, karta „Zápis do Google Kalendáře“ → „Rozvrh v Googlu“.
+
+- **Zapnutí / vypnutí** = potvrzená akce na kartě (`POST /calendar/google/timetable/enable|disable`), řádek
+  v Aktivitě. Zapnutí hned zapíše celý rozvrh (úplné porovnání). Vypnutí smaže události rozvrhu z kalendáře
+  „Standa Hub“ – co se kvůli výpadku nesmaže, dosmaže další běh. Rozvrh v Hubu se nemění.
+- **Hodina = opakovaná událost**: `RRULE` z Hubu (včetně `INTERVAL=2`), čas v `Europe/Prague`, bez upozornění,
+  `extendedProperties.private` = `hub_kind`, `hub_id`. Zrušený výskyt = zrušená instance, přesunutý = upravená
+  instance (`<eventId>_<YYYYMMDDTHHMMSSZ>`), obnovený výskyt se vrátí podle série.
+- **ID události** = `hub` + base32hex(sha256(`standa-hub:timetable:<id>`)) – stejné při každém pokusu. Insert,
+  který Google přijal, ale odpověď se ztratila, skončí při dalším pokusu `409` → update (žádný duplikát).
+- **Fronta** = `domain_events` `calendar.event.*` zdroje rozvrhu od `cursor_event_id`. Pozice se posune jen po
+  úspěchu. Scheduler (`standa_hub_google_calendar`, každých 5 min, jen se `SCHEDULER_ENABLED`) po chybě čeká
+  5 → 10 → 20 min … nejvýš 6 h; ruční „Synchronizovat do Googlu“ prodlevu přeskočí.
+- **Úplné porovnání** jednou za 24 h: jiný `etag` série v Googlu (ruční úprava) nebo smazaná událost → přepsání
+  podle Hubu („přepsáno“ v souhrnném řádku Aktivity); události s `hub_kind=timetable` bez hodiny v Hubu se smažou.
+  Ruční úpravu jednoho výskytu (ne série) porovnání nepozná – přepíše ji až další změna té hodiny v Hubu.
+- **Aktivita**: jeden souhrnný řádek za běh, který něco změnil („vytvořeno / upraveno / smazáno / přepsáno“).
+  Výpadek = „Google nedostupný (kategorie)“ jen u prvního selhání v řadě; stav a další pokus jsou na kartě
+  a v `integration_sync_states` (`google_calendar_timetable`). Žádný text odpovědi Googlu, žádný token.
+- **Ochrana proti zpětnému importu**: Hub ukládá `iCalUID`, které Google vrátil (`…@google.com`, ne `event.id`).
+  `service.import_ics` události s takovým UID nepřevezme (regresní test na tvaru exportu Google ICS).
+- `invalid_grant` → odpojeno (§9), projekce se zastaví a po novém připojení pokračuje od uložené pozice.
+- Vypnutý modul Kalendář (Nastavení / `MODULE_CALENDAR_ENABLED=false`) = scheduler Google nevolá (kontrola při každém běhu);
+  po zapnutí modulu projekce dožene frontu od uložené pozice.

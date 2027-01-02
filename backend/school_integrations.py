@@ -19,11 +19,12 @@ from modules.school import connector as school_connector
 from modules.school import exam_prep, progress
 from modules.school.attendance_prompt import prompt_attendance
 from modules.school import watch as school_watch
+from modules.school import watch_practice
 from notifications_service import SCHOOL_DEADLINES_RULE
 from module_contracts import (
     ChangeSource, activity_changes, event_changes,
     ContextRequest, ContextSection, DashboardSection, EntityRef, ModuleIntegrations, QuickAddKind, QuickAddRule,
-    SearchSource, TimelineItem, TimelineSource, TodaySource, ScheduledStep,
+    SearchSource, TimelineItem, TimelineSource, TodaySource, ScheduledStep, WorkloadItem, WorkloadSource,
 )
 from statuses import (
     ASSIGNMENT_DONE_STATUSES, EXAM_OPEN_STATUSES, GOAL_INACTIVE_STATUSES, is_assignment_done, is_exam_open, norm,
@@ -420,13 +421,30 @@ def timeline_school(req) -> list[TimelineItem]:
     return items
 
 
+def workload_school(req) -> list[WorkloadItem]:
+    """MRK-264: otevřené zkoušky a úkoly s termínem v rozsahu mapy vytíženosti (jeden dotaz na typ). Škola odhad
+    práce nevede → `estimable=False` (mapa ho pak nehlásí jako chybějící)."""
+    items = []
+    for e in req.db.query(Exam).filter(Exam.exam_date >= req.start, Exam.exam_date < req.end).all():
+        if is_exam_open(e.status):
+            items.append(WorkloadItem(id=f"exam:{e.id}", kind="exam", title=e.title, date=e.exam_date.isoformat(),
+                                      href=f"/school?exam={e.id}", estimable=False))
+    for a in req.db.query(Assignment).filter(Assignment.due_date >= req.start, Assignment.due_date < req.end).all():
+        if not is_assignment_done(a.status):
+            items.append(WorkloadItem(id=f"assignment:{a.id}", kind="assignment", title=a.title,
+                                      date=a.due_date.isoformat(), href=f"/school?assignment={a.id}", estimable=False))
+    return items
+
+
 INTEGRATIONS = ModuleIntegrations(
+    workload=(WorkloadSource("school", 10, workload_school),),
     exports=export_datasets.SCHOOL_EXPORTS,  # MRK-241
     # MRK-149: po cvičení / semináři / laborce z rozvrhu push „Byl jsi?“ (Byl / Nebyl rovnou z oznámení)
     hourly=(ScheduledStep("school attendance prompt", prompt_attendance),),
     # MRK-170 Proactive Engine: termíny a po termínu, limit absencí, kolize termínů
     watch_rules=(SCHOOL_DEADLINES_RULE, school_watch.ABSENCE_RULE, school_watch.COLLISION_RULE,
-                 exam_prep.BEHIND_RULE),  # MRK-172: příprava na zkoušku pozadu
+                 exam_prep.BEHIND_RULE,  # MRK-172: příprava na zkoušku pozadu
+                 watch_practice.UNPRACTICED_RULE),  # zkouška brzy a nic neprocvičeno
     timeline=(TimelineSource("school", 20, timeline_school),),
     # MRK-28: dokončení/znovuotevření = doménové události, ostatní změny školy z Aktivity
     changes=(ChangeSource(

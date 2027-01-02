@@ -134,9 +134,77 @@ const isoIn = (days) => {
   await ctx.close();
 }
 
-// 4) mobil 390 px: bez vodorovného přetečení
+// 3c) MRK-268: hromadné dokončení (jeden úkol se mezitím změnil → hlášen po položce) a hromadná archivace s potvrzením
+{
+  const titles = ["Hromadně A", "Hromadně B", "Hromadně C"];
+  for (const title of titles) await post("/tasks", { title });
+  const { ctx, page, errors } = await open("/tasks");
+  const row = (title) => page.locator('[data-search-target^="task-"]').filter({ hasText: title });
+  for (const title of titles) await row(title).getByTestId("task-select").check();
+  check("hromadně: počet vybraných", (await page.getByTestId("tasks-selected-count").innerText()).includes("Vybráno 3"));
+  // úkol C se mezitím změní jinde → jeho verze ve výběru je stará
+  const c = (await api("/tasks?view=today")).tasks.find((t) => t.title === "Hromadně C");
+  await fetch(`${API}/tasks/${c.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Hromadně C", note: "změna jinde", priority: "normal" }) });
+  await page.getByRole("button", { name: /Dokončit vybrané/ }).click();
+  const report = page.getByTestId("tasks-bulk-report");
+  await report.waitFor({ timeout: 5000 });
+  const text = await report.innerText();
+  check("hromadně: souhrn po položkách", text.includes("Dokončeno 2 úkoly") && text.includes("1 se nepovedl"), text);
+  check("hromadně: u chyby název úkolu a důvod", text.includes("Hromadně C: Úkol se mezitím změnil"), text);
+  const done = (await api("/tasks?view=done")).tasks.map((t) => t.title);
+  check("hromadně: A a B hotové, C ne", done.includes("Hromadně A") && done.includes("Hromadně B") && !done.includes("Hromadně C"));
+  // C zůstal vybraný (po načtení má novou verzi) → archivace přes potvrzení s počtem
+  await row("Hromadně C").waitFor();
+  check("hromadně: nepovedený zůstal vybraný", await row("Hromadně C").getByTestId("task-select").isChecked());
+  await page.getByRole("button", { name: "Archivovat vybrané" }).click();
+  const dialog = page.getByRole("dialog");
+  check("hromadně: potvrzení archivace s počtem", (await dialog.innerText()).includes("Archivovat 1 úkol?"));
+  await page.screenshot({ path: OUT + "tasks-bulk-desktop.png", fullPage: true });
+  await dialog.getByRole("button", { name: "Archivovat" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="tasks-bulk-report"]')?.textContent?.includes("Archivováno"));
+  const archived = (await api("/tasks?view=archived")).tasks.map((t) => t.title);
+  check("hromadně: C archivovaný", archived.includes("Hromadně C"));
+  check("hromadně: bez chyb JS", errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
+// 3d) MRK-263: řazení podle naléhavosti s vysvětlením (stejné na PC i mobilu)
+for (const width of [1366, 390]) {
+  await post("/tasks", { title: `Vysoká bez termínu ${width}`, priority: "high" });
+  await post("/tasks", { title: `Obyčejný bez termínu ${width}` });
+  const { ctx, page, errors } = await open("/tasks", width);
+  await page.getByTestId("tasks-sort").selectOption("urgency");
+  await page.getByTestId("task-urgency").first().waitFor({ timeout: 5000 });
+  const titles = await page.getByTestId("task-title").allInnerTexts();
+  const labels = await page.getByTestId("task-urgency").allInnerTexts();
+  const apiOrder = (await api("/tasks?view=today&sort=urgency")).tasks.map((t) => t.title);
+  check(`naléhavost (${width}): pořadí = backend`, titles.join("|") === apiOrder.join("|"), titles.join("|"));
+  check(`naléhavost (${width}): po termínu první, bez termínu poslední`,
+    labels[0] === "po termínu" && labels[labels.length - 1] === "bez termínu", labels.join("|"));
+  check(`naléhavost (${width}): vysoká priorita před obyčejným`,
+    titles.indexOf(`Vysoká bez termínu ${width}`) < titles.indexOf(`Obyčejný bez termínu ${width}`));
+  await page.getByRole("tab", { name: /Hotovo/ }).click();
+  check(`naléhavost (${width}): Hotovo bez přepínače řazení`, (await page.getByTestId("tasks-sort").count()) === 0);
+  if (width === 390) {
+    await page.getByRole("tab", { name: /Dnes/ }).click();
+    await page.getByTestId("task-urgency").first().waitFor({ timeout: 5000 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check("naléhavost (390): bez vodorovného přetečení", overflow <= 1, String(overflow));
+    await page.screenshot({ path: OUT + "tasks-urgency-mobile.png", fullPage: true });
+  } else {
+    await page.getByRole("tab", { name: /Dnes/ }).click();
+    await page.getByTestId("task-urgency").first().waitFor({ timeout: 5000 });
+    await page.screenshot({ path: OUT + "tasks-urgency-desktop.png", fullPage: true });
+  }
+  check(`naléhavost (${width}): bez chyb JS`, errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
+// 4) mobil 390 px: bez vodorovného přetečení (i s vybraným úkolem a lištou hromadných akcí)
 {
   const { ctx, page, errors } = await open("/tasks", 390);
+  const first = page.getByTestId("task-select").first();
+  if (await first.count()) await first.check();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check("mobil: bez vodorovného přetečení", overflow <= 1, String(overflow));
   check("mobil: bez chyb JS", errors.length === 0, errors.join(" | "));

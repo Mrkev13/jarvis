@@ -95,7 +95,13 @@ fn detail(resp: ureq::Response) -> String {
     let text = resp.into_string().unwrap_or_default();
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()
-        .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_string))
+        .and_then(|v| {
+            let d = v.get("detail")?;
+            // MRK-209: `/device/agent/vision` vrací detail jako {"error", "message"}
+            d.as_str()
+                .or_else(|| d.get("message").and_then(|m| m.as_str()))
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| text.chars().take(200).collect())
 }
 
@@ -271,6 +277,55 @@ impl crate::chat::ChatApi for HttpHub {
             .post(&format!("{}/device/agent/chat/reject", self.base))
             .set("Authorization", &self.auth())
             .send_json(serde_json::json!({"action_id": action_id}))
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+}
+
+/// MRK-209: snímek obrazovky pro Jarvise. Odpověď vision modelu může trvat (Hub má timeout 30 s + 1 retry).
+impl crate::vision::VisionApi for HttpHub {
+    fn vision_settings(&self) -> Result<crate::vision::VisionSettings, ApiError> {
+        self.agent
+            .get(&format!("{}/device/agent/vision", self.base))
+            .set("Authorization", &self.auth())
+            .call()
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn vision_send(
+        &self,
+        request: &crate::vision::VisionRequest,
+    ) -> Result<crate::vision::VisionReply, ApiError> {
+        chat_agent()
+            .post(&format!("{}/device/agent/vision", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(request)
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+}
+
+/// MRK-244: časovač směny (MRK-240) z malého okna u draka – stejná služba Hubu jako na webu a v telefonu.
+impl crate::minitimer::WorkTimerApi for HttpHub {
+    fn work_timer(&self) -> Result<serde_json::Value, ApiError> {
+        self.agent
+            .get(&format!("{}/device/agent/work-timer", self.base))
+            .set("Authorization", &self.auth())
+            .call()
+            .map_err(map_err)?
+            .into_json()
+            .map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    fn work_timer_command(&self, action: &str) -> Result<serde_json::Value, ApiError> {
+        self.agent
+            .post(&format!("{}/device/agent/work-timer", self.base))
+            .set("Authorization", &self.auth())
+            .send_json(serde_json::json!({"action": action}))
             .map_err(map_err)?
             .into_json()
             .map_err(|e| ApiError::Network(e.to_string()))

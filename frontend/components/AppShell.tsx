@@ -15,7 +15,7 @@ import { SearchHighlighter } from "@/components/search/SearchHighlighter";
 import { QuickAddProvider } from "@/components/quick-add/QuickAddProvider";
 import { SearchProvider } from "@/components/search/SearchProvider";
 import { companionLayout } from "@/lib/jarvisCompanion";
-import { isBareRoute, MAIN_CONTENT_ID } from "@/lib/shell";
+import { isBareRoute, isPrintRoute, MAIN_CONTENT_ID } from "@/lib/shell";
 
 /**
  * Aplikační rám: navigace, zvonek, globální vyhledávání (Ctrl+K), Rychlé přidání (Ctrl+Shift+K), mřížka na pozadí.
@@ -26,6 +26,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   if (isBareRoute(pathname)) {
     return <div className="hud-grid min-h-screen">{children}</div>;
+  }
+  if (isPrintRoute(pathname)) {
+    // MRK-267: jen list k tisku – bez navigace, překryvů a pozadí (nic z nich se nesmí dostat na papír)
+    return <div className="min-h-screen">{children}</div>;
   }
   return (
     <SearchProvider>

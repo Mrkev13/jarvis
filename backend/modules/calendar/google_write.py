@@ -1,6 +1,6 @@
 """MRK-143: připojení Google účtu pro zápis do vyhrazeného kalendáře „Standa Hub“ (docs/google-calendar-write.md).
 
-Tento krok jen připojí účet a připraví kalendář – žádné události se zatím nezapisují (MRK-144, MRK-145).
+Tento modul připojí účet a připraví kalendář; zápis rozvrhu je v `google_projection.py` (MRK-144).
 
 - Scope výhradně `calendar.app.created`: aplikace vidí a mění jen kalendáře, které sama vytvořila.
 - OAuth klient (`GOOGLE_OAUTH_CLIENT_ID` / `_SECRET`) jen v chráněném env souboru. Autorizace = Desktop / loopback
@@ -21,7 +21,7 @@ import os
 import secrets
 import time
 from datetime import datetime
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from sqlalchemy.orm import Session
 
@@ -187,6 +187,62 @@ class GoogleClient:
         if resp.status_code != 200 or not cal_id:
             raise GoogleError("unavailable")
         return cal_id
+
+    # ---------- události (MRK-144) – vrací jen id, iCalUID, etag, status a soukromé vlastnosti Hubu ----------
+
+    def _events(self, cal_id: str, suffix: str = "") -> str:
+        return f"{API_URL}/calendars/{quote(cal_id, safe='')}/events{suffix}"
+
+    @staticmethod
+    def _slim(data: dict) -> dict:
+        return {k: data.get(k) for k in ("id", "iCalUID", "etag", "status", "extendedProperties", "recurringEventId")}
+
+    def _event_call(self, method: str, url: str, access: str, **kw) -> dict | None:
+        resp = self._request(method, url, headers={"Authorization": f"Bearer {access}"}, **kw)
+        if resp.status_code == 409:
+            raise GoogleError("conflict")
+        if resp.status_code in (404, 410):
+            raise GoogleError("not_found")
+        if resp.status_code >= 400:
+            raise GoogleError("rejected")
+        return self._slim(resp.json() or {}) if resp.status_code != 204 and resp.content else None
+
+    def insert_event(self, access: str, cal_id: str, body: dict) -> dict:
+        return self._event_call("POST", self._events(cal_id), access, json=body)
+
+    def update_event(self, access: str, cal_id: str, event_id: str, body: dict) -> dict:
+        return self._event_call("PUT", self._events(cal_id, f"/{event_id}"), access, json=body)
+
+    def get_event(self, access: str, cal_id: str, event_id: str) -> dict:
+        return self._event_call("GET", self._events(cal_id, f"/{event_id}"), access)
+
+    def update_instance(self, access: str, cal_id: str, event_id: str, original_utc: str, body: dict) -> dict:
+        """Jeden výskyt opakované události: id instance = `<eventId>_<YYYYMMDDTHHMMSSZ>` původního začátku."""
+        return self._event_call("PUT", self._events(cal_id, f"/{event_id}_{original_utc}"), access, json=body)
+
+    def delete_event(self, access: str, cal_id: str, event_id: str) -> None:
+        try:
+            self._event_call("DELETE", self._events(cal_id, f"/{event_id}"), access)
+        except GoogleError as err:
+            if err.category != "not_found":  # už smazaná = cíl splněn
+                raise
+
+    def list_events(self, access: str, cal_id: str, hub_kind: str) -> list[dict]:
+        out: list[dict] = []
+        token = None
+        while True:
+            params = {"privateExtendedProperty": f"hub_kind={hub_kind}", "maxResults": 250}
+            if token:
+                params["pageToken"] = token
+            resp = self._request("GET", self._events(cal_id), headers={"Authorization": f"Bearer {access}"},
+                                 params=params)
+            if resp.status_code >= 400:
+                raise GoogleError("rejected")
+            data = resp.json() or {}
+            out.extend(self._slim(e) for e in data.get("items") or [] if e.get("status") != "cancelled")
+            token = data.get("nextPageToken")
+            if not token:
+                return out
 
 
 _client: GoogleClient | None = None
@@ -354,7 +410,7 @@ def status(db: Session) -> dict:
         "connected": connected,
         "calendar_ready": connected and bool(data.get("calendar_id")),
         "calendar_name": CALENDAR_NAME,
-        "last_sync_at": None,  # zápis událostí přijde v MRK-144
+        "last_sync_at": None,  # doplní google_projection.status (MRK-144)
         "last_check_at": _iso(row.last_success_at) if row is not None else None,
         "error": error,
         "error_text": ERROR_TEXT.get(error) if error else None,

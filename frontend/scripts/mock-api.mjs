@@ -9,6 +9,12 @@ import { stubPng } from "./stub-png.mjs";
 import { MODULES } from "../lib/modules.ts";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+// Routy po issue (mock-api-routes/*.mjs): nové mock cesty patří do vlastního souboru, ne sem – dva PR se pak nesrazí.
+// Soubor exportuje `default function ({ url, req, body, respond, fixture, ACTION_DELAY_MS })` a vrátí true, když
+// požadavek obsloužil; zkouší se v pořadí názvů před vestavěnými cestami (README ve složce).
+const ROUTES_DIR = new URL("./mock-api-routes/", import.meta.url);
+const SECTION_ROUTES = await Promise.all((await import("node:fs")).readdirSync(ROUTES_DIR).filter((n) => n.endsWith(".mjs")).sort()
+  .map(async (n) => (await import(new URL(n, ROUTES_DIR))).default));
 const PORT = Number(process.env.MOCK_API_PORT || 8000);
 const DELAY_MS = Number(process.env.MOCK_API_DELAY_MS || 0); // simulace pomalé sítě pro skeletony
 const ACTION_DELAY_MS = 700; // akce trvají chvíli, aby byl vidět busy stav
@@ -62,6 +68,24 @@ const EXPORT_CATALOG = {
   finance: { id: "finance", label: "Finance", datasets: [{ key: "transactions", label: "Transakce", period_field: "booked_on", columns: ["id"] }] },
 };
 const exportState = { calls: [] };
+
+// MRK-269: tvar `GET /work/forecast` (work_forecast.forecast) – listopad, den 10, 5 směn, změna sazby 200 → 220.
+function workForecast(scenarioRaw) {
+  const hours = scenarioRaw === null ? null : Number(scenarioRaw);
+  const projection = { basis: "average", hours: 40, rate: 220, earnings: 8800, worked_days: 5, elapsed_days: 10,
+    remaining_days: 20, free_days: 19, avg_hours_per_worked_day: 4, worked_day_share: 0.5 };
+  const scenario = hours === null ? null : { basis: "scenario", hours, rate: 220, earnings: Math.round(hours * 220 * 100) / 100 };
+  return {
+    month: "2026-11", status: "current", today: "2026-11-10", days_in_month: 30,
+    actual: { hours: 20, earnings: 4240, shifts: 5, worked_days: 5, rates: [200, 220] },
+    scheduled_ahead: { hours: 6, earnings: 1320, shifts: 1 }, last_rate: 220, projection, scenario,
+    // scénář už zahrnuje směny zapsané dopředu (6 h) – přičítají se jen k projekci průměrem
+    estimate_total: scenario
+      ? { hours: 20 + scenario.hours, earnings: 4240 + scenario.earnings, basis: "scenario" }
+      : { hours: 20 + 6 + projection.hours, earnings: 4240 + 1320 + projection.earnings, basis: "average" },
+    is_estimate: true,
+  };
+}
 
 // MRK-170: Proactive Engine – stavová pravidla tvaru `GET /watch/rules` (proactive_engine.rules_overview);
 // PATCH mění zapnutí / push / parametry, POST /notifications/{id}/snooze se zapíše do watchState.snoozed.
@@ -132,6 +156,14 @@ const GET_ROUTES = {
   "/briefing/today": () => fixture("briefing"),
   "/weekly-review": () => fixture("weekly-review"),
   "/weekly-review/history": () => fixture("weekly-history"),
+  // Týdenní statistiky – tvar weekly_stats.payload (Metric.as_dict), syntetická čísla
+  "/weekly-review/stats": () => ({ week_start: "2026-10-05", partial: true, stats: [
+    { key: "work_hours", label: "Odpracováno", unit: "h", cur: 6, prev: 2, cur_text: "6 h", prev_text: "2 h", delta_text: "+4 h (+200 %)", trend: "up", note: "", url: "/work" },
+    { key: "study_hours", label: "Studium (příprava na zkoušky, testy)", unit: "h", cur: 2.5, prev: 4, cur_text: "2,5 h", prev_text: "4 h", delta_text: "−1,5 h (−38 %)", trend: "worse", note: "", url: "/school" },
+    { key: "game_hours", label: "Hry na PC", unit: "h", cur: 3, prev: 1, cur_text: "3 h", prev_text: "1 h", delta_text: "+2 h (+200 %)", trend: "up", note: "", url: "/devices" },
+    { key: "habits_done", label: "Splněné návyky", unit: "", cur: 9, prev: 6, cur_text: "9", prev_text: "6", delta_text: "+3", trend: "better", note: "vynecháno 2", url: "/habits" },
+    { key: "deadlines_met", label: "Termíny splněné včas", unit: "", cur: 3, prev: 3, cur_text: "3", prev_text: "3", delta_text: "±0", trend: "same", note: "po termínu 1", url: "/school" },
+  ] }),
   "/notifications/summary": () => fixture("notifications-summary"),
   "/notifications": () => fixture("notifications").filter((n) => !watchState.snoozed.some((s) => s.id === n.id)),
   "/push/config": () => fixture("push-config"),
@@ -852,6 +884,30 @@ function ruleOut(b, current) {
 }
 const ruleSort = (a, b) => a.priority - b.priority || a.specificity - b.specificity || a.id - b.id;
 
+// MRK-270: tvar `GET /finance/overview/period` (overview.period_overview) – celé měsíce mezi od a do.
+function mockPeriod(kind, from, to) {
+  const keys = ["income_minor", "expenses_minor", "net_minor", "transfers_in_minor", "transfers_out_minor", "count"];
+  const months = [];
+  let [y, m] = from.slice(0, 7).split("-").map(Number);
+  const end = to.slice(0, 7);
+  while (`${y}-${String(m).padStart(2, "0")}` <= end && months.length < 36) {
+    const month = `${y}-${String(m).padStart(2, "0")}`;
+    const o = mockOverview(month);
+    months.push({ month, date_from: o.date_from, date_to: o.date_to, partial: false, future: month > "2026-10",
+      totals: o.totals, other_currencies: [] });
+    if (m === 12) { y += 1; m = 1; } else { m += 1; }
+  }
+  const totals = Object.fromEntries(keys.map((k) => [k, months.reduce((a, x) => a + x.totals[k], 0)]));
+  const busiest = months.find((x) => x.totals.count) ? mockOverview(months.find((x) => x.totals.count).month) : null;
+  return {
+    kind, year: kind === "year" ? Number(from.slice(0, 4)) : null, date_from: from, date_to: to, currency: "CZK", totals, months,
+    by_category: busiest?.by_category ?? [], largest_expenses: busiest?.largest_expenses ?? [],
+    other_currencies: totals.count ? [{ currency: "EUR", income_minor: 0, expenses_minor: 1000, net_minor: -1000,
+      transfers_in_minor: 0, transfers_out_minor: 0, count: 1 }] : [],
+    is_empty: totals.count === 0,
+  };
+}
+
 function mockOverview(month) {
   const [y, m] = month.split("-").map(Number);
   const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
@@ -1058,6 +1114,7 @@ createServer(async (req, res) => {
   if (req.method === "OPTIONS") return send(res, req, 204);
   const respond = (status, body, delay = DELAY_MS, headers) => setTimeout(() => send(res, req, status, body, headers), delay);
   const body = req.method === "GET" ? null : await readBody(req);
+  for (const route of SECTION_ROUTES) if (await route({ url, req, body, respond, fixture, ACTION_DELAY_MS })) return;
   if (url.pathname === "/auth/session/validate") {
     return respond(200, { valid: sessionOf(req) !== "expired", auth_disabled: false });
   }
@@ -1114,6 +1171,18 @@ createServer(async (req, res) => {
       return respond(200, acc, ACTION_DELAY_MS);
     }
   }
+  // MRK-270: rok / vlastní období složené z měsíčních přehledů mock ledgeru (součet měsíců = součet období)
+  if (url.pathname === "/finance/overview/period" && req.method === "GET") {
+    const from = url.searchParams.get("from"), to = url.searchParams.get("to");
+    if (from || to) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "") || to < from) {
+        return respond(422, { detail: "Neplatné období." }, 80);
+      }
+      return respond(200, mockPeriod("custom", from, to), 120);
+    }
+    const year = /^\d{4}$/.test(url.searchParams.get("year") ?? "") ? Number(url.searchParams.get("year")) : 2026;
+    return respond(200, mockPeriod("year", `${year}-01-01`, `${year}-12-31`), 120);
+  }
   // MRK-66: měsíční přehled z mock ledgeru (aktuální měsíc mocku = říjen 2026)
   if (url.pathname === "/finance/overview" && req.method === "GET") {
     const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? url.searchParams.get("month") : "2026-10";
@@ -1144,6 +1213,8 @@ createServer(async (req, res) => {
     financeImport.imports.push(imp);
     return respond(200, financePreview(imp), ACTION_DELAY_MS);
   }
+  // MRK-269: odhad výdělku – skutečnost (2 sazby) a odhad podle tempa nebo podle scénáře hodin
+  if (url.pathname === "/work/forecast" && req.method === "GET") return respond(200, workForecast(url.searchParams.get("scenario_hours")));
   // MRK-240: časovač směny (syntetický, bez hodin – 45 min naměřeno, uložení jen změní stav)
   if (url.pathname === "/work/timer" && req.method === "GET") return respond(200, workTimerView());
   const timerAction = /^\/work\/timer\/(start|pause|resume|finish|discard)$/.exec(url.pathname);
@@ -1316,6 +1387,28 @@ createServer(async (req, res) => {
     if (req.method === "PUT") preferences.set(pref[1], body?.value);
     if (req.method === "DELETE") preferences.delete(pref[1]);
     return respond(200, { key: pref[1], value: preferences.get(pref[1]) ?? null, updated_at: null }, 40);
+  }
+  // MRK-264: mapa vytíženosti – 14 dní od 11. 10. 2026, den 2 plný, den 3 s termíny a odhadem
+  if (url.pathname === "/timeline/load-map" && req.method === "GET") {
+    const start = new Date(`${url.searchParams.get("start") || "2026-10-11"}T00:00:00Z`);
+    const days = Array.from({ length: Number(url.searchParams.get("days") || 14) }, (_, i) => {
+      const d = new Date(start); d.setUTCDate(d.getUTCDate() + i);
+      const date = d.toISOString().slice(0, 10);
+      const busy = i === 1 ? 780 : i === 2 ? 180 : 0;
+      const level = i === 1 ? ["full", "plno"] : i === 2 ? ["light", "lehce"] : ["free", "volno"];
+      return { date, window_minutes: 900, busy_known: true, busy_minutes: busy, free_minutes: 900 - busy, longest_free_minutes: i === 1 ? 120 : 900 - busy,
+        free_blocks: [{ starts_at: `${date}T05:00:00+00:00`, ends_at: `${date}T07:00:00+00:00`, local_date: date, local_start: "07:00", local_end: "09:00", duration_minutes: 120 }],
+        events: busy ? [{ id: `calendar:${i}`, title: i === 1 ? "Blok přednášek" : "Laborka", kind: "calendar_event", href: "/calendar?event=41", local_start: "09:00", local_end: i === 1 ? "22:00" : "12:00" }] : [],
+        all_day: i === 2 ? [{ id: "calendar:trip", title: "Exkurze", kind: "calendar_event", href: "/calendar?event=42" }] : [],
+        deadlines: i === 2 ? [
+          { id: "exam:1", kind: "exam", title: "Písemka z matiky", href: "/school?exam=1", estimate_minutes: null, estimable: false },
+          { id: "task:5", kind: "task", title: "Napsat esej", href: "/tasks?task=5", estimate_minutes: 90, estimable: true },
+          { id: "task:6", kind: "task", title: "Zavolat", href: "/tasks?task=6", estimate_minutes: null, estimable: true },
+        ] : [],
+        estimate_minutes: i === 2 ? 90 : 0, unestimated: i === 2 ? 1 : 0, level: level[0], level_label: level[1], truncated: false };
+    });
+    return respond(200, { start: days[0].date, end: "", days, window: { start: "07:00", end: "22:00" }, min_free_minutes: 30,
+      busy_known: true, workload_complete: true, truncated: false }, 40);
   }
   // MRK-78: denní osa (jen volno pro „Můj den"; obsazenost z Kalendáře, 11. 10. 2026)
   if (url.pathname === "/timeline/day" && req.method === "GET") {
@@ -1675,6 +1768,38 @@ createServer(async (req, res) => {
   // Zkouška 1 má plán se skluzem o 1 blok, ostatní bez přípravy. /__mock/school/reset vrátí výchozí stav.
   if (url.pathname === "/school/exam-prep" && req.method === "GET") {
     return respond(200, Object.fromEntries(Object.keys(schoolState.prep).map((id) => [id, prepView(Number(id)).status])), 80);
+  }
+  // MRK-266: souhrn přípravy – plán z prepView, kartičky a testy jen u předmětu 1 (syntetické, tvar jako backend)
+  const summaryMatch = /^\/school\/exam-prep\/(\d+)\/summary$/.exec(url.pathname);
+  if (summaryMatch && req.method === "GET") {
+    const id = Number(summaryMatch[1]);
+    if (!schoolState.exams.some((e) => e.id === id)) return respond(404, { detail: { code: "not_found", message: "Zkouška neexistuje." } });
+    const v = prepView(id);
+    const plan = v.settings ? (() => {
+      const done = v.status.done_hours, need = v.settings.hours_needed, rest = Math.max(0, need - done);
+      return { state: v.status.state, label: v.status.label, blocks_done: v.status.done, blocks_total: v.status.total, behind: v.status.behind,
+        hours_needed: need, done_hours: done, remaining_hours: rest, text: `${done} h z ${need} h odučeno, zbývá ${rest} h` };
+    })() : null;
+    const rich = v.exam.subject_id === 1;
+    const sources = rich ? [
+      { key: "flashcards", label: "Kartičky", href: "/flashcards?deck=1", untopiced: "2 kartičky, 1 k opakování", history: [],
+        metrics: [{ label: "Kartičky", value: "14" }, { label: "K opakování", value: "5" }, { label: "Nové (ještě neopakované)", value: "3" }, { label: "Opakování za 7 dní", value: "9" }] },
+      { key: "quizzes", label: "Testy", href: "/quizzes", untopiced: null,
+        metrics: [{ label: "Dokončené testy", value: "2" }, { label: "Poslední test", value: "7/10 (70 %)" }, { label: "Odpovědi k předmětu", value: "11/20 správně" }],
+        history: [{ label: "10. 10. 2026", value: "7/10 (70 %)" }, { label: "3. 10. 2026", value: "4/10 (40 %)" }] },
+    ] : [];
+    const blocksFor = (t) => { const mine = v.blocks.filter((b) => b.topic === t); return mine.length ? `${mine.filter((b) => b.done).length}/${mine.length} bloků splněno` : null; };
+    const topics = rich ? [
+      { topic: "Limity", in_plan: true, matched: true, plan_text: blocksFor("Limity"), entries: [
+        { source: "flashcards", label: "Kartičky", text: "8 kartiček, 3 k opakování", weak: false },
+        { source: "quizzes", label: "Testy", text: "2/5 naposledy správně (40 %)", weak: true }] },
+      { topic: "Derivace", in_plan: true, matched: true, plan_text: blocksFor("Derivace"), entries: [
+        { source: "flashcards", label: "Kartičky", text: "4 kartičky, 1 k opakování", weak: false }] },
+      { topic: "Integrály", in_plan: true, matched: false, plan_text: blocksFor("Integrály"), entries: [] },
+      { topic: "Posloupnosti", in_plan: false, matched: true, plan_text: null, entries: [
+        { source: "quizzes", label: "Testy", text: "5/5 naposledy správně (100 %)", weak: false }] },
+    ] : [];
+    return respond(200, { exam: v.exam, days_left: 4, days_left_label: "zbývají 4 dny", plan, sources, topics, unavailable: [] }, 120);
   }
   const prepMatch = /^\/school\/exam-prep\/(\d+)(\/apply)?$/.exec(url.pathname);
   if (prepMatch) {

@@ -231,5 +231,43 @@ test('googleWriteView: nenastaveno, nepřipojeno, odpojeno po invalid_grant, vý
   assert.deepEqual([down.label, down.tone], ['Google nedostupný', 'warning']);
   const ok = googleWriteView({ ...base, connected: true, calendar_ready: true });
   assert.equal(ok.label, 'připojeno');
-  assert.match(ok.detail, /zatím nezapisují/);
+  assert.match(ok.detail, /je připravený/);
+});
+
+// MRK-144: stav projekce rozvrhu
+test('projectionView: vypnuto, dosmazání, zapnuto s čekajícími změnami, Google nedostupný bez falešného úspěchu', async () => {
+  const { projectionView } = await import('./lib.ts');
+  const base = { enabled: false, linked: 0, pending: 0, last_sync_at: null, last_full_at: null, error: null, error_text: null, next_attempt_at: null };
+  assert.equal(projectionView(base).label, 'vypnuto');
+  assert.match(projectionView({ ...base, linked: 3 }).detail, /Zbývá smazat 3 události/);
+  const now = new Date('2027-02-15T10:00:00Z');
+  const on = projectionView({ ...base, enabled: true, linked: 5, pending: 2, last_sync_at: '2027-02-15T09:55:00+00:00' }, now);
+  assert.deepEqual([on.label, on.tone], ['zapnuto', 'success']);
+  assert.match(on.detail, /5 událostí rozvrhu, synchronizováno před 5 min\. Čeká 2 změny\./);
+  const down = projectionView({ ...base, enabled: true, linked: 5, last_sync_at: '2027-02-15T09:55:00+00:00', error: 'unavailable', error_text: 'Google nedostupný – zkus to později.', next_attempt_at: '2027-02-15T10:05:00+00:00' }, now);
+  assert.deepEqual([down.label, down.tone], ['Google nedostupný', 'warning']);
+  assert.match(down.detail, /Další pokus 11:05/);
+});
+
+test('MRK-264 mapa vytíženosti: popisky dne, odhad zvlášť, chybějící údaje', async () => {
+  const { busyPercent, estimateText, loadDayLabel, loadDayText, loadMapNotes, loadMapPath } = await import('./lib.ts');
+  const day = {
+    date: '2026-10-19', window_minutes: 900, busy_known: true, busy_minutes: 120, free_minutes: 780, longest_free_minutes: 600,
+    free_blocks: [], events: [], all_day: [], deadlines: [], estimate_minutes: 90, unestimated: 1, level: 'light', level_label: 'lehce', truncated: false,
+  };
+  assert.equal(loadMapPath('2026-10-19'), '/timeline/load-map?start=2026-10-19&days=14');
+  assert.equal(loadMapPath('nope'), null);
+  assert.equal(loadDayLabel('2026-10-19'), 'po 19. 10.');
+  assert.equal(loadDayLabel('2026-10-25'), 'ne 25. 10.');
+  assert.equal(busyPercent(day), 13);
+  assert.equal(loadDayText(day), 'obsazeno 2 h · volno 13 h (nejdelší 10 h)');
+  assert.equal(loadDayText({ ...day, busy_minutes: 0, free_minutes: 900, longest_free_minutes: 900 }), 'obsazeno 0 min · volno 15 h');
+  assert.equal(loadDayText({ ...day, busy_minutes: 900, free_minutes: 0 }), 'obsazeno 15 h · bez volného bloku');
+  const unknown = { ...day, busy_known: false, busy_minutes: null, free_minutes: null };
+  assert.equal(loadDayText(unknown), 'obsazenost neznámá');
+  assert.equal(busyPercent(unknown), 0);
+  assert.equal(estimateText(day), 'odhad práce 1 h 30 min · 1 bez odhadu');
+  assert.equal(estimateText({ ...day, estimate_minutes: 0, unestimated: 0 }), null);
+  assert.deepEqual(loadMapNotes({ busy_known: true, workload_complete: true, truncated: false }), []);
+  assert.equal(loadMapNotes({ busy_known: false, workload_complete: false, truncated: true }).length, 3);
 });

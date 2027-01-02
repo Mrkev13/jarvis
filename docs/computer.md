@@ -257,6 +257,26 @@ Drak reaguje na to, co agent ví sám o PC – bez nových dat z Hubu a bez AI.
   jen klidný snímek. Stav jde v `mascot_state` jako `life: {daypart, fatigue, away, return_rev}`; logika v
   `desktop/ui/dragon-behavior.js`, testy v `desktop/scripts/dragon/dragon.test.mjs`.
 
+### Vrstvené reakce – jeden tvor, ne nezávislé klipy (MRK-246)
+
+Jeden řadič (`desktop/ui/dragon-behavior.js`, čisté funkce s testy) vybírá hlavní pózu a k ní jen slučitelné jemné
+vrstvy. `mascot3d.js` dál jen hraje klipy, nevzniká žádný druhý engine.
+- **Priorita hlavní pózy:** přechod (ulehnutí, vstávání, vzlet, přistání) > pohyb po ploše > reakce (úspěch, pozor,
+  chyba, klik) > spánek > klid.
+- **Přechody výrazu (`moodTransition`):**
+  - upozornění ve spánku: drak nejdřív zvedne hlavu a posadí se (`Sleep_Exit`), teprve pak zaujme postoj výrazu;
+  - nový výraz během vstávání nebo přistání: přechod se dohraje a skončí rovnou v novém postoji, nic se neutne v půlce.
+- **Jemné vrstvy (`poseLayers`):**
+  - sledování kurzoru hlavou a zornicemi: plně v klidu, zlehka v reakci a za cesty, vůbec při přechodu a ve spánku;
+  - nad klidovou akcí, která sama hýbe hlavou (rozhlédnutí, zívnutí…), se sledování stáhne;
+  - mrkání: jen u otevřených očí a mimo přechod;
+  - naklonění hlavy a hlazení: jen v čistém klidu.
+  
+  Váhy vrstev dojíždějí plynule.
+- **Přerušení klidové akce** (nový výraz, klik, začátek cesty): akce doběhne z aktuální váhy k nule (`releaseStep`) a
+  nezastaví se naráz. Měřeno na snímcích (Chromium, SwiftShader): největší změna mezi dvěma snímky při přerušení klesla z ~3,7 na ~1,5.
+- Omezený pohyb a skrytí okna se nemění: jeden klidný snímek bez prolínání.
+
 ### Historie s drakem (MRK-191)
 
 Drak si pamatuje, jak dlouho jste spolu a jak spolu vycházíte – jen pár souhrnných čísel v nastavení agenta
@@ -322,6 +342,28 @@ bez AI a bez stavu na serveru; agent (`agent-core/src/events.rs`) si pamatuje, c
 - Zatím ne: hodnocení hry z replaye (radost / útěcha) a nastavitelná hranice času ve hrách – navazující krok.
 
 Testy: `backend/tests/test_device_mascot_events.py`, Rust `events::tests` a `mascot::tests`.
+
+### Časovač u draka (MRK-244)
+
+Malé okno „Časovač…“ (rychlé menu draka i lišta) se stopkami, odpočtem a časovačem směny. Bez AI a bez nových dat
+v Hubu.
+- **Stopky a odpočet** běží v agentovi (`agent-core/src/minitimer.rs`, čistá logika s testy). Okno je jen ukazuje
+  a mezi dotazy si čas dopočítá (`ui/timer.js`), takže zavřené okno ani schovaný drak nic nezastaví.
+  - Odpočet jde nastavit předvolbou (5 / 15 / 25 / 50 min) nebo zápisem `10` (min), `1:30` (h:mm) či `90s`, nejvýš
+    na 24 h.
+  - Po restartu aplikace se stopky i odpočet vynulují; nic se neukládá.
+- **Konec odpočtu** drak ohlásí jednou bublinou „Odpočet 25 min doběhl.“ Hlášení počká, dokud je bublina
+  obsazená, drak je skrytý, běží soustředění nebo něco přes celou obrazovku, nebo když Windows chce ticho
+  (Nerušit). Okno ukazuje
+  „Doběhl.“ hned.
+- **Směna** je stav Hubu (`/device/agent/work-timer`, MRK-240), takže okno ukazuje totéž co web a telefon. Z okna
+  jde jen začít, pauza a pokračovat; zápis a audit dělá Hub se zdrojem „desktop“.
+  - Ukončení s projektem, sazbou a náhledem i zahození zůstávají v Hubu, na stránce Práce → Časovač směny.
+  - Vypnutý modul Práce = česká hláška z Hubu.
+  - Ztracená odpověď Hubu se neopakuje: okno jen znovu načte stav.
+- Poznámky (z původního zadání) zatím ne – Hub nemá Inbox, kam by šly; otevřená otázka v PR.
+
+Testy: Rust `minitimer::tests`, JS `scripts/dragon/dragon.test.mjs` (formát, vstup odpočtu, stav směny, zapojení).
 
 Migrace `0037_computer_devices` (tabulky `devices`, `device_pairing_codes`, `device_commands`) a
 `0039_device_app_sessions` (MRK-164), testy `backend/tests/test_computer_devices.py`,

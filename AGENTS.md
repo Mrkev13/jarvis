@@ -52,12 +52,19 @@ python3 scripts/arch_check.py   # principy P4/P6/P12/P16 – dluh smí jen klesa
 
 Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm run build`
 
+- Výkon (MRK-275): `backend/tests/test_perf_budget.py` (SQL dotazy a velikost odpovědí proti `perf_baseline.json`) a
+  `node scripts/bundle-size.mjs` po buildu (proti `bundle-baseline.json`). Záměrný nárůst = přepsat baseline a zdůvodnit
+  v PR; viz [docs/performance-budget.md](docs/performance-budget.md).
 - Migrace: CI dělá na PostgreSQL `upgrade head → downgrade -1 → upgrade head` + kontrolu driftu.
   Lokálně opt-in přes `TEST_POSTGRES_URL` (jednorázová DB s `test` v názvu).
-- UI: `frontend/scripts/ui-check-run.sh [ui|flags|flags-off|changes] [--no-build]` – build, mock API z fixtures
-  (žádný Groq), `next start`, kontroly (`ui-check.mjs`, `module-flags-check.mjs`, `changes-check.mjs`) a úklid
+- UI: `frontend/scripts/ui-check-run.sh [ui|flags|flags-off|changes|a11y] [--no-build]` – build, mock API z fixtures
+  (žádný Groq), `next start`, kontroly (`ui-check.mjs`, `module-flags-check.mjs`, `changes-check.mjs`, `a11y-check.mjs` – MRK-274) a úklid
   serverů → screenshoty do `frontend/scripts/.ui-check/`. CI to spouští (job `ui`) a screenshoty nahraje jako
   artefakt `ui-check-screenshots`.
+- **Nové testy do vlastního souboru po issue** (méně konfliktů mezi PR): sekce UI kontroly →
+  `frontend/scripts/ui-check-sections/`, mock cesty → `frontend/scripts/mock-api-routes/`, testy draka →
+  `desktop/scripts/dragon/tests/`. Na konec `ui-check.mjs`, `mock-api.mjs` ani `dragon.test.mjs` nic nepřidávej
+  (README v každé složce).
 - Než napíšeš „hotovo“, spusť kontroly, kterých se změna týká. Neprošlo = napiš to i s výstupem.
 
 ## Nepřekročitelná pravidla kódu
@@ -95,11 +102,16 @@ Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm r
    - **Kritické změny** – migrace (`backend/alembic/`), přihlašování a bezpečnost (`backend/auth*.py`,
      `frontend/proxy.ts`), zálohy a obnova, CI / review / deploy (`.github/`, `scripts/`, Docker/Compose), nebo
      PR s víc soubory, než GitHub API vypíše – dostanou od gate label `manual-merge`: Standa je kontroluje pečlivěji.
-   - Review gate běží jen z `main` (`pull_request_target`, ruční spuštění, každých 10 min přepočet všech PR),
+   - Review gate běží jen z `main` (`workflow_run` po workflow *Review signal*, ruční spuštění, každých 10 min přepočet všech PR),
      nikdy z kopie v PR; nikdy nemerguje.
+   - **Auto-merge:** Standa může na PR zapnout GitHub auto-merge (sám, nebo požádá agenta); GitHub PR mergne sám,
+     až je zelené CI i Review gate. Agent ho zapíná jen na Standův pokyn. U kritických PR (`manual-merge`) a PR mimo
+     `main` ho gate vždy vypne – ty merguje Standa ručně.
 4. **Review dělá jiný agent**, než který kód psal (Claude ↔ Codex); spouští ho Standa. Review končí jedním
    samostatným řádkem `Codex-Verdict: MERGE` (nic neblokuje) nebo `Codex-Verdict: BLOCK`. Ten řádek píše **jen
-   reviewer, nikdy autor kódu**, a platí jen pro commit, na kterém review vzniklo. Po pushi musí přijít nové review.
+   reviewer, nikdy autor kódu**, a platí jen pro commit, na kterém review vzniklo. Po pushi musí přijít nové review –
+   výjimka: čistý merge `main` (vlastní změny PR proti `main` se nezměnily) verdikt `MERGE` zachová; ruční řešení
+   konfliktu už ne (docs/operations.md → *Review gate*).
    Nálezy autor opraví na téže branch. (Automatický reviewer a automatické opravy na serveru = navazující issue.)
 5. PR vyplní šablonu (`.github/pull_request_template.md`). Povinně:
    - **UI změna** → screenshot desktop (1366 nebo 1920 px) + mobil (390 px) – stačí odkaz na artefakt

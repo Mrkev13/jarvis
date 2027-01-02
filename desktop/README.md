@@ -178,6 +178,38 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Doplňky jsou malé samostatné modely poskládané za běhu (`ui/dragon-season.js`, desítky až stovky trojúhelníků).
   Model draka (GLB) se nemění; čepice a dýně jsou připnuté k hlavě, takže se hýbou s ní.
 
+### Profily akcí (MRK-242)
+
+- Skupina kroků pro studium, práci, hraní nebo večer, spouštěná **jen na výslovný pokyn**: z menu draka
+  („Profil Studium…“) se otevře okno nastavení s **náhledem** a spouští až tlačítko „Spustit“. Nic se nespouští
+  samo ani podle odhadu, není v tom LLM a je to oddělené od Nerušit i od MRK-35.
+- Kroky jen z výčtu: spustit aplikaci ze seznamu Aplikace (stejný seznam jako pro Hub), otevřít stránku Hubu
+  (Dnes, Úkoly, Škola, Studijní materiály, Práce, Hry, Týdenní přehled, Chat), otevřít odkaz `https://` (např.
+  Moodle) a zapnout soustředění (25/50/90 min, MRK-216). Žádné shell příkazy ani vypnutí PC – citlivé příkazy
+  zůstávají jen s potvrzením v Hubu.
+- Výchozí profily: Studium (Škola + soustředění 50 min), Práce (Práce + 50 min), Hraní (Hry), Večer (Dnes).
+  Editor v okně nastavení → Profily akcí (nejvýš 8 profilů po 8 krocích, soustředění jednou); agent každou
+  sadu znovu zkontroluje (`agent-core/src/profiles.rs`), chyba = nic se neuloží.
+- Selhání kroku nezastaví ostatní; výsledek ✓/✗ je vidět u každého kroku a v „Poslední příkazy“. „Ukončit profil“
+  (menu draka nebo okno) vypne soustředění, které profil zapnul; aplikace nezavírá.
+
+### Inventář doplňků a bidýlko (MRK-243)
+
+- Okno → Jarvis na ploše → Vzhled → **Doplněk na hlavě**: „Podle sezóny“ (výchozí, chování MRK-214), „Žádný“
+  (základní drak), nebo předmět z inventáře – zimní čepice, dýně, **koruna** a **herní sluchátka**. Drak nosí vždy
+  nejvýš jeden doplněk; zvolený předmět přebije sezónní (ohňostroj zůstává jen sezónní).
+- Koruna se odemkne odznakem „návyky bez vynechání“, sluchátka odznakem „M-ko ve hrách“ (MRK-215). Odemčení se
+  uloží v nastavení agenta (`mascot_unlocked`) a platí i po restartu a po skončení odznaku; zamčené předměty jsou
+  v seznamu vidět, ale nejdou vybrat. Žádné obchody, lootboxy ani placená kosmetika.
+- **Bidýlko**: bez podstavce (výchozí), holografický prsten, šestiúhelníková plošina nebo větev. Je vidět jen
+  doma v klidu; při cestě a odpočinku u okna zmizí.
+- Volba (`mascot_accessory`, `mascot_perch`) se uloží v nastavení a zachová se po restartu; neznámou nebo
+  zamčenou hodnotu (ruční úprava configu) agent pošle jako výchozí.
+- Kosmetika nemění hitbox ani chování: maska průchozího kliknutí se kreslí bez doplňku, bidýlka i odznaků
+  (`sendAlpha` v `mascot3d.js`), okno má stejnou velikost a pohyb se neřídí vzhledem. Modely jsou malé (stovky
+  trojúhelníků, test drží limit 3000) a staví se jen při změně volby. Logika: `agent-core/src/wardrobe.rs`,
+  `ui/dragon-wardrobe.js`.
+
 ### Zvuky draka (MRK-189)
 
 - **Výchozí vypnuto.** Zapíná se v okně → Jarvis na ploše → Zvuky; tam je i hlasitost (0–100 %, výchozí 60 %).
@@ -203,6 +235,37 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Zbývající čas ukazuje popisek draka (najetí myší) a položka **Ukončit soustředění (zbývá N min)** v rychlém menu.
 - Po uplynutí doby drak jednou nenápadně řekne, že je konec. Ruční ukončení je bez bubliny.
 - Stav drží jen paměť agenta: restart Jarvise soustředění ukončí. Logika je v `agent-core/src/focus.rs` s testy.
+
+### Ukázat Jarvisovi – snímek okna (MRK-209, Vision 3)
+
+- **Zatím vypnuté.** Položka se v rychlém menu draka objeví, až bude hotová místní ochrana citlivého obsahu
+  (Vision 4, MRK-210: `agent_core::vision::LOCAL_GUARD_READY`) **a** v Hubu bude zapnutá „Analýza obrazovky z PC“.
+- Rychlé menu draka → **Ukázat Jarvisovi…** vyfotí okno, ve kterém jsi naposledy pracoval (nikdy okno Jarvise –
+  agent si každou sekundu pamatuje jen identitu posledního cizího okna v popředí, ne obsah ani titulek). Snímek jde
+  přes Windows.Graphics.Capture: jen obsah toho okna (ne drak ani okna přes něj), bez kurzoru, bez žlutého rámečku
+  (Win11; Win10 ho na okamžik ukáže). Chráněný obsah (DRM, okna vyloučená ze snímání) Windows vrátí černě.
+- Okno náhledu: tažením přes obrázek **zakryješ** citlivá místa (Krok zpět odebere poslední), napíšeš otázku nebo
+  zvolíš rychlou (Vysvětli chybu / příklad / Co tu mám udělat). Zakrytí se vypálí do pixelů v agentovi ještě před
+  převodem na JPEG – v odeslaném obrázku žádná vrstva není.
+- **Bez „Odeslat Jarvisovi“ nic neodchází.** Zrušit, Esc i zavření okna snímek zahodí. Snímek je jen v paměti
+  agenta (zmenšený na max. 1568 px), náhled v okně je `blob:` URL, která se po zavření revokuje. Nic na disk.
+- Po odeslání drak přemýšlí, odpověď přijde do **chatu u draka** (nová konverzace „📷 …“ – stejná je v Hubu) a drak
+  se zaraduje. Snímek se posílá jen jednou: po chybě (limit, výpadek) je pryč a nový uděláš z menu.
+- Hub snímek neukládá (MRK-207); v konverzaci je jen otázka, „📷 snímek obrazovky (neuložen)“ a text odpovědi.
+
+**Drak jako kouč soustředění** (`agent-core/src/coach.rs`):
+
+- Během soustředění se agent každou sekundu podívá, který **proces** je v popředí (jen název exe, žádný titulek ani
+  obsah; nikam se neposílá). Rušivé aplikace jsou pevný seznam: herní launchery a hry (Steam, Epic, Battle.net,
+  Wargaming, World of Tanks/Warcraft, LoL, Valorant, Minecraft, Roblox), Discord, TikTok, Netflix. Prohlížeč se
+  nesoudí.
+- Když rušivá aplikace drží popředí déle než 45 s, drak tiše (bez zvuku) řekne „Soustředění ještě N min – X počká.“
+  Nejvýš 3× za blok a ne častěji než po 10 minutách. Je to jediná bublina, která při soustředění projde.
+- Po konci bloku (uplynul, nebo jsi ho ukončil po aspoň 10 min) nabídne rychlé menu do 3 hodin položku
+  **Zapsat blok do Hubu (N min)…**. Otevře chat u draka s předvyplněnou větou („Zapiš do Hubu můj blok soustředění:
+  dnes 14:05–14:30, 25 min… Šlo o: “). Nic se neodešle samo: doplníš, o co šlo (práce, učení…), a odešleš. Jarvis
+  pak navrhne běžnou akci a zápis proběhne až po **Potvrdit** (pending action, audit, undo). Agent sám do Hubu
+  nic nezapisuje.
 
 ## Napájení
 

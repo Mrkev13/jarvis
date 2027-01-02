@@ -6,11 +6,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod capture;
 mod chat_window;
 mod dragon_menu;
+mod focus_coach;
+mod look_cmd;
 mod perf_monitor;
+mod profiles_cmd;
 mod roaming;
 mod system;
+mod timer_window;
+mod tray;
+mod vision_window;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,8 +43,6 @@ use agent_core::roam::Roamer;
 use agent_core::shortcuts;
 use agent_core::update::{self, CheckOutcome, InstallGate, UpdateSchedule};
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_updater::UpdaterExt;
@@ -82,6 +87,8 @@ struct Shared {
     shown: Mutex<Option<bool>>,
     /// MRK-205: průběžné měření výkonu draka
     perf: Mutex<perf_monitor::PerfState>,
+    /// MRK-244: stopky a odpočet z okna časovače (běží v agentovi, i bez okna)
+    mini: Mutex<agent_core::minitimer::MiniTimers>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -207,7 +214,7 @@ fn agent_loop(shared: Arc<Shared>) {
                 .unwrap_or(0);
             let focusing = {
                 let mut st = lock(&shared.state);
-                agent_core::focus::finish_if_due(&mut st, now);
+                focus_coach::finish(&mut st, now);
                 agent_core::focus::active(&st, now)
             };
             if !focusing {
@@ -271,6 +278,9 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
         {
             st.notice = None;
         }
+        let rewards = st.rewards.clone();
+        drop(st);
+        look_cmd::unlock(shared, &rewards); // MRK-243: odznak odemkne předmět natrvalo
     }
     let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
     let Some(notice) = tracker.next(free, now) else {
@@ -443,6 +453,10 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         run_due_power(&shared.timer, &exec, &shared.state, Instant::now());
         track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app);
+        timer_window::tick(&shared, &app);
+        // MRK-209: které okno ukázat Jarvisovi (naposledy aktivní mimo Jarvise)
+        vision_window::track_foreground(&app);
+        focus_coach::tick(&shared);
         if Instant::now() >= next_dragon {
             next_dragon = Instant::now() + DRAGON_EVERY;
             dragon_tick(&shared, &app, shared.mascot_shown());
@@ -643,6 +657,8 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
+    #[serde(flatten)] // MRK-243: inventář doplňků a bidýlko
+    wardrobe: look_cmd::WardrobeView,
 }
 
 #[tauri::command]
@@ -679,6 +695,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
+        wardrobe: look_cmd::wardrobe_view(&cfg),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -780,7 +797,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     // MRK-216: doba soustředění uplynula → konec a jedna klidná bublina (okno se ptá několikrát za sekundu)
     let focus = {
         let mut st = lock(&shared.state);
-        agent_core::focus::finish_if_due(&mut st, now);
+        focus_coach::finish(&mut st, now);
         agent_core::focus::active(&st, now)
     };
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
@@ -789,6 +806,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         view.rewards.clear();
     }
     view.season = season;
+    look_cmd::dress(&mut view, &shared.config); // MRK-243
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
@@ -929,15 +947,6 @@ fn set_mascot(
         .map(|_| ())
 }
 
-/// MRK-199: vzhled draka z okna nastavení (barva reaktoru); postavička si ho přečte v příštím `mascot_state`.
-#[tauri::command]
-fn set_dragon_look(shared: State<'_, Arc<Shared>>, reactor: String) -> Result<(), String> {
-    let reactor = look::validate_reactor(&reactor)?;
-    shared
-        .update_config(|c| c.mascot_reactor = reactor)
-        .map(|_| ())
-}
-
 /// MRK-205: velikost draka a režim výkonu z okna nastavení. Velikost se projeví hned (okno postavičky se zvětší
 /// nebo zmenší a zůstane stát na stejném místě).
 #[tauri::command]
@@ -974,20 +983,6 @@ fn set_dragon_sound(
         c.mascot_volume = volume;
         c.mascot_sound_quiet = quiet;
     })?;
-    Ok(())
-}
-
-/// MRK-215: odznaky za úspěšný týden zapnout / vypnout.
-#[tauri::command]
-fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    shared.update_config(|c| c.mascot_rewards = on)?;
-    Ok(())
-}
-
-/// MRK-214: sezónní doplňky draka zapnout / vypnout.
-#[tauri::command]
-fn set_dragon_season(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    shared.update_config(|c| c.mascot_season = on)?;
     Ok(())
 }
 
@@ -1041,15 +1036,6 @@ fn set_dragon(
     let res = roaming::register_shortcuts(&shared, &app);
     *lock(&shared.shortcut_error) = res.clone().err();
     res
-}
-
-/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
-#[tauri::command]
-fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
-    let w = app
-        .get_webview_window(MASCOT)
-        .ok_or_else(|| "postavička není".to_string())?;
-    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
 }
 
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
@@ -1166,92 +1152,6 @@ fn show_window(app: &AppHandle) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Otevřít Jarvise", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause", "Pozastavit / obnovit", true, None::<&str>)?;
-    let cancel = MenuItem::with_id(app, "cancel", "Zrušit časovač napájení", true, None::<&str>)?;
-    let mascot = MenuItem::with_id(
-        app,
-        "mascot",
-        "Jarvis na ploše: zobrazit / skrýt",
-        true,
-        None::<&str>,
-    )?;
-    // MRK-188: ruční ovládání draka – má přednost před osobností i rozběhnutým výletem
-    let home = MenuItem::with_id(
-        app,
-        "dragon_home",
-        "Drak: zpět na bidýlko",
-        true,
-        None::<&str>,
-    )?;
-    let anchor = MenuItem::with_id(
-        app,
-        "dragon_anchor",
-        "Drak: ukotvit / pustit na procházky",
-        true,
-        None::<&str>,
-    )?;
-    let through = MenuItem::with_id(
-        app,
-        "dragon_through",
-        "Drak: průchozí pro myš (zapnout / vypnout)",
-        true,
-        None::<&str>,
-    )?;
-    // MRK-204: chat s Jarvisem u draka
-    let chat = MenuItem::with_id(app, "dragon_chat", "Napsat Jarvisovi…", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Ukončit", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &open, &chat, &pause, &cancel, &sep2, &mascot, &home, &anchor, &through, &sep, &quit,
-        ],
-    )?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Jarvis pro PC")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            let shared = app.state::<Arc<Shared>>();
-            match event.id().as_ref() {
-                "open" => show_window(app),
-                "pause" => {
-                    let _ = shared.set_paused(None);
-                }
-                "cancel" => {
-                    lock(&shared.timer).cancel();
-                    lock(&shared.state).pending_power = None;
-                }
-                "quit" => app.exit(0),
-                // ovládání draka sdílí s rychlým menu (MRK-202); položky rychlého menu mají vlastní handler
-                id if !id.starts_with("pop_") => {
-                    if let Some(action) = dragon_menu::parse(id) {
-                        dragon_menu::run(app, action);
-                    }
-                }
-                _ => {}
-            }
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_window(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
-    Ok(())
-}
-
 fn config_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -1303,6 +1203,7 @@ fn main() {
         shortcut_error: Mutex::new(None),
         shown: Mutex::new(None),
         perf: Mutex::new(perf_monitor::PerfState::default()),
+        mini: Mutex::new(agent_core::minitimer::MiniTimers::default()),
     });
 
     tauri::Builder::default()
@@ -1322,6 +1223,7 @@ fn main() {
             Some(vec!["--hidden"]),
         ))
         .manage(shared.clone())
+        .manage(vision_window::VisionShared::default())
         .invoke_handler(tauri::generate_handler![
             get_state,
             pair,
@@ -1341,27 +1243,38 @@ fn main() {
             dragon_record,
             notice_action,
             set_dragon_sound,
-            set_dragon_rewards,
-            set_dragon_season,
+            look_cmd::set_dragon_rewards,
+            look_cmd::set_dragon_season,
+            look_cmd::set_dragon_wardrobe,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,
             chat_window::chat_confirm,
             chat_window::chat_reject,
+            chat_window::chat_draft,
+            timer_window::timers_state,
+            timer_window::timers_action,
+            timer_window::work_timer_state,
+            timer_window::work_timer_action,
             reset_dragon_history,
             set_dragon,
-            set_dragon_look,
+            look_cmd::set_dragon_look,
             set_dragon_display,
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu,
+            dragon_menu::dragon_menu,
+            profiles_cmd::profile_command,
             perf_monitor::mascot_perf,
             perf_monitor::perf_report,
-            perf_monitor::perf_reset
+            perf_monitor::perf_reset,
+            vision_window::vision_current,
+            vision_window::vision_preview,
+            vision_window::vision_cancel,
+            vision_window::vision_send
         ])
         .setup(move |app| {
-            build_tray(app.handle())?;
+            tray::build_tray(app.handle())?;
             // MRK-205: velikost draka z nastavení ještě před umístěním (uložené bidýlko je pro tuhle velikost)
             roaming::resize_mascot(&shared, app.handle(), false);
             if let Some(w) = app.get_webview_window(MASCOT) {
@@ -1410,9 +1323,20 @@ fn main() {
             thread::Builder::new()
                 .name("perf".into())
                 .spawn(move || perf_monitor::perf_loop(s6))?;
+            let (s7, handle) = (shared.clone(), app.handle().clone());
+            thread::Builder::new()
+                .name("vision".into())
+                .spawn(move || vision_window::settings_loop(s7, handle))?;
             Ok(())
         })
         .on_window_event(|window, event| {
+            // MRK-209: zavření náhledu „Ukázat Jarvisovi“ = Zrušit; okno se opravdu zavře a snímek zahodí
+            if window.label() == vision_window::VISION {
+                if let WindowEvent::CloseRequested { .. } = event {
+                    vision_window::closed(window.app_handle());
+                }
+                return;
+            }
             // zavření okna jen skryje – agent běží dál v oznamovací oblasti
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

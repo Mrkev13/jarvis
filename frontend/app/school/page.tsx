@@ -56,6 +56,7 @@ import { ProgressPanel } from "@/modules/school/ProgressPanel";
 import { ExamPrepPanel } from "@/modules/school/ExamPrepPanel";
 import { prepTone, type PrepSummaries, type PrepView } from "@/modules/school/examPrepLib";
 import { Timetable } from "@/modules/school/Timetable";
+import { AgendaFilterBar, agendaEmptyText, matchesAgenda, useAgendaFilter } from "@/modules/school/AgendaFilterBar";
 import { useModuleAccess } from "@/hooks/useModules";
 
 type Subject = SchoolSubject;
@@ -132,6 +133,7 @@ export default function SchoolPage() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [moodle, setMoodle] = useState<MoodleDeadline[]>([]);  // MRK-76: testy a uzávěrky z Kalendáře (Moodle)
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [agendaFilter, setAgendaFilter] = useAgendaFilter(subjects, loadState === "ready");  // MRK-272: filtr v URL
   const [retrying, setRetrying] = useState(false);
 
   const [formKind, setFormKind] = useState<FormKind>(null);
@@ -516,8 +518,8 @@ export default function SchoolPage() {
       .filter((e) => isExamClosed(e.status) === closed)
       .map((e): AgendaItem => ({ kind: "exam", key: `e-${e.id}`, date: e.exam_date, item: e })),
     ...(closed ? [] : moodle.map((m): AgendaItem => ({ kind: "moodle", key: `m-${m.key}`, date: m.date, item: m }))),
-  ];
-  const openAgendaAll = sortByDate(toAgenda(false), (x) => x.date);
+  ].filter((x) => matchesAgenda(x, agendaFilter));  // MRK-272: filtr z URL platí pro otevřené i uzavřené
+  const openAgendaAll = sortByDate(toAgenda(false), (x) => x.date, agendaFilter.sort === "latest");
   // MRK-123: po termínu víc než STALE_DAYS dní → sbalená skupina (červená má znamenat „teď“, ne „někdy dřív“)
   const isStale = (entry: AgendaItem) => {
     const d = daysUntil(entry.date);
@@ -953,14 +955,11 @@ export default function SchoolPage() {
               </p>
             ) : null}
 
+            <AgendaFilterBar filter={agendaFilter} subjects={subjects} onChange={setAgendaFilter} />
             {openAgenda.length > 0 ? (
               <EntityList label="Otevřené úkoly a zkoušky">{openAgenda.map(renderAgendaRow)}</EntityList>
             ) : staleAgenda.length === 0 ? (
-              <EmptyState compact>
-                {assignments.length === 0 && exams.length === 0
-                  ? "Zatím žádné úkoly ani zkoušky."
-                  : "Žádné otevřené úkoly ani zkoušky."}
-              </EmptyState>
+              <EmptyState compact>{agendaEmptyText(agendaFilter, assignments.length === 0 && exams.length === 0)}</EmptyState>
             ) : null}
             {staleAgenda.length > 0 ? (
               <CollapsibleGroup id="school-stale" label={`Starší po termínu (${staleAgenda.length})`} hint={`Po termínu víc než ${STALE_DAYS} dní`}>

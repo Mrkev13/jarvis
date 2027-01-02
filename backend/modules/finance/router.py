@@ -278,3 +278,14 @@ overview_router = APIRouter(prefix="/finance/overview", tags=["finance"])
 @overview_router.get("")
 def overview_get(month: str | None = Query(default=None, max_length=7)):
     return _read(lambda db: overview.month_overview(db, overview.parse_month(month)))
+
+
+@overview_router.get("/period")
+def overview_period(year: str | None = Query(default=None, max_length=4),
+                    date_from: str | None = Query(default=None, alias="from", max_length=10),
+                    date_to: str | None = Query(default=None, alias="to", max_length=10)):
+    """MRK-270: rok nebo vlastní období (od–do včetně), jen Finance UI – nikdy AI ani drak."""
+    def run(db):
+        start, last, kind = overview.parse_period(year, date_from, date_to)
+        return overview.period_overview(db, start, last, kind)
+    return _read(run)
