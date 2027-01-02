@@ -53,6 +53,9 @@ pub struct MascotView {
     pub rewards: Vec<String>,
     /// MRK-214: sezónní doplňky zapnuté (doplňuje agent z configu; tady zapnuto) – který kdy, rozhoduje okno podle data
     pub season: bool,
+    /// MRK-243: zvolený doplněk (`auto` / `none` / předmět) a bidýlko (doplňuje agent z configu; tady výchozí)
+    pub accessory: String,
+    pub perch: String,
 }
 
 fn short(text: &str) -> String {
@@ -101,6 +104,8 @@ pub fn view(state: &AgentState, paired: bool, paused: bool, now_unix: u64) -> Ma
         actions,
         rewards: state.rewards.clone(),
         season: true,
+        accessory: crate::wardrobe::default_accessory(),
+        perch: crate::wardrobe::default_perch(),
         sound: crate::look::Sound::default(),
         mood,
         bubble,

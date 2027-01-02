@@ -56,6 +56,8 @@ from modules.life_admin import integrations as life_admin_integrations
 from modules.tasks import integrations as tasks_integrations  # MRK-233
 from modules.flashcards import integrations as flashcards_integrations
 from modules.quizzes import integrations as quizzes_integrations  # MRK-239
+from modules.inbox import integrations as inbox_integrations  # MRK-235
+from modules.projects import integrations as projects_integrations  # MRK-234
 from core_integrations import CORE_INTEGRATIONS
 from env_config import parse_flag, process_env
 from module_contracts import CONTRIBUTION_CAPABILITY, NO_INTEGRATIONS, ModuleIntegrations
@@ -197,7 +199,17 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search"}),
               entity_types=frozenset({"quiz_question", "quiz_attempt"}), api_prefixes=("/quizzes",),
               integrations=quizzes_integrations.INTEGRATIONS, event_types=frozenset(quizzes_integrations.EVENTS)),
-    _planned("projects", "Projekty"),
+    # MRK-235: Inbox – rychlý sběr a třídění (docs/inbox.md); převod na úkol / připomínku, AI jen navrhuje.
+    ModuleDef("inbox", "Inbox", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "ai_context"}),
+              entity_types=frozenset({"inbox_item"}), context_areas=frozenset({"inbox"}), api_prefixes=("/inbox",),
+              integrations=inbox_integrations.INTEGRATIONS, event_types=frozenset(inbox_integrations.EVENTS)),
+    # MRK-234: osobní projekty s milníky a odkazy na úkoly (docs/projects.md); postup počítá Hub, AI jen čte.
+    ModuleDef("projects", "Projekty", default_enabled=True, implemented=True,
+              capabilities=frozenset({"nav", "search", "ai_context"}),
+              entity_types=frozenset({"personal_project"}), context_areas=frozenset({"projects"}),
+              api_prefixes=("/projects",), integrations=projects_integrations.INTEGRATIONS,
+              event_types=frozenset(projects_integrations.EVENTS)),
     _planned("knowledge", "Znalosti"),
     _planned("car", "Auto"),
     _planned("travel", "Cestování"),
