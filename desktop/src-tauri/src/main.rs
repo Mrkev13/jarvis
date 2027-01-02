@@ -9,6 +9,7 @@ mod autostart;
 mod capture;
 mod chat_window;
 mod dragon_menu;
+mod look_cmd;
 mod perf_monitor;
 mod roaming;
 mod system;
@@ -275,6 +276,9 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
         {
             st.notice = None;
         }
+        let rewards = st.rewards.clone();
+        drop(st);
+        look_cmd::unlock(shared, &rewards); // MRK-243: odznak odemkne předmět natrvalo
     }
     let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
     let Some(notice) = tracker.next(free, now) else {
@@ -652,6 +656,8 @@ struct View {
     mascot_season: bool,
     /// MRK-210
     vision_blocked: Vec<String>,
+    #[serde(flatten)] // MRK-243: inventář doplňků a bidýlko
+    wardrobe: look_cmd::WardrobeView,
 }
 
 #[tauri::command]
@@ -689,6 +695,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
         vision_blocked: cfg.vision_blocked.clone(),
+        wardrobe: look_cmd::wardrobe_view(&cfg),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -799,6 +806,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         view.rewards.clear();
     }
     view.season = season;
+    look_cmd::dress(&mut view, &shared.config); // MRK-243
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
@@ -939,15 +947,6 @@ fn set_mascot(
         .map(|_| ())
 }
 
-/// MRK-199: vzhled draka z okna nastavení (barva reaktoru); postavička si ho přečte v příštím `mascot_state`.
-#[tauri::command]
-fn set_dragon_look(shared: State<'_, Arc<Shared>>, reactor: String) -> Result<(), String> {
-    let reactor = look::validate_reactor(&reactor)?;
-    shared
-        .update_config(|c| c.mascot_reactor = reactor)
-        .map(|_| ())
-}
-
 /// MRK-205: velikost draka a režim výkonu z okna nastavení. Velikost se projeví hned (okno postavičky se zvětší
 /// nebo zmenší a zůstane stát na stejném místě).
 #[tauri::command]
@@ -984,20 +983,6 @@ fn set_dragon_sound(
         c.mascot_volume = volume;
         c.mascot_sound_quiet = quiet;
     })?;
-    Ok(())
-}
-
-/// MRK-215: odznaky za úspěšný týden zapnout / vypnout.
-#[tauri::command]
-fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    shared.update_config(|c| c.mascot_rewards = on)?;
-    Ok(())
-}
-
-/// MRK-214: sezónní doplňky draka zapnout / vypnout.
-#[tauri::command]
-fn set_dragon_season(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    shared.update_config(|c| c.mascot_season = on)?;
     Ok(())
 }
 
@@ -1276,8 +1261,9 @@ fn main() {
             dragon_record,
             notice_action,
             set_dragon_sound,
-            set_dragon_rewards,
-            set_dragon_season,
+            look_cmd::set_dragon_rewards,
+            look_cmd::set_dragon_season,
+            look_cmd::set_dragon_wardrobe,
             set_vision_blocked,
             chat_window::chat_load,
             chat_window::chat_new,
@@ -1290,7 +1276,7 @@ fn main() {
             timer_window::work_timer_action,
             reset_dragon_history,
             set_dragon,
-            set_dragon_look,
+            look_cmd::set_dragon_look,
             set_dragon_display,
             dragon_home,
             set_reduced_motion,

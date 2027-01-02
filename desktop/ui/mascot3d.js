@@ -38,8 +38,7 @@ import {
   pixelRatio,
 } from "./dragon-behavior.js";
 import { CAMERA_DIR, CAMERA_FOV, VIEW_YAW, collectFitPoints, fitCamera } from "./dragon-fit.js";
-import { buildBadge, disposeBadge, parseRewards } from "./dragon-rewards.js";
-import { buildAccessory, disposeAccessory, pragueDate, seasonWanted } from "./dragon-season.js";
+import { createCosmetics } from "./dragon-cosmetics.js";
 
 // barva světel (oči, reaktor, spáry); chyba = oranžovo-červená, spánek = tlumená tyrkysová
 const MOOD_COLORS = {
@@ -289,6 +288,10 @@ async function build(renderer) {
     upright: headQinv.clone(),
     facing: headQinv.clone().multiply(camYaw),
     skyAt: idleHead.clone().add(new THREE.Vector3(0.32, 0.42, 0)),
+    // MRK-243: bidýlko pod nohama – pod hlavou sedícího draka (střed obálky je posunutý dlouhým ocasem),
+    // velikost podle hloubky těla, ať se vejde do okna
+    perchAt: new THREE.Vector3(idleHead.x, box.min.y, center.z),
+    perchUnit: size.z * 0.75,
   };
 
   return { scene, camera, mixer, actions, variants, special, moves, pivot, glow, signMat, halos, head, tailBase, eyes, reactorLight, dots, bang, zzz, season, reactor: node("Reactor"), rest: { headQ: head.quaternion.clone() } };
@@ -335,7 +338,13 @@ async function start() {
     const width = gl.drawingBufferWidth;
     const height = gl.drawingBufferHeight;
     if (!alphaBuf || alphaBuf.length !== width * height * 4) alphaBuf = new Uint8Array(width * height * 4);
+    // MRK-243: maska jen z draka – kosmetiku na jeden snímek skrýt, přečíst a hned vykreslit zpátky s ní
+    const hidden = cosmetics.visible();
+    for (const g of hidden) g.visible = false;
+    if (hidden.length) renderer.render(s.scene, s.camera);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, alphaBuf);
+    for (const g of hidden) g.visible = true;
+    if (hidden.length) renderer.render(s.scene, s.camera);
     jarvis.dispatchEvent(new CustomEvent("jarvis-alpha", { detail: { data: alphaBuf, width, height } }));
   };
   let alphaRaf = 0;
@@ -352,66 +361,8 @@ async function start() {
     });
   });
 
-  // MRK-215: odznaky za úspěšný týden – jen při změně data-rewards (agent je vyprázdní, když jsou vypnuté)
-  let badgeKey = null;
-  const badges = new Map();
-  const updateBadges = () => {
-    const key = jarvis.dataset.rewards || "";
-    if (key === badgeKey) return;
-    badgeKey = key;
-    const want = parseRewards(key);
-    for (const [kind, group] of badges) {
-      if (want.includes(kind)) continue;
-      group.removeFromParent();
-      disposeBadge(group);
-      badges.delete(kind);
-    }
-    for (const kind of want) {
-      if (badges.has(kind)) continue;
-      const group = buildBadge(THREE, kind);
-      s.reactor.add(group);
-      badges.set(kind, group);
-    }
-  };
-
-  // MRK-214: sezónní doplněk – datum (Praha) se kontroluje jednou za minutu a při změně nastavení
-  let accessory = null;
-  let seasonKey = "";
-  let seasonCheckedAt = -Infinity;
-  const seasonTarget = () => {
-    const setting = jarvis.dataset.season || "on";
-    return `${setting}:${seasonWanted(setting, pragueDate())}`;
-  };
-  const updateSeason = (now, t) => {
-    const setting = jarvis.dataset.season || "on";
-    if (now - seasonCheckedAt >= 60000 || !seasonKey.startsWith(`${setting}:`)) {
-      seasonCheckedAt = now;
-      const want = seasonWanted(setting, pragueDate());
-      const key = `${setting}:${want}`;
-      if (key !== seasonKey) {
-        seasonKey = key;
-        if (accessory) {
-          accessory.group.removeFromParent();
-          disposeAccessory(accessory);
-          accessory = null;
-        }
-        if (want) {
-          const a = s.season;
-          if (want === "fireworks") {
-            accessory = buildAccessory(THREE, want, a.worldUnit);
-            accessory.group.position.copy(a.skyAt);
-            s.scene.add(accessory.group);
-          } else {
-            accessory = buildAccessory(THREE, want, a.unit);
-            accessory.group.position.copy(a.crownAt);
-            accessory.group.quaternion.copy(want === "pumpkin" ? a.facing : a.upright);
-            s.head.add(accessory.group);
-          }
-        }
-      }
-    }
-    accessory?.update(t);
-  };
+  // MRK-214 / 215 / 243: kosmetika (odznaky, doplněk na hlavě, bidýlko) – ui/dragon-cosmetics.js
+  const cosmetics = createCosmetics(THREE, s, jarvis);
 
   const color = new THREE.Color(MOOD_COLORS.idle);
   const target = new THREE.Color(MOOD_COLORS.idle);
@@ -727,8 +678,7 @@ async function start() {
       z.scale.setScalar(0.8 + k * 0.4);
     });
 
-    updateBadges();
-    updateSeason(now, t);
+    cosmetics.update(now, t);
     renderer.render(s.scene, s.camera);
     if (alphaWanted) sendAlpha();
   };
@@ -780,19 +730,8 @@ async function start() {
   // omezený pohyb: nová nálada nebo barva reaktoru (MRK-199) → jeden statický snímek
   const changed = () => moodOf() !== mood || reactorHex(jarvis.dataset.reactor) !== reactorBase;
   new MutationObserver(() => reduceMotion.matches && changed() && still()).observe(jarvis, { attributes: true, attributeFilter: ["data-mood", "data-reactor"] });
-  // MRK-215 (Codex review #231): omezený pohyb nemá smyčku – nový nebo skončený odznak si vyžádá jeden statický snímek
-  new MutationObserver(() => {
-    if (reduceMotion.matches && !document.hidden && (jarvis.dataset.rewards || "") !== badgeKey) still();
-  }).observe(jarvis, { attributes: true, attributeFilter: ["data-rewards"] });
-  // MRK-214 (Codex review #230): omezený pohyb nemá smyčku – vypnutí doplňku nebo nový den (minutová kontrola,
-  // jako v draw) si vyžádá jeden statický snímek, jinak by čepice zůstala ve scéně až do změny nálady
-  const seasonStill = () => {
-    if (!reduceMotion.matches || document.hidden || seasonTarget() === seasonKey) return;
-    seasonCheckedAt = -Infinity;
-    still();
-  };
-  new MutationObserver(seasonStill).observe(jarvis, { attributes: true, attributeFilter: ["data-season"] });
-  setInterval(seasonStill, 60000);
+  // MRK-214 / 215 / 243 (Codex review #230, #231): omezený pohyb nemá smyčku – změna kosmetiky si vyžádá snímek
+  cosmetics.watch(reduceMotion, still);
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : update()));
   // MRK-205: jiná velikost okna (nastavení velikosti draka, změna DPI) nebo režim výkonu → nové rozlišení plátna a
   // hned nový snímek (i při omezeném pohybu)

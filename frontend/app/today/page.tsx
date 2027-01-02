@@ -83,6 +83,7 @@ export default function TodayPage() {
         actions={
           <>
             {addButton}
+            <TextLink href="/today/print">Tisk týdne</TextLink>
             <Button variant="secondary" onClick={() => void resource.reload()} busy={resource.refreshing} busyLabel="Obnovuji…">
               Obnovit
             </Button>

@@ -109,6 +109,22 @@
       <label class="check"><input type="checkbox" id="dragon-rewards"> Odznaky za úspěšný týden (návyky bez vynechání, M-ko ve hrách) – drak je nosí celý další týden</label>
       <!-- MRK-214 -->
       <label class="check"><input type="checkbox" id="dragon-season"> Sezónní doplňky (čepice v prosinci, dýně kolem Halloweenu, ohňostroj na Silvestra a Nový rok)</label>
+      <!-- MRK-243: inventář doplňků a bidýlko -->
+      <label>Doplněk na hlavě
+        <select id="dragon-accessory">
+          <option value="auto">Podle sezóny (výchozí)</option>
+          <option value="none">Žádný (základní drak)</option>
+        </select>
+      </label>
+      <p class="muted" id="dragon-inventory">Koruna a herní sluchátka se odemknou odznakem za úspěšný týden a zůstanou odemčené.</p>
+      <label>Bidýlko
+        <select id="dragon-perch">
+          <option value="none">Bez podstavce (výchozí)</option>
+          <option value="ring">Holografický prsten</option>
+          <option value="pad">Šestiúhelníková plošina</option>
+          <option value="branch">Větev</option>
+        </select>
+      </label>
       <!-- MRK-205: velikost a režim výkonu -->
       <label>Velikost draka
         <select id="dragon-size">
