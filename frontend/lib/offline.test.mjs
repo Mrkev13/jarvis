@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  actionOp, captureOp, classifyStatus, clearOffline, enqueue, flushMessage, flushQueue, isNetworkError,
+  actionOp, captureOp, classifyStatus, clearOffline, enqueue, flushMessage, flushQueue, freshData, isNetworkError, offlineView,
   loadSnapshot, QUEUE_MAX, readQueue, sanitizeForDevice, saveSnapshot, savedAtLabel, SNAPSHOT_VERSION,
 } from "./offline.ts";
 
@@ -128,4 +128,32 @@ test("labels", () => {
   assert.equal(flushMessage({ sent: 0, conflicts: 0, rejected: 0, remaining: 2 }), null);
   assert.equal(flushMessage({ sent: 2, conflicts: 1, rejected: 0, remaining: 1 }),
     "Offline změny: odesláno 2, 1 už provedeno nebo změněno jinde · čeká ještě 1.");
+});
+
+// Regrese (Codex P2 #340): přepnutí pohledu nesmí uložit data předchozí cesty pod nový klíč.
+test("fresh data only for the current key", () => {
+  const newView = { view: "new", items: [1] };
+  const belongs = (view) => (d) => d.view === view;
+  assert.equal(freshData({ key: "inbox:new", data: newView, status: "success", error: null, baseline: null, belongs: belongs("new") }), newView);
+  // klíč se změnil, nový GET ještě neskončil: data = základ předchozí cesty → neukládat
+  assert.equal(freshData({ key: "inbox:archived", data: newView, status: "success", error: null, baseline: newView, belongs: belongs("archived") }), null);
+  // i bez základu to pojistí belongs
+  assert.equal(freshData({ key: "inbox:archived", data: newView, status: "success", error: null, baseline: null, belongs: belongs("archived") }), null);
+  const archived = { view: "archived", items: [] };
+  assert.equal(freshData({ key: "inbox:archived", data: archived, status: "success", error: null, baseline: newView, belongs: belongs("archived") }), archived);
+  assert.equal(freshData({ key: "today", data: newView, status: "success", error: "x", baseline: null }), null, "chyba = neukládat");
+});
+
+// Regrese (Codex P2 #340): selhání obnovení nad ponechanými daty (resourceReducer: status success + error) = offline.
+test("refresh failure over retained data shows the snapshot with its time", () => {
+  const live = { a: 2 };
+  const snap = { key: "today", data: { a: 1 }, saved_at: "2026-10-12T06:30:00Z" };
+  const r = { key: "today", data: live, status: "success", error: "Nepodařilo se spojit se serverem.", baseline: null };
+  assert.deepEqual(offlineView(r, snap), { data: { a: 1 }, offline: true, savedAt: "2026-10-12T06:30:00Z" });
+  assert.deepEqual(offlineView({ ...r, error: null }, snap), { data: live, offline: false, savedAt: null }, "bez chyby živá data");
+  assert.deepEqual(offlineView(r, { ...snap, key: "inbox:new" }), { data: live, offline: false, savedAt: null }, "snímek jiného klíče ne");
+  // přepnutý pohled bez snímku: ponechaná data předchozí cesty se neukážou
+  const old = { view: "new" };
+  assert.deepEqual(offlineView({ key: "inbox:archived", data: old, status: "success", error: "x", baseline: old,
+    belongs: (d) => d.view === "archived" }, null), { data: null, offline: false, savedAt: null });
 });

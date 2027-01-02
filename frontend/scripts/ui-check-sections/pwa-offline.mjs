@@ -15,6 +15,16 @@ export default async function pwaOfflineSection({ open, check, eventually, OUT, 
     check(`offline dnes ${width}: snímek bez částek a Financí`, stored.length > 0 && !/Kč|CZK|EUR|"area":"finance"/.test(stored));
     check(`offline dnes ${width}: data ze snímku`, await page.locator("#today-next-title").isVisible());
     await page.screenshot({ path: `${OUT}offline-today-${width}.png`, fullPage: true });
+    if (width === 1366) {
+      // regrese: otevřená stránka, výpadek, „Obnovit“ selže nad načtenými daty → pruh i bez reloadu stránky
+      await page.unroute(`${MOCK}/**`);
+      await page.reload({ waitUntil: "networkidle" });
+      await page.locator("#today-next-title").waitFor({ timeout: 8000 }).catch(() => undefined);
+      check("offline dnes: online bez pruhu", (await banner.count()) === 0);
+      await cut(page);
+      await page.getByRole("button", { name: "Obnovit", exact: true }).first().click();
+      check("offline dnes: selhané obnovení ukáže pruh", await eventually(async () => (await banner.count()) === 1, 8000));
+    }
     check(`offline dnes ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
     await ctx.close();
   }
@@ -24,6 +34,17 @@ export default async function pwaOfflineSection({ open, check, eventually, OUT, 
     const { ctx, page, errors } = await open("/inbox", { width: 390, height: 844 });
     await page.getByTestId("inbox-text").first().waitFor({ timeout: 8000 });
     await cut(page);
+    // regrese: přepnutí na Archiv při výpadku neukáže (ani neuloží) nezpracované položky pod Archivem
+    await page.getByRole("tab", { name: /Archiv/ }).click();
+    await page.waitForTimeout(600);
+    check("offline inbox: archiv bez snímku neukáže cizí pohled",
+      !(await page.getByTestId("inbox-text").allInnerTexts()).includes("Podívat se na nový rozvrh"));
+    check("offline inbox: archiv nemá chybný snímek",
+      (await page.evaluate(() => localStorage.getItem("standa-hub:offline:snap:inbox:archived"))) === null);
+    await page.getByRole("tab", { name: /Nezpracované/ }).click();
+    check("offline inbox: nezpracované ze snímku s časem", await eventually(async () =>
+      /Offline – data z \d{2}:\d{2}/.test(await page.locator("[data-offline-banner]").innerText().catch(() => "")), 5000));
+    await page.getByTestId("inbox-text").first().waitFor({ timeout: 5000 });
     await page.getByTestId("inbox-input").fill("Nápad bez signálu");
     await page.getByTestId("inbox-save").click();
     const queue = page.locator("[data-offline-queue]");

@@ -65,7 +65,7 @@ function InboxInner() {
   const [view, setView] = useState<InboxView>("new");
   const res = useApiResource<InboxPayload>(`/inbox?view=${view}`);
   // offline (lib/offline.ts): snímek posledních dat + fronta zachycení a vyřízení/archivace bez duplicit
-  const offline = useOfflineSnapshot(`inbox:${view}`, res);
+  const offline = useOfflineSnapshot(`inbox:${view}`, res, (d) => d.view === view);
   const outbox = useOutbox(res.reload);
   const [queuedNotice, setQueuedNotice] = useState<string | null>(null);
   const { access } = useModuleAccess();
@@ -289,6 +289,7 @@ function InboxInner() {
         </p>
       ) : null}
       {actionError ? <ErrorState message={actionError} /> : null}
+      {res.error && data && !offline.offline ? <ErrorState message={`Obnovení selhalo: ${res.error}`} /> : null}
 
       <div className="max-w-4xl space-y-6">
         <Card as="section" aria-labelledby="inbox-form">

@@ -212,3 +212,33 @@ export function flushMessage(s: FlushSummary): string | null {
   if (!parts.length) return null;
   return `Offline změny: ${parts.join(", ")}${s.remaining ? ` · čeká ještě ${s.remaining}` : ""}.`;
 }
+
+// ---------- rozhodnutí hooku useOfflineSnapshot (čisté, testovatelné) ----------
+
+/** Stav zdroje, jak ho vidí hook: data, stav, chyba a „základ“ = data, která byla vidět, když se změnil klíč. */
+export type ResourceView<T> = {
+  key: string;
+  data: T | null;
+  status: string;
+  error: string | null;
+  /** Data zobrazená v okamžiku změny klíče (patří ještě k předchozí cestě); null = nic. */
+  baseline: T | null;
+  belongs?: (data: T) => boolean;
+};
+
+/** Čerstvá úspěšná odpověď pro AKTUÁLNÍ klíč – jen tu smí hook uložit jako snímek. */
+export function freshData<T>(r: ResourceView<T>): T | null {
+  if (r.status !== "success" || r.error || r.data === null) return null;
+  if (r.baseline !== null && r.data === r.baseline) return null; // pořád data předchozí cesty (nový GET ještě neskončil)
+  if (r.belongs && !r.belongs(r.data)) return null;
+  return r.data;
+}
+
+/** Co stránka zobrazí: bez chyby data zdroje; při chybě (i nad ponechanými daty) snímek AKTUÁLNÍHO klíče s časem. */
+export function offlineView<T>(r: ResourceView<T>, snap: { key: string; data: T; saved_at: string } | null):
+  { data: T | null; offline: boolean; savedAt: string | null } {
+  if (!r.error) return { data: r.data, offline: false, savedAt: null };
+  if (snap && snap.key === r.key) return { data: snap.data, offline: true, savedAt: snap.saved_at };
+  // bez snímku: ponechaná data jen pokud patří k aktuálnímu klíči (jinak by se ukázal jiný pohled)
+  return { data: freshData({ ...r, status: "success", error: null }), offline: false, savedAt: null };
+}

@@ -4,32 +4,39 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiResource } from "@/hooks/useApiResource";
 import { apiFetch, jsonBody } from "@/lib/api";
 import {
-  classifyStatus, enqueue as enqueueOp, flushMessage, flushQueue, loadSnapshot, readQueue, saveSnapshot,
-  type QueuedOp, type SendResult,
+  classifyStatus, enqueue as enqueueOp, flushMessage, flushQueue, freshData, loadSnapshot, offlineView, readQueue,
+  saveSnapshot, type QueuedOp, type ResourceView, type SendResult,
 } from "@/lib/offline";
 
 /**
  * Offline režim Dnes / Inbox (lib/offline.ts): snímek posledních dat a fronta bezpečně opakovatelných zápisů.
  * Bez service workeru – funguje, když spojení vypadne při otevřené aplikaci.
  */
-export function useOfflineSnapshot<T>(key: string, res: ApiResource<T>) {
+export function useOfflineSnapshot<T>(key: string, res: ApiResource<T>, belongs?: (data: T) => boolean) {
   const [snap, setSnap] = useState<{ key: string; data: T; saved_at: string } | null>(null);
+  // Data vidět v okamžiku změny klíče patří ještě předchozí cestě (useApiResource je drží, dokud nový GET neskončí).
+  const [baseline, setBaseline] = useState<{ key: string; data: T | null }>({ key, data: null });
+  if (baseline.key !== key) setBaseline({ key, data: res.data }); // odvozený stav při renderu (vzor Reactu)
+  const view: ResourceView<T> = {
+    key, data: res.data, status: res.status, error: res.error, baseline: baseline.key === key ? baseline.data : res.data, belongs,
+  };
+  const fresh = freshData(view);
 
   useEffect(() => {
-    if (res.status === "success" && res.data !== null && !res.error) saveSnapshot(key, res.data);
-  }, [key, res.status, res.data, res.error]);
+    if (fresh !== null) saveSnapshot(key, fresh); // jen odpověď pro aktuální klíč
+  }, [key, fresh]);
 
   useEffect(() => {
-    if (res.data !== null || res.status !== "error") return;
+    if (!res.error) return;
+    // chyba načtení i obnovení nad ponechanými daty → snímek tohoto klíče (s časem posledních dat)
     const timer = window.setTimeout(() => {
       const s = loadSnapshot<T>(key);
       setSnap(s ? { key, ...s } : null);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [key, res.data, res.status]);
+  }, [key, res.error]);
 
-  const fallback = res.data === null && res.status === "error" && snap?.key === key ? snap : null;
-  return { data: res.data ?? fallback?.data ?? null, offline: fallback !== null, savedAt: fallback?.saved_at ?? null };
+  return offlineView(view, snap);
 }
 
 async function send(op: QueuedOp): Promise<SendResult> {
