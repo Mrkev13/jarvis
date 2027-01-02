@@ -350,3 +350,67 @@ export function frameRate(busy, mood, power) {
 export function pixelRatio(devicePixelRatio, power) {
   return Math.min(devicePixelRatio || 1, powerMode(power).maxPixelRatio);
 }
+
+// ── MRK-246: vrstvené reakce – jeden řadič hlavní pózy a slučitelných jemných vrstev ──
+// Hlavní pózu volí `moodTransition` podle priorit (přechod > pohyb > reakce > spánek > klid); jemné vrstvy nad klipem
+// (sledování kurzoru hlavou a zornicemi, mrkání, gesta naklonění/hlazení) povolí `poseLayers` jen tam, kde nebojují
+// s tím, co právě dělá hlavní póza. Žádný paralelní engine: mascot3d.js dál hraje klipy, tady se jen rozhoduje.
+
+/** Přechodové klipy: mají začátek a konec v jiné póze (ulehnutí, vstávání, vzlet, přistání) – nepřerušují se. */
+export const TRANSITION_CLIPS = Object.freeze(["Sleep_Enter", "Sleep_Exit", "Move_TakeOff", "Move_Land"]);
+/** Klipy, které samy řídí pohled hlavy (rozhlédnutí, zívnutí, protažení…): sledování kurzoru se nad nimi stáhne. */
+export const GAZE_CLIPS = Object.freeze([
+  "Idle_Look", "Idle_Yawn", "Idle_Stretch", "Idle_Shake", "React_Click", ...TRANSITION_CLIPS,
+]);
+export const POSE_PRIORITY = Object.freeze({ transition: 4, move: 3, reaction: 2, sleep: 1, rest: 0 });
+const REACTION_MOODS = new Set(["success", "warning", "error"]);
+
+/** Druh hlavní pózy podle výrazu a toho, co právě hraje (jednorázový klip `clip`, cesta `roaming`). */
+export function poseKind({ mood, clip = null, roaming = false }) {
+  if (clip && TRANSITION_CLIPS.includes(clip)) return "transition";
+  if (roaming) return "move";
+  if (clip === "React_Click" || REACTION_MOODS.has(mood)) return "reaction";
+  if (mood === "sleep") return "sleep";
+  return "rest";
+}
+
+/**
+ * Jak hlavní póza přejde na nový výraz. `onceClip` = právě běžící jednorázový klip (nebo null).
+ * - "instant": první snímek / omezený pohyb – rovnou cílový postoj;
+ * - "enter" / "exit": ulehnout / nejdřív zvednout hlavu a posadit se, pak teprve postoj nového výrazu;
+ * - "finish": běží přechod (vstávání, přistání) – dohraje se a skončí rovnou v postoji nového výrazu;
+ * - "blend": prolnutí ze stávajícího klipu.
+ */
+export function moodTransition({ was, next, onceClip = null, instant = false, hasEnter = true, hasExit = true }) {
+  if (instant || !was) return "instant";
+  if (next === "sleep" && hasEnter) return onceClip === "Sleep_Enter" ? "finish" : "enter";
+  if (was === "sleep" && hasExit && onceClip !== "Sleep_Exit") return "exit";
+  if (onceClip === "Sleep_Exit" || onceClip === "Move_Land") return "finish";
+  return "blend";
+}
+
+/**
+ * Cílové váhy jemných vrstev pro hlavní pózu (0..1, mascot3d.js k nim plynule dojíždí):
+ * - `look`: hlava a zornice za kurzorem – plně v klidu, méně v reakci a za letu, nic při přechodu a ve spánku; nad
+ *   klidovou akcí, která sama hýbe hlavou (`mixClip` s vahou `mixK`), se stáhne;
+ * - `blink`: mrkání jen u otevřených očí a mimo přechod (víčka řídí ulehání/vstávání);
+ * - `gestures`: naklonění hlavy a hlazení jen v čistém klidu bez běžící akce.
+ */
+export const LOOK_FOR_POSE = Object.freeze({ rest: 1, reaction: 0.6, move: 0.35, sleep: 0, transition: 0 });
+export function poseLayers({ mood, clip = null, roaming = false, mixClip = null, mixK = 0 }) {
+  const kind = poseKind({ mood, clip, roaming });
+  let look = LOOK_FOR_POSE[kind];
+  if (clip && GAZE_CLIPS.includes(clip)) look = 0;
+  if (mixClip && GAZE_CLIPS.includes(mixClip)) look *= 1 - 0.85 * Math.min(1, Math.max(0, mixK));
+  const blink = kind !== "transition" && kind !== "sleep" && (mood === "idle" || mood === "thinking" || mood === "warning");
+  return { kind, look, blink, gestures: kind === "rest" && mood === "idle" && !clip && !mixClip };
+}
+
+/**
+ * Plynulý doběh klidové akce, kterou přerušil výraz, klik nebo cesta: z její aktuální váhy `from` k nule za `fade` s
+ * (místo okamžitého zastavení, které by pózu trhlo). Vrací váhu a jestli už doběhla.
+ */
+export function releaseStep(from, elapsed, fade) {
+  const k = fade > 0 ? Math.max(0, from * (1 - elapsed / fade)) : 0;
+  return { k, done: k <= 0 };
+}

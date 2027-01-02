@@ -12,6 +12,8 @@ hlásit, počítá kód (deterministicky z Dneška, návyků, M-ek, času ve hr�
 - Čas ve hrách: od 2 h za den jednou za každou celou hodinu (bublina se ukáže až po hře – ve hře je drak schovaný).
 - MRK-215: odměna za úspěšný minulý týden (návyky, hry – pravidla v `device_mascot_rewards`): jednou radost,
   pole `reward` ({kind, until}) pak drží odznak na drakovi do konce tohoto týdne.
+- Ranní rituál (`morning_ritual`): dopoledne (5–11 h) bez vybraných priorit dne jednou pobídne k výběru; vybrané
+  priority jednou ukáže (nové id při změně výběru), po splnění všech radost.
 - Provoz: nevyřešené provozní oznámení (zastavené nasazení, selhaná záloha mimo server) = `warning`. Text je pevný
   titulek oznámení (bez tajemství, viz `deploy_notice`).
 
@@ -37,6 +39,7 @@ TIMED_TYPES = ("reminder", "calendar_event", "planner", "exam", "assignment")
 HABIT_EVENING_HOUR = 19
 MASTERY_FRESH = timedelta(hours=6)
 GAME_HOURS_FROM = 2
+RITUAL_HOURS = (5, 11)  # ranní okno pro pobídku k výběru priorit dne
 OPS_SEVERITIES = ("warning", "important", "critical")
 MAX_TEXT = 110  # bublina postavičky (desktop BUBBLE_MAX)
 
@@ -44,8 +47,8 @@ MAX_TEXT = 110  # bublina postavičky (desktop BUBBLE_MAX)
 # MRK-203: co jde z bubliny vyřídit (typ položky Dneška → akce)
 ACTIONS = {"reminder": ("done", "snooze"), "assignment": ("done",)}
 
-PRIORITY = {"ops": 90, "urgent": 80, "soon": 60, "mastery": 50, "habits": 40, "games": 30, "reward": 25,
-            "habits_done": 20}
+PRIORITY = {"ops": 90, "urgent": 80, "soon": 60, "mastery": 50, "habits": 40, "priorities": 35, "ritual": 32,
+            "games": 30, "reward": 25, "priorities_done": 22, "habits_done": 20}
 
 
 def _cut(text: str) -> str:
@@ -154,15 +157,36 @@ def _rewards(rewards) -> list[dict]:
              "reward": {"kind": r["kind"], "until": r["until"]}} for r in rewards]
 
 
-def compose(today: dict, hour: int, *, masteries=(), game_minutes: int = 0, ops=(), rewards=()) -> list[dict]:
+def _priorities(today: dict, hour: int, priorities: dict | None) -> list[dict]:
+    """Ranní rituál: `priorities` = `morning_ritual.for_today` ({items, done, total}); None = nezjištěno → nic."""
+    if priorities is None:
+        return []
+    day = today["date"]
+    items = priorities.get("items") or []
+    if not items:
+        from morning_ritual import candidates
+        if RITUAL_HOURS[0] <= hour < RITUAL_HOURS[1] and any(candidates(today).values()):
+            return [_event("ritual", f"ritual:{day}", "idle", "Dobré ráno! Vyber si na Dnešku 3 priority dne.")]
+        return []
+    if all(p.get("done") for p in items):
+        return [_event("priorities_done", f"priorities-done:{day}", "success", "Všechny priority dne splněné. Paráda!")]
+    refs = ",".join(p["ref"] for p in items)
+    open_titles = [p["title"].strip() for p in items if not p.get("done")]
+    return [_event("priorities", f"priorities:{day}:{refs}", "idle", "Priority dne: " + ", ".join(open_titles))]
+
+
+def compose(today: dict, hour: int, *, masteries=(), game_minutes: int = 0, ops=(), rewards=(),
+            priorities: dict | None = None) -> list[dict]:
     """Čistá funkce: Dnešek + doplňky → události seřazené podle priority (bez limitu počtu, viz výše).
 
-    `masteries` = [(id, tank)], `ops` = [(id, titulek)], `rewards` = [{kind, week, until}]."""
+    `masteries` = [(id, tank)], `ops` = [(id, titulek)], `rewards` = [{kind, week, until}],
+    `priorities` = vyhodnocené priority dne (ranní rituál)."""
     events = []
     events += _ops(list(ops))
     events += _deadlines(today)
     events += _masteries(list(masteries))
     events += _habits(today, hour)
+    events += _priorities(today, hour, priorities)
     events += _games(game_minutes, today["date"])
     events += _rewards(list(rewards))
     events.sort(key=lambda e: (-e["priority"], e["id"]))
@@ -196,6 +220,7 @@ def _game_minutes(db, now_utc: datetime) -> int:
 def events(db, now_utc: datetime | None = None) -> dict:
     """{date: pražské datum, events: [{id, kind, mood, text, priority, (ref, actions, snooze), (reward)}]}."""
     import device_mascot_rewards
+    import morning_ritual
     import today_service
     from module_registry import current_access
     from time_utils import now_local, utc_now
@@ -205,4 +230,5 @@ def events(db, now_utc: datetime | None = None) -> dict:
     return {"date": today["date"], "events": compose(
         today, now_local(now_utc).hour, masteries=_load_masteries(db, now_utc, access),
         game_minutes=_game_minutes(db, now_utc), ops=_load_ops(db),
-        rewards=device_mascot_rewards.rewards(db, now_utc, access))}
+        rewards=device_mascot_rewards.rewards(db, now_utc, access),
+        priorities=morning_ritual.for_today(db, now_utc, today=today, access=access))}

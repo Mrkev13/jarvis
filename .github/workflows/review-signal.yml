@@ -1,0 +1,25 @@
+name: Review signal
+
+# Wakes the trusted review gate (review-gate.yml, workflow_run) when a PR changes or gets a review. This copy runs
+# from the PR (pull_request / pull_request_review), so it has NO permissions and does nothing itself: the gate takes
+# only the head commit from this run and reads the PR, reviews and files through the API. GitHub blocks
+# pull_request_target on public repositories by default, hence this two-step trigger (docs/operations.md).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: review-signal-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  signal:
+    name: Review signal
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "PR changed or reviewed - the review gate on main evaluates it."

@@ -657,7 +657,7 @@ def ask_ai(messages):
             called_tools |= context.covered_tools
         # A5: sada toolů se vybere jednou před prvním voláním a platí pro všechna kola requestu.
         tool_route = _route_for_request(user_texts, context)
-        trace.set_route(tool_route)
+        trace.set_route(tool_route, context)
         _warn_if_fixed_overhead_exceeds_budget(system_prompt, _route_tool_param(tool_route) or [])
         MAX_TOOL_ROUNDS = 10
 
@@ -723,7 +723,7 @@ def ask_ai(messages):
                     "answer": answer,
                     "pending_actions": all_pending_actions,
                     "trace": trace.as_dict(),
-                    **({} if all_pending_actions else answer_sources.collect(db, answer, api_messages)),  # MRK-257
+                    **({} if all_pending_actions else answer_sources.collect(db, answer, api_messages, trace=trace.as_dict())),  # MRK-257/265
                 }
 
             round_calls = _with_planner_memories(list(assistant_msg.tool_calls), called_tools)

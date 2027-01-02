@@ -1,11 +1,12 @@
 "use client";
 
 import { HangarHero } from "@/components/wot/HangarHero";
-import { medalRank } from "@/lib/wotHangar";
 import { AskJarvis } from "@/components/ai/AskJarvis";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { GameImage } from "@/components/games/GameImage";
+import { MasteryHall } from "@/modules/wot/MasteryHall";
+import { TodayStatsCard } from "@/modules/wot/TodayStatsCard";
 import { CompletedGrinds } from "@/components/wot/CompletedGrinds";
 import { GrindRow } from "@/components/wot/GrindRow";
 import { WargamingLink } from "@/components/wot/WargamingLink";
@@ -29,14 +30,13 @@ import {
   PageHeader,
   PageSection,
   StatGrid,
-  TextLink,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
 import { apiFetch, jsonBody } from "@/lib/api";
 import { formatDateTime, formatNumber, plural, pragueDayKey } from "@/lib/format";
 import { pulseJarvis } from "@/lib/jarvisSignals";
 import { setPendingReplay } from "@/lib/pendingReplay";
-import { compactNumber, pct, type WotStats } from "@/lib/wotStats";
+import type { WotStats } from "@/lib/wotStats";
 import { prefersReducedMotion } from "@/lib/motion";
 import {
   activeGrinds,
@@ -357,29 +357,7 @@ export default function WotPage() {
                   <MetricCard label="Mka celkem" value={formatNumber(mastery.total)} />
                   <MetricCard label="Tanků s Mkem" value={formatNumber(mastery.tanks)} />
                 </StatGrid>
-                {mastery.byTank.length > 0 ? (
-                  // MRK-138: síň slávy – každý tank s Mkem jako medaile (bronz / stříbro / zlato podle počtu)
-                  <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" aria-label="Mka podle tanků">
-                    {mastery.byTank.slice(0, 12).map((t, i) => (
-                      <li
-                        key={t.tank}
-                        data-medal={medalRank(t.count)}
-                        className="wot-medal flex min-w-0 items-center gap-2 rounded-[var(--radius-control)] border border-line-subtle bg-surface-2 py-1.5 pl-1.5 pr-2.5 text-sm text-ink"
-                        style={{ ["--i" as string]: Math.min(i, 11) } as React.CSSProperties}
-                      >
-                        <MedalIcon rank={medalRank(t.count)} />
-                        <GameImage kind="tank" name={t.tank} size="xs" />
-                        <span className="min-w-0 flex-1 truncate">{t.tank}</span>
-                        {t.count > 1 ? <span className="font-semibold tabular-nums text-ink-muted">×{t.count}</span> : null}
-                      </li>
-                    ))}
-                    {mastery.byTank.length > 12 ? (
-                      <li className="self-center text-sm text-ink-muted">+{mastery.byTank.length - 12} dalších</li>
-                    ) : null}
-                  </ul>
-                ) : (
-                  <p className="mt-3 text-sm text-ink-muted">Zatím žádné Mko. Přidej první tlačítkem Přidat Mko níže.</p>
-                )}
+                <MasteryHall byTank={mastery.byTank} />
               </>
             )}
             {/* MRK-152: cesty z M-ek – podstránky a rychlé přidání */}
@@ -555,41 +533,7 @@ export default function WotPage() {
           </PageSection>
 
           {/* ===== DNES VE WOT (MRK-153) – souhrn dne, grafy a období na /wot/stats ===== */}
-          <Card as="section" aria-labelledby="wot-today-stats" data-section="wot-today-stats">
-            <CardHeader
-              title={<span id="wot-today-stats">Dnes ve WoT</span>}
-              description="Automaticky z Wargaming API – bitvy, hodnocení a zdroje v čase."
-              actions={<ButtonLink href="/wot/stats" size="sm" variant="secondary">Statistiky a grafy</ButtonLink>}
-            />
-            {todayStats.data ? (
-              todayStats.data.summary.battles > 0 ? (
-                <StatGrid cols={4}>
-                  <MetricCard label="Bitvy" value={todayStats.data.summary.battles.toLocaleString("cs-CZ")} />
-                  <MetricCard label="Výhry" value={pct(todayStats.data.summary.win_rate)} />
-                  <MetricCard label="Ø damage" value={compactNumber(todayStats.data.summary.avg_damage)} />
-                  <MetricCard label="Hodnocení" value={todayStats.data.rating_now?.toLocaleString("cs-CZ") ?? "–"}
-                    hint={todayStats.data.rating_change ? `${todayStats.data.rating_change > 0 ? "+" : ""}${todayStats.data.rating_change} dnes` : undefined} />
-                </StatGrid>
-              ) : (
-                <p className="text-sm text-ink-muted">Dnes zatím žádné bitvy{todayStats.data.rating_now ? ` · hodnocení ${todayStats.data.rating_now.toLocaleString("cs-CZ")}` : ""}.</p>
-              )
-            ) : todayStats.status === "error" ? (
-              <p className="text-sm text-ink-muted">Statistiky se nepodařilo načíst.</p>
-            ) : (
-              <LoadingState lines={1} label="Načítám dnešní statistiky…" />
-            )}
-            {/* další účty (druhý účet hráče) – jen ty, které dnes hrály */}
-            {todayStats.data?.other_accounts?.some((o) => o.battles > 0) ? (
-              <ul className="mt-3 space-y-1 text-sm" data-wot-other-accounts>
-                {todayStats.data.other_accounts.filter((o) => o.battles > 0).map((o) => (
-                  <li key={o.id} className="flex flex-wrap items-baseline gap-x-2 text-ink-2">
-                    <TextLink href={`/wot/stats?period=today&account=${o.id}`}>{o.label}</TextLink>
-                    <span className="tabular-nums">{o.battles.toLocaleString("cs-CZ")} bitev · výhry {pct(o.win_rate)} · Ø damage {compactNumber(o.avg_damage)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </Card>
+          <TodayStatsCard todayStats={todayStats} />
 
           {/* ===== SPLNĚNÉ GRINDY ===== */}
           {completedRes.status === "error" ? (
@@ -633,14 +577,3 @@ export default function WotPage() {
   );
 }
 
-
-/** MRK-138: medaile síně slávy – vlastní SVG (hvězda ve věnci), ne grafika Wargamingu. */
-function MedalIcon({ rank }: { rank: "bronze" | "silver" | "gold" }) {
-  return (
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" className={`wot-medal-icon wot-medal-${rank} shrink-0`}>
-      <path d="M8 1h8l-2 6h-4z" className="wot-medal-ribbon" />
-      <circle cx="12" cy="14.5" r="8" className="wot-medal-disc" />
-      <path d="M12 9.5l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z" className="wot-medal-star" />
-    </svg>
-  );
-}

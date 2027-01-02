@@ -10,6 +10,7 @@ import re
 from datetime import date, datetime, timedelta
 
 import quick_add_text as qt
+import school_google_calendar
 import school_moodle
 import export_datasets
 from context_format import MAX_ITEMS, WINDOW_DAYS, list_or_none, short
@@ -19,10 +20,12 @@ from modules.school import connector as school_connector
 from modules.school import exam_prep, progress
 from modules.school.attendance_prompt import prompt_attendance
 from modules.school import watch as school_watch
+from modules.school import watch_practice
 from notifications_service import SCHOOL_DEADLINES_RULE
 from module_contracts import (
     ChangeSource, activity_changes, event_changes,
-    ContextRequest, ContextSection, DashboardSection, EntityRef, ModuleIntegrations, QuickAddKind, QuickAddRule,
+    ContextRequest, ContextSection, DashboardSection, EntityRef, IntervalJob, ModuleIntegrations, QuickAddKind,
+    QuickAddRule,
     SearchSource, TimelineItem, TimelineSource, TodaySource, ScheduledStep, WorkloadItem, WorkloadSource,
 )
 from statuses import (
@@ -442,7 +445,8 @@ INTEGRATIONS = ModuleIntegrations(
     hourly=(ScheduledStep("school attendance prompt", prompt_attendance),),
     # MRK-170 Proactive Engine: termíny a po termínu, limit absencí, kolize termínů
     watch_rules=(SCHOOL_DEADLINES_RULE, school_watch.ABSENCE_RULE, school_watch.COLLISION_RULE,
-                 exam_prep.BEHIND_RULE),  # MRK-172: příprava na zkoušku pozadu
+                 exam_prep.BEHIND_RULE,  # MRK-172: příprava na zkoušku pozadu
+                 watch_practice.UNPRACTICED_RULE),  # zkouška brzy a nic neprocvičeno
     timeline=(TimelineSource("school", 20, timeline_school),),
     # MRK-28: dokončení/znovuotevření = doménové události, ostatní změny školy z Aktivity
     changes=(ChangeSource(
@@ -493,5 +497,9 @@ INTEGRATIONS = ModuleIntegrations(
                      context=quick_add_context, output=quick_add_output),
     ),
     connectors=(school_connector.CONNECTOR,),  # MRK-247: stav synchronizace materiálů z Moodlu
-    routers=(*materials.ROUTERS, school_moodle.router),  # MRK-42 /school/materials, MRK-76 /school/moodle-deadlines
+    routers=(*materials.ROUTERS, school_moodle.router,  # MRK-42 /school/materials, MRK-76 /school/moodle-deadlines
+             school_google_calendar.router),  # MRK-145 /school/google-calendar
+    # MRK-145: školní termíny → Google kalendář „Standa Hub“ (vypnutý Kalendář = job nic nedělá)
+    interval_jobs=(IntervalJob("standa_hub_google_calendar_school", school_google_calendar.SYNC_INTERVAL_SECONDS,
+                               school_google_calendar.run_scheduled),),
 )

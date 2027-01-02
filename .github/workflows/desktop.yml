@@ -5,6 +5,7 @@ name: Desktop agent
 # verzi 0.2.<číslo běhu> jako GitHub Release a aktualizuje kanál `desktop-latest` (MRK-174, automatické aktualizace).
 on:
   push:
+    branches: [main, mrk-101-ubuntu-production]   # PR branches are checked by their pull_request run
     paths:
       - 'desktop/**'
       - '.github/workflows/desktop.yml'

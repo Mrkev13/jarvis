@@ -7,7 +7,8 @@ import { Button, EmptyState, ErrorState, StatusPulse } from "@/components/ui";
 import { ArcReactor } from "@/components/jarvis/ArcReactor";
 import { useModal } from "@/components/ui/useModal";
 import { useGlobalSearch } from "@/hooks/useGlobalSearch";
-import { flatten, moveSelection, parseRecent, pushRecent, RECENT_KEY, type SearchResult } from "@/lib/search";
+import { flatten, MIN_REMOTE_QUERY, moveSelection, parseRecent, pushRecent, RECENT_KEY, type SearchResult } from "@/lib/search";
+import { topicHref } from "@/lib/topic";
 import { MAIN_CONTENT_ID } from "@/lib/shell";
 import { cx } from "@/lib/ui";
 
@@ -217,6 +218,14 @@ function PaletteDialog({ onClose, onShortcuts }: { onClose: () => void; onShortc
               <kbd className="font-mono">Esc</kbd> zavřít
             </span>
           </span>
+          {query.trim().length >= MIN_REMOTE_QUERY ? (
+            // Téma napříč Hubem: všechno k dotazu bez limitu 6 na typ (app/topic)
+            <button type="button" data-testid="palette-topic"
+              onClick={() => { setNavigated(true); onClose(); router.push(topicHref(query)); }}
+              className="min-h-9 rounded px-1 text-[11px] text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70">
+              Vše k tématu
+            </button>
+          ) : null}
           {onShortcuts ? (
             // MRK-271: přehled zkratek dostupný i bez klávesnice
             <button type="button" onClick={onShortcuts} data-testid="palette-shortcuts"
