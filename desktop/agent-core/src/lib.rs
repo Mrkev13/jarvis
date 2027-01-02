@@ -18,6 +18,7 @@ pub mod mascot;
 pub mod minitimer;
 pub mod perf;
 pub mod personality;
+pub mod profiles;
 pub mod protocol;
 pub mod replays;
 pub mod roam;
