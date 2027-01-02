@@ -11,7 +11,7 @@
   "file-size": {
     "backend/ai.py": 925,
     "backend/main.py": 2859,
-    "backend/models.py": 1040,
+    "backend/models.py": 1041,
     "backend/mutation_service.py": 1097,
     "backend/offsite_backup.py": 955,
     "backend/offsite_restic.py": 611,
@@ -22,7 +22,6 @@
     "desktop/src-tauri/src/main.rs": 1429,
     "desktop/ui/mascot3d.js": 978,
     "frontend/app/goals/page.tsx": 778,
-    "frontend/app/school/page.tsx": 1186,
-    "frontend/components/dashboard/widgets.tsx": 687
+    "frontend/app/school/page.tsx": 1186
   }
 }
