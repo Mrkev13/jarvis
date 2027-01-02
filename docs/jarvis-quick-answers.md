@@ -11,6 +11,9 @@ sady se zodpoví z existujících read služeb – **0 volání Groq**. Odpově�
 
 „Co mám dnes" řeší bez LLM už denní plán (planner fast-path).
 
+- **Jen celá povolená fráze:** dotaz musí celý (bez interpunkce) odpovídat povolené frázi – „kolik (mám) (otevřených/
+  nesplněných) (osobních) úkolů (mám)“, „(jaký je) (můj) nejbližší/další termín“, „co mě čeká nejdřív“. Každý filtr
+  navíc („hotových“, „školních“, „zítra“, „v práci“, „zkoušky“…) je jiný dotaz a jde do chatu (review #288).
 - **Nejasné → chat:** víc záměrů, zápisové sloveso, vysvětlení („proč", „jak"), jiné období, Finance nebo víc než
   9 slov vrátí `None` a dotaz jde běžnou cestou (tam platí rozpočet `llm_guard`). Chyba rychlé cesty také.
 - **Finance nikdy:** finanční slova dotaz z rychlé cesty vyřadí a položky oblasti Finance se do odpovědi nedostanou
