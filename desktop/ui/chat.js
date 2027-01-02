@@ -246,6 +246,13 @@ function mount() {
     if (!document.hidden && !state.waiting) load();
     if (!document.hidden) takeDraft();
   });
+  // MRK-209: odpověď na snímek z „Ukázat Jarvisovi“ je v konverzaci, kterou Hub právě založil
+  tauri.event?.listen?.("chat-conversation", (e) => {
+    if (!Number.isInteger(e.payload) || state.waiting) return;
+    state.conversationId = e.payload;
+    state.actions = [];
+    load();
+  });
   tauri.event?.listen?.("chat-draft", () => takeDraft());
   load();
   input.focus();

@@ -8,7 +8,8 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::{
-    chat_window, focus_coach, lock, open_hub_now, roaming, show_window, timer_window, Shared,
+    chat_window, focus_coach, lock, open_hub_now, roaming, show_window, timer_window,
+    vision_window, Shared,
 };
 
 /// Položky rychlého menu mají předponu, aby je nezpracoval i handler menu v liště.
@@ -26,6 +27,8 @@ pub enum Action {
     Chat,
     /// MRK-244: okno časovače (stopky, odpočet, směna)
     Timer,
+    /// MRK-209: vyfotit naposledy aktivní okno a ukázat náhled (odešle se až po Odeslat)
+    Vision,
     /// MRK-216: soustředění na tolik minut / ukončit
     Focus(u32),
     FocusEnd,
@@ -47,6 +50,7 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_settings" => Action::Settings,
         "dragon_chat" => Action::Chat,
         "dragon_timer" => Action::Timer,
+        "dragon_vision" => Action::Vision,
         "dragon_focus_end" => Action::FocusEnd,
         "dragon_focus_log" => Action::FocusLog,
         "dragon_profile_end" => Action::ProfileEnd,
@@ -84,6 +88,12 @@ pub fn run(app: &AppHandle, action: Action) {
         }
         Action::Timer => {
             let _ = timer_window::open(app);
+        }
+        // nabízí se jen se zapnutím v Hubu a místní ochranou; Hub i tak vypnutou funkci odmítne (403)
+        Action::Vision => {
+            if app.state::<vision_window::VisionShared>().offered() {
+                vision_window::start(app);
+            }
         }
         // MRK-216: drak si sedne na bidýlko (stranou) a ztichne; výlety a uhýbání hlídá `bubble_free`
         Action::Focus(minutes) => {
@@ -170,6 +180,15 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         None::<&str>,
     )?;
     let timer = MenuItem::with_id(app, id("dragon_timer"), "Časovač…", true, None::<&str>)?;
+    // MRK-209: jen když je Vision zapnutá v Hubu a místní ochrana hotová (do MRK-210 nikdy)
+    let vision = MenuItem::with_id(
+        app,
+        id("dragon_vision"),
+        "Ukázat Jarvisovi…",
+        true,
+        None::<&str>,
+    )?;
+    let vision_offered = app.state::<vision_window::VisionShared>().offered();
     let hub = MenuItem::with_id(app, id("dragon_hub"), "Otevřít Hub", true, None::<&str>)?;
     let settings = MenuItem::with_id(
         app,
@@ -239,7 +258,11 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             .collect::<tauri::Result<_>>()?,
     };
     let sep = PredefinedMenuItem::separator(app)?;
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &timer, &sep];
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat];
+    if vision_offered {
+        items.push(&vision);
+    }
+    items.extend([&timer as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &sep]);
     items.extend(
         focus_items
             .iter()
@@ -282,6 +305,7 @@ mod tests {
             ("dragon_settings", Action::Settings),
             ("dragon_chat", Action::Chat),
             ("dragon_timer", Action::Timer),
+            ("dragon_vision", Action::Vision),
         ] {
             assert_eq!(parse(id), Some(action));
             assert_eq!(parse(&format!("{POPUP}{id}")), Some(action));
