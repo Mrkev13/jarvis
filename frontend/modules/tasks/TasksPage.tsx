@@ -20,6 +20,7 @@ import {
   StatusBadge,
   Tabs,
 } from "@/components/ui";
+import { RecordLinks } from "@/components/record-links/RecordLinks";
 import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { staggerStyle } from "@/lib/motion";
@@ -85,6 +86,7 @@ function TasksPageInner() {
   const [editing, setEditing] = useState<Task | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [linksOpen, setLinksOpen] = useState<number | null>(null); // MRK-237: propojení načítá jen rozbalený řádek
   const [actionError, setActionError] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Task | null>(null);
   // Hromadné akce (MRK-268): výběr platí jen pro aktuální pohled; výsledek se hlásí po úkolech.
@@ -228,13 +230,19 @@ function TasksPageInner() {
                   Upravit
                 </Button>
               ) : null}
+              <Button size="sm" variant="ghost" aria-expanded={linksOpen === t.id} aria-label={`Propojení úkolu: ${t.title}`}
+                onClick={() => setLinksOpen((cur) => (cur === t.id ? null : t.id))}>
+                Propojení
+              </Button>
               <Button size="sm" variant="ghost" disabled={busy} aria-label={`Archivovat úkol: ${t.title}`} onClick={() => setArchiveTarget(t)}>
                 Archivovat
               </Button>
             </>
           )
         }
-      />
+      >
+        {linksOpen === t.id ? <div className="pt-2"><RecordLinks type="personal_task" id={t.id} title={t.title} readOnly={t.archived} /></div> : null}
+      </EntityRow>
     );
   }
 

@@ -19,6 +19,7 @@ import {
   StatusBadge,
   Tabs,
 } from "@/components/ui";
+import { RecordLinks } from "@/components/record-links/RecordLinks";
 import { useApiResource } from "@/hooks/useApiResource";
 import { useModuleAccess } from "@/hooks/useModules";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
@@ -211,6 +212,8 @@ function ProjectsInner() {
             ) : null}
           </section>
         ) : null}
+
+        <RecordLinks type="personal_project" id={p.id} title={p.title} readOnly={p.archived} />
 
         <div className="flex flex-wrap gap-2 border-t border-line pt-3">
           {p.archived ? (
