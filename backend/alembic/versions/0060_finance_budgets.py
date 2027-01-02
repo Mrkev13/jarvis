@@ -4,14 +4,14 @@ MRK-255: kategoriální měsíční rozpočty Financí – tabulka `finance_budg
 do další změny; NULL = bez limitu od měsíce). Čerpání se neukládá (počítá se z ledgeru). Nic do AI (MRK-60).
 Jen nová tabulka, nic existujícího se nemění; downgrade ji zahodí.
 
-Revision ID: 0058_finance_budgets
-Revises: 0057_record_links
+Revision ID: 0060_finance_budgets
+Revises: 0059_printing
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0058_finance_budgets"
-down_revision = "0057_record_links"
+revision = "0060_finance_budgets"
+down_revision = "0059_printing"
 branch_labels = None
 depends_on = None
 

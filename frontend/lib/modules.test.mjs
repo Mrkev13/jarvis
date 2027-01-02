@@ -15,6 +15,8 @@ import {
 } from "./dashboardLayout.ts";
 import { allowsHref, CAPABILITIES, createModuleAccess, manifestFlags, MODULES } from "./modules.ts";
 import { NAV_PAGES, navPagesFor } from "./navigation.ts";
+// výchozí navigace = stránky bez modulů, které jsou ve výchozím stavu vypnuté (3D tisk, MRK-252)
+const DEFAULT_NAV = NAV_PAGES.filter((p) => !p.module || MODULES.find((m) => m.id === p.module)?.defaultEnabled);
 import { availableKinds, examplesFor, gateParse, kindsHint, promptHint, QUICK_ADD_EXAMPLES, QUICK_ADD_KINDS } from "./quickAdd.ts";
 import { filterAvailable, searchNavigation } from "./search.ts";
 
@@ -80,11 +82,11 @@ test("routes: disabled module path is not allowed, core paths always are", () =>
 });
 
 test("navigation: default app unchanged, disabled module disappears", () => {
-  assert.deepEqual(navPagesFor(DEFAULTS), NAV_PAGES);
-  assert.deepEqual(navPagesFor(DEFAULTS), NAV_PAGES, "výchozí stav manifestu");
+  assert.deepEqual(navPagesFor(DEFAULTS), DEFAULT_NAV, "výchozí stav manifestu");
+  assert.ok(!DEFAULT_NAV.some((p) => p.href === "/printing"), "3D tisk je ve výchozím stavu vypnutý");
   const hrefs = navPagesFor(off("wot", "finance")).map((p) => p.href);
   assert.ok(!hrefs.includes("/wot") && !hrefs.includes("/finance"));
-  assert.equal(hrefs.length, NAV_PAGES.length - 2);
+  assert.equal(hrefs.length, DEFAULT_NAV.length - 2);
   // fixture modul: stránka zapnutého modulu je vidět, vypnutého ne
   const pages = [...NAV_PAGES, { href: "/alpha", label: "Alfa", area: null, keywords: [], module: "alpha" }, { href: "/beta", label: "Beta", area: null, keywords: [], module: "beta" }];
   const fixtureHrefs = navPagesFor(createModuleAccess({ alpha: true, beta: false }, FIXTURES), pages).map((p) => p.href);
@@ -99,7 +101,7 @@ test("navigation: default app unchanged, disabled module disappears", () => {
 test("search: availability is a filter, ranking unchanged", () => {
   const pages = navPagesFor(off("wot"));
   assert.deepEqual(searchNavigation("wot", pages).map((r) => r.href).includes("/wot"), false);
-  assert.equal(searchNavigation("", pages).length, NAV_PAGES.length - 1);
+  assert.equal(searchNavigation("", pages).length, DEFAULT_NAV.length - 1);
   // současné moduly: výchozí stav beze změny
   assert.deepEqual(searchNavigation("marvel", navPagesFor(DEFAULTS)), searchNavigation("marvel"));
   const results = [

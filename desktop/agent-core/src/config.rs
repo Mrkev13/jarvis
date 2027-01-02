@@ -71,6 +71,9 @@ pub struct AgentConfig {
     /// MRK-181: id událostí z Hubu, které drak už ukázal (každou jen jednou, i přes restart)
     #[serde(default)]
     pub seen_events: Vec<String>,
+    /// MRK-242: profily akcí (studium, práce, hraní, večer…) – kroky jen z povoleného výčtu
+    #[serde(default = "crate::profiles::defaults")]
+    pub profiles: Vec<crate::profiles::Profile>,
     /// MRK-191: historie draka (první spuštění, počty interakcí, místo odpočinku, animace, milníky).
     /// Poškozená data se načtou jako prázdná historie – zbytek nastavení zůstane.
     #[serde(default, deserialize_with = "crate::history::lenient")]
@@ -102,6 +105,9 @@ pub struct AgentConfig {
     /// MRK-214: sezónní doplňky (čepice, dýně, ohňostroj) – výchozí zapnuto
     #[serde(default = "crate::look::default_true")]
     pub mascot_season: bool,
+    /// MRK-210: vlastní zakázaná okna pro „Ukázat Jarvisovi“ (část názvu procesu nebo titulku). Jen v tomto PC.
+    #[serde(default)]
+    pub vision_blocked: Vec<String>,
     /// MRK-243: doplněk na hlavě (`auto` = sezónní, `none`, předmět z inventáře) a vzhled bidýlka
     #[serde(default = "crate::wardrobe::default_accessory")]
     pub mascot_accessory: String,
@@ -164,6 +170,7 @@ impl Default for AgentConfig {
             autostart_decided: false,
             personality: None,
             seen_events: Vec::new(),
+            profiles: crate::profiles::defaults(),
             dragon_history: DragonHistory::default(),
             mascot_roam: true,
             mascot_windows: true,
@@ -175,6 +182,7 @@ impl Default for AgentConfig {
             mascot_sound_quiet: true,
             mascot_rewards: true,
             mascot_season: true,
+            vision_blocked: Vec::new(),
             mascot_accessory: crate::wardrobe::default_accessory(),
             mascot_perch: crate::wardrobe::default_perch(),
             mascot_unlocked: Vec::new(),

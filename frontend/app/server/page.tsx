@@ -5,6 +5,7 @@ import { Button, Card, ContentContainer, ErrorState, HudLabel, LoadingState, Pag
 import { DiagnosticsCard } from "@/components/server/DiagnosticsCard";
 import { IntegrationsCard } from "@/components/server/IntegrationsCard";
 import { OpsErrorsCard } from "@/components/server/OpsErrorsCard";
+import { ConsistencyCard } from "@/components/server/ConsistencyCard";
 import { apiFetch } from "@/lib/api";
 import { statusRows, versionLabel, type Health } from "@/lib/serverStatus";
 
@@ -63,7 +64,7 @@ export default function ServerStatusPage() {
             ))}
           </dl>
           <p className="mt-3 text-xs text-ink-muted">
-            {version ? `Verze ${version} · ` : ""}Počítač: <TextLink href="/devices">stránka Počítač</TextLink>
+            {version ? `Verze ${version} · ` : ""}Počítač: <TextLink href="/devices">stránka Počítač</TextLink> · <TextLink href="/system-health">Zdraví Hubu</TextLink>
           </p>
         </Card>
       )}
@@ -74,6 +75,10 @@ export default function ServerStatusPage() {
       {/* MRK-247: stav a čerstvost externích integrací */}
       <div className="mt-6">
         <IntegrationsCard />
+      </div>
+      {/* MRK-273: read-only kontrola konzistence dat (na požádání) */}
+      <div className="mt-6">
+        <ConsistencyCard />
       </div>
       {/* MRK-85: diagnostika (jen čísla, po přihlášení) */}
       <div className="mt-6">

@@ -11,6 +11,15 @@ je pořád třeba ověřit v konzoli Groqu (kap. 6). Rozhodnutí z kap. 4: poč�
 `computer/vision` za dnešek (bez migrace), neúspěšné volání se nepočítá. Hub nemá request logging těl požadavků,
 takže výjimka pro endpoint není potřeba – tělo se čte přes `read_body_limited` a nikde se neloguje.
 
+**Implementováno – Vision (3) agent, MRK-209:** snímek naposledy aktivního okna přes WGC (`desktop/src-tauri/src/
+capture.rs`), okno náhledu se zakrytím a souhlasem (`ui/vision.*`, `vision_window.rs`), logika a testy (jen paměť,
+vypálení zakrytí, JPEG do limitu, „bez Odeslat nic neodchází“) v `agent-core/src/vision/`. Globální zkratka zatím
+není (jen menu draka).
+
+**Implementováno – Vision (4) místní ochrana, MRK-210:** `agent-core/src/vision/guard.rs` + `sensitive.rs` (zakázaná okna – vestavěný
+a vlastní seznam, vzory nad OCR, fail closed, `guard.rules_version = local-1`), identita okna a `Windows.Media.Ocr`
+v `desktop/src-tauri/src/capture.rs`. Přepínač v agentovi z Vision 3 odpadl – funkci dál zapíná jen Hub.
+
 Cíl z MRK-190: Jarvis vysvětlí viditelný příklad, chybu, kód nebo rozhraní přímo z PC. Uživatel snímek výslovně
 vyvolá, před odesláním ho vidí, může ho zrušit a zakrýt citlivé části. Žádné nepřetržité snímání, automatické
 odesílání ani ukládání snímků. Finance se do AI nedostanou (MRK-60).

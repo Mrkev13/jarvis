@@ -54,3 +54,16 @@ test("pomocníci", () => {
   assert.equal(reminderId("assignment:1"), null);
   assert.equal(internalHref("/today"), "/today");
 });
+
+test("ranní rituál: priority dne v uzávěrce (jen platné, jen interní odkazy)", () => {
+  const r = normalizeEvening({ review: { priorities: { items: [
+    { ref: "assignment:1", title: "Protokol", done: true, href: "//evil" },
+    { ref: "reminder:2", title: "Zavolat", href: "/reminders?reminder=2" },
+    { ref: "", title: "bez refu" },
+  ] } } });
+  assert.deepEqual(r.priorities, [
+    { ref: "assignment:1", title: "Protokol", href: null, done: true },
+    { ref: "reminder:2", title: "Zavolat", href: "/reminders?reminder=2", done: false },
+  ]);
+  assert.deepEqual(normalizeEvening({}).priorities, []);
+});

@@ -248,7 +248,7 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
 - **UI only**: the `/finance` page section „Roční přehled a období“ (year navigation, custom from–to). Never an AI tool,
   context or Jarvis on the PC (MRK-60); a test checks the AI layer does not reference it.
 
-## Category budgets (MRK-255, migration `0058_finance_budgets`)
+## Category budgets (MRK-255, migration `0060_finance_budgets`)
 
 Monthly limits for top-level **expense** categories on the `/finance` page (section „Rozpočty“), REST
 `GET /finance/budgets?month=RRRR-MM` and `PUT /finance/budgets` (`{category_id, month, limit_minor | null}`)

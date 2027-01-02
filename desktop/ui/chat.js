@@ -53,6 +53,13 @@ export function afterLostSend(before, view, text) {
 /** Enter odešle, Shift+Enter dělá nový řádek (a během psaní IME nic). */
 export const sendsOnKey = (e) => e.key === "Enter" && !e.shiftKey && !e.isComposing;
 
+// kouč soustředění: věta o bloku se vloží vždy (agent ji vydá jen jednou). Rozepsaný text zůstane a věta se
+// připojí na nový řádek – nic se neztratí (Codex review #326).
+export function withDraft(current, draft) {
+  if (!current.trim()) return draft;
+  return `${current.replace(/\s+$/, "")}\n${draft}`;
+}
+
 function mount() {
   const tauri = window.__TAURI__;
   if (!tauri) return;
@@ -221,12 +228,35 @@ function mount() {
     render();
     input.focus();
   });
+  // kouč soustředění: předvyplněná věta o bloku z menu draka – jen do políčka, odešle uživatel (Enter)
+  const takeDraft = async () => {
+    let text = null;
+    try {
+      text = await invoke("chat_draft");
+    } catch {
+      return;
+    }
+    if (typeof text !== "string" || !text) return;
+    input.value = withDraft(input.value, text);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
   // okno se při zavření jen schová; po znovuotevření načíst, co mezitím přibylo (třeba z Hubu)
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !state.waiting) load();
+    if (!document.hidden) takeDraft();
   });
+  // MRK-209: odpověď na snímek z „Ukázat Jarvisovi“ je v konverzaci, kterou Hub právě založil
+  tauri.event?.listen?.("chat-conversation", (e) => {
+    if (!Number.isInteger(e.payload) || state.waiting) return;
+    state.conversationId = e.payload;
+    state.actions = [];
+    load();
+  });
+  tauri.event?.listen?.("chat-draft", () => takeDraft());
   load();
   input.focus();
+  takeDraft();
 }
 
 if (typeof document !== "undefined") mount();

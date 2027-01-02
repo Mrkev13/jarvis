@@ -5,9 +5,12 @@
 use std::sync::Arc;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
-use crate::{chat_window, lock, open_hub_now, roaming, show_window, timer_window, Shared};
+use crate::{
+    chat_window, focus_coach, lock, open_hub_now, roaming, show_window, timer_window,
+    vision_window, Shared,
+};
 
 /// Položky rychlého menu mají předponu, aby je nezpracoval i handler menu v liště.
 const POPUP: &str = "pop_";
@@ -24,9 +27,16 @@ pub enum Action {
     Chat,
     /// MRK-244: okno časovače (stopky, odpočet, směna)
     Timer,
+    /// MRK-209: vyfotit naposledy aktivní okno a ukázat náhled (odešle se až po Odeslat)
+    Vision,
     /// MRK-216: soustředění na tolik minut / ukončit
     Focus(u32),
     FocusEnd,
+    /// kouč soustředění: otevřít chat s předvyplněným zápisem bloku (odešle až uživatel)
+    FocusLog,
+    /// MRK-242: náhled profilu akcí (pořadí v nastavení) / ukončit běžící profil
+    Profile(usize),
+    ProfileEnd,
 }
 
 /// Id položky (z lišty nebo z rychlého menu) → akce draka.
@@ -40,7 +50,17 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_settings" => Action::Settings,
         "dragon_chat" => Action::Chat,
         "dragon_timer" => Action::Timer,
+        "dragon_vision" => Action::Vision,
         "dragon_focus_end" => Action::FocusEnd,
+        "dragon_focus_log" => Action::FocusLog,
+        "dragon_profile_end" => Action::ProfileEnd,
+        other if other.starts_with("dragon_profile_") => {
+            let index: usize = other.strip_prefix("dragon_profile_")?.parse().ok()?;
+            if index >= agent_core::profiles::MAX_PROFILES {
+                return None;
+            }
+            Action::Profile(index)
+        }
         other => {
             let minutes: u32 = other.strip_prefix("dragon_focus_")?.parse().ok()?;
             if !agent_core::focus::DURATIONS.contains(&minutes) {
@@ -69,12 +89,24 @@ pub fn run(app: &AppHandle, action: Action) {
         Action::Timer => {
             let _ = timer_window::open(app);
         }
+        // nabízí se jen se zapnutím v Hubu; Hub i tak vypnutou funkci odmítne (403)
+        Action::Vision => {
+            if app.state::<vision_window::VisionShared>().offered() {
+                vision_window::start(app);
+            }
+        }
         // MRK-216: drak si sedne na bidýlko (stranou) a ztichne; výlety a uhýbání hlídá `bubble_free`
         Action::Focus(minutes) => {
-            agent_core::focus::begin(&mut lock(&shared.state), minutes, now_unix());
+            focus_coach::begin(&shared, minutes);
             roaming::go_home(&shared, app);
         }
-        Action::FocusEnd => agent_core::focus::cancel(&mut lock(&shared.state)),
+        Action::FocusEnd => focus_coach::cancel(&shared),
+        Action::FocusLog => focus_coach::log_block(app, &shared),
+        // MRK-242: z menu jen náhled v okně nastavení – spouští až potvrzení tam
+        Action::Profile(index) => crate::profiles_cmd::preview(app, index),
+        Action::ProfileEnd => {
+            crate::profiles_cmd::end(&shared);
+        }
     }
 }
 
@@ -95,6 +127,15 @@ pub fn on_popup_event(app: &AppHandle, id: &str) {
     }
 }
 
+/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
+#[tauri::command]
+pub fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let w = app
+        .get_webview_window(crate::MASCOT)
+        .ok_or_else(|| "postavička není".to_string())?;
+    popup(&app, &shared, &w).map_err(|e| e.to_string())
+}
+
 /// Ukáže rychlé menu u kurzoru. Zaškrtnutí podle aktuálního nastavení.
 pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Result<()> {
     let (anchored, through) = {
@@ -105,6 +146,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         .focus
         .filter(|f| f.active(now_unix()))
         .map(|f| f.remaining_minutes(now_unix()));
+    let block = focus_coach::offer(shared);
     let id = |s: &str| format!("{POPUP}{s}");
     let home = MenuItem::with_id(
         app,
@@ -138,6 +180,15 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         None::<&str>,
     )?;
     let timer = MenuItem::with_id(app, id("dragon_timer"), "Časovač…", true, None::<&str>)?;
+    // MRK-209: jen když je Vision zapnutá v Hubu (výchozí vypnuto)
+    let vision = MenuItem::with_id(
+        app,
+        id("dragon_vision"),
+        "Ukázat Jarvisovi…",
+        true,
+        None::<&str>,
+    )?;
+    let vision_offered = app.state::<vision_window::VisionShared>().offered();
     let hub = MenuItem::with_id(app, id("dragon_hub"), "Otevřít Hub", true, None::<&str>)?;
     let settings = MenuItem::with_id(
         app,
@@ -147,7 +198,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         None::<&str>,
     )?;
     // MRK-216: soustředění – při běhu jen ukončení se zbývajícím časem
-    let focus_items: Vec<MenuItem<tauri::Wry>> = match focus {
+    let mut focus_items: Vec<MenuItem<tauri::Wry>> = match focus {
         Some(left) => vec![MenuItem::with_id(
             app,
             id("dragon_focus_end"),
@@ -168,13 +219,63 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             })
             .collect::<tauri::Result<_>>()?,
     };
+    if let Some(b) = block {
+        focus_items.push(MenuItem::with_id(
+            app,
+            id("dragon_focus_log"),
+            agent_core::coach::menu_label(&b),
+            true,
+            None::<&str>,
+        )?);
+    }
+    // MRK-242: profily akcí – běžící jde ukončit, jinak náhled každého uloženého
+    let running = crate::profiles_cmd::running_name();
+    let names: Vec<String> = lock(&shared.config)
+        .profiles
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    let profile_items: Vec<MenuItem<tauri::Wry>> = match running {
+        Some(name) => vec![MenuItem::with_id(
+            app,
+            id("dragon_profile_end"),
+            format!("Ukončit profil {name}"),
+            true,
+            None::<&str>,
+        )?],
+        None => names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                MenuItem::with_id(
+                    app,
+                    id(&format!("dragon_profile_{i}")),
+                    format!("Profil {name}…"),
+                    true,
+                    None::<&str>,
+                )
+            })
+            .collect::<tauri::Result<_>>()?,
+    };
     let sep = PredefinedMenuItem::separator(app)?;
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &timer, &sep];
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat];
+    if vision_offered {
+        items.push(&vision);
+    }
+    items.extend([&timer as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &sep]);
     items.extend(
         focus_items
             .iter()
             .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>),
     );
+    if !profile_items.is_empty() {
+        items.push(&sep);
+        items.extend(
+            profile_items
+                .iter()
+                .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>),
+        );
+    }
     items.extend([
         &sep as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
         &home,
@@ -204,6 +305,7 @@ mod tests {
             ("dragon_settings", Action::Settings),
             ("dragon_chat", Action::Chat),
             ("dragon_timer", Action::Timer),
+            ("dragon_vision", Action::Vision),
         ] {
             assert_eq!(parse(id), Some(action));
             assert_eq!(parse(&format!("{POPUP}{id}")), Some(action));
@@ -215,7 +317,13 @@ mod tests {
         assert_eq!(parse("pop_dragon_focus_25"), Some(Action::Focus(25)));
         assert_eq!(parse("dragon_focus_90"), Some(Action::Focus(90)));
         assert_eq!(parse("pop_dragon_focus_end"), Some(Action::FocusEnd));
+        assert_eq!(parse("pop_dragon_focus_log"), Some(Action::FocusLog));
         assert_eq!(parse("pop_dragon_focus_7"), None);
         assert_eq!(parse("pop_dragon_focus_x"), None);
+        // MRK-242
+        assert_eq!(parse("pop_dragon_profile_0"), Some(Action::Profile(0)));
+        assert_eq!(parse("pop_dragon_profile_end"), Some(Action::ProfileEnd));
+        assert_eq!(parse("pop_dragon_profile_99"), None);
+        assert_eq!(parse("pop_dragon_profile_x"), None);
     }
 }

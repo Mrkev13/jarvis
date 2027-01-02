@@ -219,6 +219,15 @@ def next_item(timeline: list[TodayItem], now_local_naive: datetime) -> tuple[Tod
     return None, None
 
 
+def closed_refs(db: Session, now_utc: datetime | None = None, *, access: ModuleAccess | None = None) -> set[str]:
+    """Ref záznamů, které už nic nepotřebují (hotové úkoly, uzavřené zkoušky…) – pro vyhodnocení priorit dne
+    (ranní rituál). Selhání zdroje = ten zdroj chybí (položka se pak nepočítá jako hotová)."""
+    now_utc = now_utc or utc_now()
+    local_now = now_local(now_utc)
+    c = TodayContext(db=db, now_utc=now_utc, today=local_now.date(), now_local_naive=local_now.replace(tzinfo=None))
+    return set(_collect(c, access or current_access(), "closed_refs", []))
+
+
 def date_label(d: date) -> str:
     return f"{WEEKDAYS_CZ[d.weekday()]} {format_date_cz(d)}"
 

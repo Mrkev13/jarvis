@@ -29,9 +29,12 @@ function check(name, ok, detail = "") {
 
 const MODULE_PAGES = { school: "/school", work: "/work", finance: "/finance", goals: "/goals", wot: "/wot", mff: "/mff" };
 // MRK-96: očekávané počty z registru stránek (lib/navigation.ts), žádné ručně udržované číslo – nová stránka
-// nebo modul tenhle skript neupravuje. Mock /modules má zapnuté všechny implementované moduly, vypnuté jen DISABLED.
+// nebo modul tenhle skript neupravuje. Mock /modules má moduly ve výchozím stavu manifestu (MRK-252: 3D tisk je
+// z výroby vypnutý), navíc vypnuté DISABLED.
 const { NAV_PAGES } = await import("../lib/navigation.ts");
-const availablePages = NAV_PAGES.filter((p) => !p.module || !DISABLED.has(p.module));
+const { MODULES } = await import("../lib/modules.ts");
+const onByDefault = (id) => Boolean(MODULES.find((m) => m.id === id)?.defaultEnabled);
+const availablePages = NAV_PAGES.filter((p) => !p.module || (onByDefault(p.module) && !DISABLED.has(p.module)));
 const SEARCH_TOTAL = availablePages.length; // Ctrl+K najde i stránky mimo menu (Dnes, Týdenní přehled)
 const MENU_TOTAL = availablePages.filter((p) => p.menu !== false).length; // MRK-78: hlavní navigace bez `menu: false`
 

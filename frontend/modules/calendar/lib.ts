@@ -57,22 +57,31 @@ export interface TimetableProjection {
   next_attempt_at: string | null;
 }
 
-/** MRK-144: řádek stavu projekce rozvrhu (bez falešného úspěchu – chyba má přednost). */
-export function projectionView(p: TimetableProjection, now: Date = new Date()): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral'; detail: string } {
+/** MRK-145: stav projekce školních termínů (`GET /school/google-calendar`) – stejné pole jako rozvrh + počet termínů. */
+export interface SchoolDeadlinesProjection extends TimetableProjection {
+  connected: boolean;
+  deadlines: number;
+}
+
+export const TIMETABLE_WORDS = { what: 'rozvrhu', off: 'Rozvrh se do Googlu nezapisuje.' };
+export const SCHOOL_WORDS = { what: 'školních termínů', off: 'Školní termíny se do Googlu nezapisují.' };
+
+/** MRK-144: řádek stavu projekce rozvrhu (bez falešného úspěchu – chyba má přednost). MRK-145: i školní termíny. */
+export function projectionView(p: TimetableProjection, now: Date = new Date(), words: { what: string; off: string } = TIMETABLE_WORDS): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral'; detail: string } {
   if (p.error) {
     const when = p.next_attempt_at ? ` Další pokus ${new Date(p.next_attempt_at).toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}.` : '';
     return { label: p.error === 'unavailable' || p.error === 'rate_limited' ? 'Google nedostupný' : 'chyba synchronizace', tone: 'warning', detail: `${p.error_text ?? 'Synchronizace se nepovedla.'}${when}` };
   }
   if (!p.enabled) {
     return p.linked
-      ? { label: 'mažu z Googlu', tone: 'warning', detail: `Zbývá smazat ${p.linked} ${eventsWord(p.linked)} rozvrhu – dokončí to další synchronizace.` }
-      : { label: 'vypnuto', tone: 'neutral', detail: 'Rozvrh se do Googlu nezapisuje.' };
+      ? { label: 'mažu z Googlu', tone: 'warning', detail: `Zbývá smazat ${p.linked} ${eventsWord(p.linked)} ${words.what} – dokončí to další synchronizace.` }
+      : { label: 'vypnuto', tone: 'neutral', detail: words.off };
   }
   const ago = p.last_sync_at ? minutesAgo(p.last_sync_at, now) : null;
   const pending = p.pending ? ` Čeká ${p.pending} ${p.pending === 1 ? 'změna' : p.pending < 5 ? 'změny' : 'změn'}.` : '';
   return {
     label: 'zapnuto', tone: 'success',
-    detail: `V Googlu ${p.linked} ${eventsWord(p.linked)} rozvrhu${ago === null ? '' : `, synchronizováno ${ago}`}.${pending}`,
+    detail: `V Googlu ${p.linked} ${eventsWord(p.linked)} ${words.what}${ago === null ? '' : `, synchronizováno ${ago}`}.${pending}`,
   };
 }
 

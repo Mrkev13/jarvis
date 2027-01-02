@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func
 
+import answer_context
 from finance_ai_policy import AI_EXCLUDED_AREAS, finance_goal_ids
 from models import ActivityLog
 from time_utils import to_local, utc_now
@@ -182,18 +183,26 @@ def missing_areas(tools: list[tuple[str, str]]) -> list[str]:
     return out
 
 
-def collect(db, answer: str, api_messages: list[dict], *, now: datetime | None = None, access=None) -> dict:
-    """`{"sources": [...], "missing": [...]}` k hotové odpovědi (`api_messages` = konverzace požadavku, jak ji
-    viděl model). Nikdy nevyhodí výjimku."""
+def collect(db, answer: str, api_messages: list[dict], *, now: datetime | None = None, access=None,
+            trace: dict | None = None) -> dict:
+    """`{"sources": [...], "missing": [...], "context": {...} | None}` k hotové odpovědi (`api_messages` =
+    konverzace požadavku, jak ji viděl model; `trace` = souhrn rozhodnutí pro náhled kontextu MRK-265).
+    Nikdy nevyhodí výjimku."""
     try:
-        return _collect(db, answer, api_messages, now=now, access=access)
+        out = _collect(db, answer, api_messages, now=now, access=access)
     except Exception:  # noqa: BLE001 – zdroje jsou doplněk, odpověď uživateli už je
         log.exception("answer_sources: collect failed")
         try:
             db.rollback()
         except Exception:  # noqa: BLE001
             pass
-        return {"sources": [], "missing": []}
+        out = {"sources": [], "missing": []}
+    try:
+        out["context"] = answer_context.summarize(trace, evidence_and_tools(api_messages)[1])
+    except Exception:  # noqa: BLE001 – náhled kontextu je doplněk
+        log.exception("answer_sources: context summary failed")
+        out["context"] = None
+    return out
 
 
 def _collect(db, answer: str, api_messages: list[dict], *, now=None, access=None) -> dict:

@@ -160,7 +160,7 @@ class CollectTestCase(SourcesBase):
 
     def test_failure_never_breaks_the_answer(self):
         with patch.object(src, "_collect", side_effect=RuntimeError("boom")):
-            self.assertEqual(self.collect("x", []), {"sources": [], "missing": []})
+            self.assertEqual(self.collect("x", []), {"sources": [], "missing": [], "context": None})  # MRK-265: bez souhrnu není náhled
 
 
 class ChatEndToEndTestCase(SourcesBase):
