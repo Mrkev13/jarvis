@@ -194,6 +194,21 @@ class ServiceTestCase(unittest.TestCase):
         self.assertEqual(service.list_models(self.db, view="archived")["models"][0]["name"], "Nový název")
         self.assertEqual(service.list_models(self.db)["models"], [])
 
+    def test_every_real_edit_is_audited(self):
+        """Review #317: dvě úpravy stejného modelu / pokusu se stejným souhrnem = dva záznamy Aktivity."""
+        m = self._model()
+        for material in ("PLA", "PETG", "ASA"):
+            service.update_model(self.db, m.id, service.clean_model(name=m.name, material=material))
+            self.db.commit()
+        a = service.create_attempt(self.db, m.id, service.clean_attempt())
+        self.db.commit()
+        for note in ("první", "druhá"):
+            service.update_attempt(self.db, a.id, service.clean_attempt(result_note=note))
+            self.db.commit()
+        logs = self.db.query(ActivityLog).filter_by(area="printing", action_type="update").all()
+        self.assertEqual(sum(1 for x in logs if x.entity_type == service.MODEL_ENTITY), 3)
+        self.assertEqual(sum(1 for x in logs if x.entity_type == service.ATTEMPT_ENTITY), 2)
+
     def test_delete_attempt_is_audited(self):
         m = self._model()
         a = service.create_attempt(self.db, m.id, service.clean_attempt(cost_czk="5"))

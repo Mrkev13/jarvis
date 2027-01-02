@@ -12,6 +12,7 @@ Commit dělá volající (router). Žádné AI, žádné řízení tiskárny.
 """
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -339,8 +340,9 @@ def update_model(db: Session, model_id: int, values: ModelValues, *, expected_up
     delta = _delta(old, _model_values(m))
     if delta:
         m.updated_at = utc_now()
+        # souhrn je pro všechny úpravy modelu stejný → vlastní klíč, jinak by výchozí dedupe zahodil další úpravu
         log_activity(db, AREA, "update", f"Upraven 3D model: {m.name}", entity_type=MODEL_ENTITY, entity_id=m.id,
-                     delta=delta, user_context=user_context)
+                     delta=delta, user_context=user_context, dedupe_key=f"printing:model:{m.id}:update:{uuid.uuid4().hex}")
     return m
 
 
@@ -354,7 +356,7 @@ def set_archived(db: Session, model_id: int, archived: bool, *, expected_updated
     m.updated_at = now
     log_activity(db, AREA, "archive" if archived else "restore",
                  f"{'Archivován' if archived else 'Obnoven'} 3D model: {m.name}", entity_type=MODEL_ENTITY,
-                 entity_id=m.id, dedupe_key=f"printing:model:{m.id}:{'archive' if archived else 'restore'}:{now.isoformat()}")
+                 entity_id=m.id, dedupe_key=f"printing:model:{m.id}:{'archive' if archived else 'restore'}:{uuid.uuid4().hex}")
     return m
 
 
@@ -452,7 +454,7 @@ def update_attempt(db: Session, attempt_id: int, values: AttemptValues, *, expec
         # náklad se jen označí jako změněný – částka do Aktivity nejde
         log_activity(db, AREA, "update", f"Upraven pokus o 3D tisk: {m.name}", entity_type=ATTEMPT_ENTITY,
                      entity_id=a.id, delta={**delta, **({"cost": "změněn"} if cost_changed else {})},
-                     user_context=user_context, dedupe_key=f"printing:attempt:{a.id}:update:{a.updated_at.isoformat()}")
+                     user_context=user_context, dedupe_key=f"printing:attempt:{a.id}:update:{uuid.uuid4().hex}")
     if a.status in PRINT_ATTEMPT_FINISHED and old["status"] != a.status:
         _finished(db, m, a, previous=old["status"], user_context=user_context)
     return a
