@@ -66,3 +66,7 @@ INBOX_NEW = "new"
 INBOX_PROCESSED = "processed"
 INBOX_ARCHIVED = "archived"
 INBOX_STATUSES = (INBOX_NEW, INBOX_PROCESSED, INBOX_ARCHIVED)
+# MRK-234: osobní projekt (PersonalProject.status). Archivace je zvlášť (`archived_at`), ne stav; nic se nemaže.
+PROJECT_ACTIVE = "active"
+PROJECT_DONE = "done"
+PROJECT_STATUSES = (PROJECT_ACTIVE, PROJECT_DONE)
