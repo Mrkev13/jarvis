@@ -296,7 +296,7 @@ app.add_middleware(
 
 from health_router import router as health_router
 from upload_limits import read_body_limited  # noqa: E402  (MRK-87)
-import error_handlers  # noqa: E402  (MRK-222: doménové výjimky → HTTP)
+import error_handlers, jarvis_quick_answers  # noqa: E402  (MRK-222: doménové výjimky → HTTP; MRK-262: rychlé dotazy bez LLM)
 error_handlers.install(app)
 app.include_router(health_router)
 from auth_sessions import router as auth_sessions_router  # noqa: E402  MRK-250: přihlášené relace
@@ -615,6 +615,7 @@ def chat(request: ChatRequest):
             raise HTTPException(status_code=400, detail="missing_messages")
         messages_for_ai = request.messages
 
+    if (quick := jarvis_quick_answers.respond(prompt, conversation_id)) is not None: return quick  # noqa: E701  MRK-262 bez LLM
     planner_intent = detect_planner_intent(prompt)
     if planner_intent is not None:
         planner_mode, planner_summary_intro = planner_intent
