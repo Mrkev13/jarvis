@@ -1,7 +1,7 @@
 # Zápis z Hubu do Google Kalendáře – rozhodnutí a návrh (MRK-88)
 
-Stav: rozhodnuto (MRK-88). Připojení účtu (MRK-143, §9) a projekce rozvrhu (MRK-144, §10) jsou implementované;
-školní termíny (fáze 2) přijdou v MRK-145.
+Stav: rozhodnuto (MRK-88). Připojení účtu (MRK-143, §9), projekce rozvrhu (MRK-144, §10) a školní termíny
+(MRK-145, §11) jsou implementované.
 
 ## 1. Výchozí stav
 
@@ -194,3 +194,35 @@ Implementace: `backend/modules/calendar/google_projection.py`, migrace `calendar
 - `invalid_grant` → odpojeno (§9), projekce se zastaví a po novém připojení pokračuje od uložené pozice.
 - Vypnutý modul Kalendář (Nastavení / `MODULE_CALENDAR_ENABLED=false`) = scheduler Google nevolá (kontrola při každém běhu);
   po zapnutí modulu projekce dožene frontu od uložené pozice.
+
+## 11. Školní termíny (MRK-145) – jak funguje
+
+Implementace: `backend/school_google_calendar.py` (most Školy jako `school_moodle.py` – modul Kalendář o předmětech
+neví), sekce „Školní termíny v Googlu“ na kartě „Zápis do Google Kalendáře“ (`/calendar`). Migrace není potřeba:
+odkazy jsou v `calendar_google_links` s `kind = school_deadline`, stav v `calendar_google_sync_state`.
+
+- **Co se zapisuje (allowlist `CATEGORIES = ("school_deadline",)`)**: jen aktivní jednorázové události zdroje `moodle`,
+  jejichž kurz (CATEGORIES) je spárovaný s předmětem (MRK-76). Ne Google ani jiné zdroje, ne ruční zkoušky a úkoly,
+  ne opakované události z Moodlu, ne připomínky, Finance, práce ani nic jiného.
+- **Tvar v Googlu**: celodenní (`date`) nebo s časem podle zdroje (`Europe/Prague`), název = název termínu, popis =
+  „<předmět> · Standa Hub: <odkaz>“. Žádný popis zadání ani místo z Moodlu, bez upozornění, `transparency =
+  transparent` (termín neblokuje čas). ID = `hub` + base32hex(sha256(`standa-hub:school_deadline:<id>`)).
+- **Odkaz do Hubu**: s volitelným `GOOGLE_CALENDAR_HUB_URL` (adresa frontendu) plná adresa, jinak jen cesta
+  `/calendar?event=N`. Pozor: adresa Hubu se tím dostane do Googlu – nastav ji jen, pokud ti to nevadí.
+- **Bez fronty událostí**: každý běh spočítá z DB, co v Googlu má být, a zapíše jen rozdíl podle `content_hash`.
+  Proto se projeví i změna párování kurzu s předmětem. Změna času → update; zrušení (`STATUS:CANCELLED`), zmizení ze
+  zdroje (`source_missing_at`) nebo ztráta předmětu → smazání; návrat termínu → znovu stejné ID (žádný duplikát).
+- **Úplné porovnání** jednou za 24 h (a při zapnutí): ruční úprava v Googlu (jiný `etag`) nebo chybějící událost →
+  přepsání podle Hubu, cizí událost s `hub_kind=school_deadline` → smazání.
+- **Zapnutí / vypnutí** = potvrzená akce (`POST /school/google-calendar/enable|disable`), řádek v Aktivitě (oblast
+  Škola). Vypnutí smaže termíny z kalendáře „Standa Hub“, rozvrh zůstane; co se kvůli výpadku nesmaže, dosmaže další běh.
+- **Scheduler**: `standa_hub_google_calendar_school` každých 5 min (job Školy; vypnutý Kalendář = nic), prodleva po
+  chybě 5 → 10 → 20 min … nejvýš 6 h, stav v `integration_sync_states` (`google_calendar_school`). Ruční
+  „Synchronizovat termíny“ prodlevu přeskočí. Aktivita: souhrnný řádek za běh, výpadek jen u prvního selhání v řadě.
+- **Stav** `GET /school/google-calendar` → `{enabled, connected, linked, deadlines, pending, last_sync_at,
+  last_full_at, error, error_text, next_attempt_at}` – nikdy token ani ID kalendáře.
+
+**Co musí ověřit Standa (vyžaduje reálné přihlášení, v testech jen fake klient):** připojený účet (§9) → na `/calendar`
+zapnout „Zapisovat školní termíny do Googlu“ → v Google Kalendáři v telefonu zkontrolovat, že se termíny z Moodlu
+objevily v kalendáři „Standa Hub“ ve správný čas (celodenní jako celodenní), bez upozornění a bez textu zadání.
+Pak vypnout a ověřit, že zmizely a rozvrh zůstal.
