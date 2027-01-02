@@ -5556,6 +5556,23 @@ for (const width of [1366, 390]) {
   await ctx.close();
 }
 
+// Týdenní statistiky na /review: hodiny práce / studia / her, návyky, termíny; trend se znaménkem a slovem.
+for (const width of [1366, 390]) {
+  const { ctx, page, errors } = await open("/review", { width, height: 900 });
+  const card = page.locator("[data-weekly-stats]");
+  await card.waitFor({ timeout: 10000 });
+  const keys = await card.locator("[data-weekly-stat]").evaluateAll((els) => els.map((e) => e.getAttribute("data-weekly-stat")));
+  check(`statistiky ${width}: pět metrik v pořadí`, JSON.stringify(keys) === JSON.stringify(["work_hours", "study_hours", "game_hours", "habits_done", "deadlines_met"]), JSON.stringify(keys));
+  const habits = await card.locator('[data-weekly-stat="habits_done"]').innerText();
+  check(`statistiky ${width}: trend nese znaménko i slovo`, habits.includes("+3 · lepší") && habits.includes("minule 6") && habits.includes("vynecháno 2"), habits);
+  check(`statistiky ${width}: bez peněz`, !(await card.innerText()).includes("Kč"));
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(`statistiky ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
+  await card.screenshot({ path: `${OUT}review-stats-${width}.png` });
+  check(`statistiky ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} kontrol prošlo. Screenshoty: ${OUT}`);
