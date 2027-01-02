@@ -97,6 +97,25 @@ class LearningServiceTestCase(unittest.TestCase):
         self.assertIn("provider", logs[0].delta_json)
         self.assertEqual(item.status, "planned")
 
+    def test_repeated_distinct_changes_each_get_activity(self):
+        """Regrese (review #321): druhá úprava se stejným textem Aktivity se nesmí ztratit (výchozí dedupe klíč)."""
+        item = self._item("Synthetic")
+        for provider in ("A", "B", "B"):  # poslední = beze změny → žádný zápis
+            service.save_item(self.db, item.id, title="Synthetic", provider=provider, today=TODAY)
+            self.db.commit()
+        updates = self.db.query(ActivityLog).filter_by(area="learning", action_type="update").all()
+        self.assertEqual(len(updates), 2)
+        self.assertEqual(self.db.get(LearningItem, item.id).provider, "B")
+        for _ in range(2):
+            service.add_time(self.db, item.id, minutes=30, day=TODAY, today=TODAY)
+            service.set_archived(self.db, item.id, True)
+            service.set_archived(self.db, item.id, False)
+            self.db.commit()
+        counts = {a: self.db.query(ActivityLog).filter_by(area="learning", action_type=a).count()
+                  for a in ("archive", "restore")}
+        self.assertEqual(counts, {"archive": 2, "restore": 2})
+        self.assertEqual(self.db.query(ActivityLog).filter(ActivityLog.summary.like("%30 min%")).count(), 2)
+
     def test_goal_link_only_to_non_finance_goal(self):
         ok = Goal(title="Práce v IT", area="career", status="active")
         fin = Goal(title="Spořit", area="finance", status="active")

@@ -7,6 +7,7 @@ je jejich projekce. Školní data (ČZU) se nečtou ani nepřepisují; cíl se j
 """
 from __future__ import annotations
 
+import uuid
 from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
@@ -51,6 +52,13 @@ class LearningError(Exception):
 
 
 # ---------- čisté pomocníky ----------
+
+
+def _log(db: Session, action: str, summary: str, **kw) -> None:
+    """Aktivita s vlastní identitou každého zápisu: výchozí dedupe klíč (oblast + akce + záznam + text) by spolkl
+    druhou stejně popsanou změnu (dvě úpravy poskytovatele, dvakrát 30 min téhož dne, opakovaná archivace)."""
+    log_activity(db, AREA, action, summary, dedupe_key=f"{AREA}:{action}:{uuid.uuid4().hex}", **kw)
+
 
 
 def format_minutes(minutes: int) -> str:
@@ -292,7 +300,7 @@ def save_item(db: Session, item_id: int | None, *, title, kind="course", provide
         item = LearningItem(status=st, **values)
         db.add(item)
         db.flush()
-        log_activity(db, AREA, "create", f"Nové vzdělávání ({KIND_LABELS[item.kind].lower()}): {item.title}",
+        _log(db, "create", f"Nové vzdělávání ({KIND_LABELS[item.kind].lower()}): {item.title}",
                      entity_type="learning_item", entity_id=item.id,
                      delta={"title": {"old": None, "new": item.title}, "status": {"old": None, "new": item.status}},
                      user_context=user_context)
@@ -309,7 +317,7 @@ def save_item(db: Session, item_id: int | None, *, title, kind="course", provide
     db.flush()
     delta = _delta(old, _values(item), _ITEM_FIELDS)
     if delta:
-        log_activity(db, AREA, "update", f"Upraveno vzdělávání: {item.title}", entity_type="learning_item",
+        _log(db, "update", f"Upraveno vzdělávání: {item.title}", entity_type="learning_item",
                      entity_id=item.id, delta=delta, user_context=user_context)
     return item
 
@@ -358,7 +366,7 @@ def set_status(db: Session, item_id: int, status, *, expected_status, completed_
                 entity_type="learning_item", entity_id=item.id, delta=delta, user_context=user_context),
         )
     else:
-        log_activity(db, AREA, "status", f"{item.title}: {STATUS_LABELS[new]}", entity_type="learning_item",
+        _log(db, "status", f"{item.title}: {STATUS_LABELS[new]}", entity_type="learning_item",
                      entity_id=item.id, delta=delta, user_context=user_context)
     return item
 
@@ -368,7 +376,7 @@ def set_archived(db: Session, item_id: int, archived: bool, *, user_context: str
     if (item.archived_at is not None) == archived:
         return item
     item.archived_at = utc_now() if archived else None
-    log_activity(db, AREA, "archive" if archived else "restore",
+    _log(db, "archive" if archived else "restore",
                  f"{'Archivováno' if archived else 'Obnoveno'} vzdělávání: {item.title}", entity_type="learning_item",
                  entity_id=item.id, delta={"archived": {"old": not archived, "new": archived}},
                  user_context=user_context)
@@ -388,7 +396,7 @@ def add_milestone(db: Session, item_id: int, *, title, evidence_url=None,
                           evidence_url=_url(evidence_url), position=count)
     db.add(m)
     db.flush()
-    log_activity(db, AREA, "create", f"{item.title}: nový milník {m.title}", entity_type="learning_item",
+    _log(db, "create", f"{item.title}: nový milník {m.title}", entity_type="learning_item",
                  entity_id=item.id, delta={"milestone": {"old": None, "new": m.title}}, user_context=user_context)
     return m
 
@@ -405,7 +413,7 @@ def set_milestone_done(db: Session, milestone_id: int, done: bool, *, done_on=No
         if url and url != m.evidence_url:
             old = m.evidence_url
             m.evidence_url = url
-            log_activity(db, AREA, "update", f"{item.title}: doklad k milníku {m.title}", entity_type="learning_item",
+            _log(db, "update", f"{item.title}: doklad k milníku {m.title}", entity_type="learning_item",
                          entity_id=item.id, delta={"evidence_url": {"old": old, "new": url}},
                          user_context=user_context)
         return m
@@ -427,7 +435,7 @@ def set_milestone_done(db: Session, milestone_id: int, done: bool, *, done_on=No
         return m
     old = m.done_on
     m.done_on = None
-    log_activity(db, AREA, "reopen", f"{item.title}: milník {m.title} znovu otevřen", entity_type="learning_item",
+    _log(db, "reopen", f"{item.title}: milník {m.title} znovu otevřen", entity_type="learning_item",
                  entity_id=item.id, delta={"milestone_done": {"old": old.isoformat(), "new": None}},
                  user_context=user_context)
     return m
@@ -438,7 +446,7 @@ def delete_milestone(db: Session, milestone_id: int, *, user_context: str | None
     item = get_item(db, m.item_id)
     title = m.title
     db.delete(m)
-    log_activity(db, AREA, "delete", f"{item.title}: smazán milník {title}", entity_type="learning_item",
+    _log(db, "delete", f"{item.title}: smazán milník {title}", entity_type="learning_item",
                  entity_id=item.id, delta={"milestone": {"old": title, "new": None}}, user_context=user_context)
 
 
@@ -461,7 +469,7 @@ def add_time(db: Session, item_id: int, *, minutes, day=None, note=None, user_co
     e = LearningTimeEntry(item_id=item.id, day=d, minutes=mins, note=_text(note, MAX_ENTRY_NOTE))
     db.add(e)
     db.flush()
-    log_activity(db, AREA, "create", f"{item.title}: {format_minutes(mins)} ({format_date_cz(d)})",
+    _log(db, "create", f"{item.title}: {format_minutes(mins)} ({format_date_cz(d)})",
                  entity_type="learning_item", entity_id=item.id,
                  delta={"minutes": {"old": None, "new": mins}, "day": {"old": None, "new": d.isoformat()}},
                  user_context=user_context)
@@ -475,7 +483,7 @@ def delete_time(db: Session, entry_id: int, *, user_context: str | None = None) 
     item = get_item(db, e.item_id)
     mins, d = e.minutes, e.day
     db.delete(e)
-    log_activity(db, AREA, "delete", f"{item.title}: smazán čas {format_minutes(mins)} ({format_date_cz(d)})",
+    _log(db, "delete", f"{item.title}: smazán čas {format_minutes(mins)} ({format_date_cz(d)})",
                  entity_type="learning_item", entity_id=item.id,
                  delta={"minutes": {"old": mins, "new": None}, "day": {"old": d.isoformat(), "new": None}},
                  user_context=user_context)
