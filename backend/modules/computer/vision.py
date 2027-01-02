@@ -25,6 +25,7 @@ import vision_service
 
 from activity_service import log_activity
 from models import ActivityLog, Conversation, JarvisSetting, Message
+from modules.computer import vision_deadline
 from time_utils import local_day_bounds_utc, today_local, utc_now
 
 KEY = "vision"
@@ -37,6 +38,7 @@ MAX_BODY = MAX_IMAGE_B64 + 16_000  # + otázka a guard
 MAX_SIDE = 1568
 MAX_QUESTION = 2000
 SCREENSHOT_NOTE = "📷 snímek obrazovky (neuložen)"
+NO_TEXT_WITH_SUGGESTION = "Na snímku je termín – můžeš z něj udělat připomínku."
 
 
 
@@ -245,6 +247,10 @@ def analyze(session_factory, *, question: object, image: object, guard: object, 
     finally:
         del raw  # snímek dál nepotřebujeme – nic ho nedrží
     _record_metrics(session_factory, records, int((time.monotonic() - started) * 1000), False)
+    # MRK-212: termín ze snímku jen jako návrh (nic se neprovede ani neuloží); blok z textu pryč
+    answer, suggestion = vision_deadline.extract(answer, today)
+    if not answer:
+        answer = NO_TEXT_WITH_SUGGESTION if suggestion else "Model k obrázku nic nenapsal."
 
     db = session_factory()
     try:
@@ -266,6 +272,7 @@ def analyze(session_factory, *, question: object, image: object, guard: object, 
                      dedupe_key=f"vision:message:{reply.id}")  # každá analýza = jeden řádek (počítadlo limitu)
         db.commit()
         return {"ok": True, "conversation_id": conv.id, "message_id": reply.id, "answer": answer,
+                "suggestion": suggestion,
                 "remaining_today": max(0, _stored(db)[0]["daily_limit"] - used_today(db, today))}
     except Exception:
         db.rollback()

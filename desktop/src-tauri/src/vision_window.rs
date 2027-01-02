@@ -86,20 +86,29 @@ pub fn start(app: &AppHandle) {
                     .into(),
             ),
         };
-        match result {
-            Ok((frame, protection)) => {
-                lock(&vs.slot).put(frame, protection);
-                *lock(&vs.error) = None;
-            }
-            Err(e) => {
-                lock(&vs.slot).clear();
-                *lock(&vs.error) = Some(e);
-            }
+        show_result(&app, result);
+    });
+}
+
+/// Uloží výsledek snímku (nebo důvod, proč není) a otevře náhled. Sdílí snímek okna i výřez (MRK-211).
+pub(crate) fn show_result(
+    app: &AppHandle,
+    result: Result<(vision::Frame, guard::Protection), String>,
+) {
+    let vs = app.state::<VisionShared>();
+    match result {
+        Ok((frame, protection)) => {
+            lock(&vs.slot).put(frame, protection);
+            *lock(&vs.error) = None;
         }
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let _ = open(&handle);
-        });
+        Err(e) => {
+            lock(&vs.slot).clear();
+            *lock(&vs.error) = Some(e);
+        }
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = open(&handle);
     });
 }
 
@@ -200,7 +209,12 @@ pub async fn vision_send(
         if let (Some(conv), Some(w)) =
             (r.conversation_id, app.get_webview_window(chat_window::CHAT))
         {
-            let _ = w.emit("chat-conversation", conv);
+            // MRK-212: s odpovědí jde i případný návrh připomínky – chat ho jen nabídne
+            let payload = serde_json::json!({
+                "conversation_id": conv,
+                "suggestion": r.suggestion,
+            });
+            let _ = w.emit("chat-conversation", payload);
         }
     }
     reply

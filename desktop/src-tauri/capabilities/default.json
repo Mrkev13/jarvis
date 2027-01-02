@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Okno nastavení, postavička na ploše a chat u draka (MRK-204) časovač (MRK-244) a náhled „Ukázat Jarvisovi“ (MRK-209): jen vlastní příkazy aplikace (invoke), základní události okna a přetažení postavičky.",
+  "description": "Okno nastavení, postavička na ploše a chat u draka (MRK-204) časovač (MRK-244) a náhled „Ukázat Jarvisovi“ (MRK-209) a výběr výřezu (MRK-211): jen vlastní příkazy aplikace (invoke), základní události okna a přetažení postavičky.",
   "windows": [
     "main",
     "mascot",
     "chat",
     "timer",
-    "vision"
+    "vision",
+    "vision-pick"
   ],
   "permissions": [
     "core:default",
