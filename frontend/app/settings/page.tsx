@@ -22,6 +22,7 @@ const HISTORY_PAGES = [
   { href: "/activity", label: "Aktivita", description: "Úplná historie změn (audit)." },
   { href: "/memory", label: "Paměť", description: "Co si Jarvis pamatuje – úpravy a mazání." },
   { href: "/server#diagnostika", label: "Systém → Diagnostika", description: "Stav serveru, zálohy a počty změn po týdnech (jen čísla)." },
+  { href: "/system-health", label: "Systém → Zdraví Hubu", description: "Zálohy a obnova, plánovač, provozní chyby a velikost databáze na jednom místě." },
 ];
 
 export default function SettingsPage() {

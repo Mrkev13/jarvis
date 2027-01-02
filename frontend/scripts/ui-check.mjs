@@ -518,7 +518,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
   const card = page.locator("[data-settings-history]");
   await card.waitFor();
   const links = await card.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-  check("nastavení: karta vede na Co se změnilo, Aktivitu, Paměť a Diagnostiku", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory", "/server#diagnostika"]), JSON.stringify(links));
+  check("nastavení: karta vede na Co se změnilo, Aktivitu, Paměť a Diagnostiku, Zdraví Hubu", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory", "/server#diagnostika", "/system-health"]), JSON.stringify(links));
   check("nastavení: odkazy ≥ 44 px", (await card.locator("a").evaluateAll((as) => as.every((a) => a.getBoundingClientRect().height >= 44))));
   await card.locator('a[href="/activity"]').click();
   await page.waitForURL("**/activity", { timeout: 5000 }).catch(() => undefined);
