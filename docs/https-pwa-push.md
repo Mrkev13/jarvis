@@ -148,6 +148,14 @@ origin.
 - `public/sw.js` handles only `push` and `notificationclick`. It has **no fetch handler and no Cache API**, so private
   data is always fetched live and never served stale from a cache. Clicks open only same-origin paths. Tests in
   `lib/pwa.test.mjs` enforce this.
+- **Offline Dnes / Inbox (bez service workeru):** `lib/offline.ts` keeps the last successful `GET /today` and
+  `GET /inbox?view=…` in the device's localStorage (max 7 days). When the API is unreachable while the app is open,
+  the page shows that snapshot with a banner *Bez spojení se serverem – … z HH:MM* (never silently as live data).
+  Inbox writes that the backend can safely repeat go to a queue and are sent in order once the connection is back
+  (`online` event, every 30 s): capture keeps its `client_key` (a replay returns the same item) and done / archive /
+  restore keep `expected_updated_at` (a replay after success is a 409 = already done). Convert and the Dnes row
+  actions need the connection. A login page visit with an invalid session (logout, expiry) clears snapshots and
+  queue. A cold start without network still needs the network, because the worker caches nothing (above).
 - Reminder pushes (MRK-80, payload `kind: "reminder"`, `reminder_id`) stay until dismissed (`requireInteraction`),
   vibrate, re-alert for the same tag (`renotify`) and offer **Hotovo** / **Odložit 10 min**. The actions call
   `POST /reminders/{id}/done|snooze?source=push` with the session cookie on the API origin – the worker's only

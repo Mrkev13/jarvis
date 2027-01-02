@@ -1,0 +1,182 @@
+/**
+ * Offline režim pro Dnes a Inbox (varianta bez service workeru – MRK-24: SW dál nic necachuje ani nezachytává).
+ *
+ * - Snímek: poslední úspěšná odpověď GET /today a GET /inbox?view=… v localStorage zařízení (max. 7 dní). Když
+ *   spojení vypadne, stránka ukáže snímek s časem „data z …“. Odhlášení / vypršené přihlášení snímky i frontu smaže.
+ * - Fronta zápisů: jen operace, které backend umí bezpečně zopakovat – zachycení do Inboxu (`client_key` → opakované
+ *   odeslání vrátí tutéž položku) a hotovo / archivace / vrácení (`expected_updated_at` → po úspěchu by opakování
+ *   skončilo 409 = už provedeno). Po návratu sítě se odešlou postupně v pořadí; žádná operace nevznikne dvakrát.
+ *
+ * Čistá logika bez Reactu (úložiště a odeslání se předávají) – testy: offline.test.mjs.
+ */
+
+export const OFFLINE_PREFIX = "standa-hub:offline:";
+export const QUEUE_KEY = `${OFFLINE_PREFIX}queue`;
+export const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+export const QUEUE_MAX = 50;
+
+export type KV = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+
+export type Snapshot<T> = { data: T; saved_at: string };
+
+export type QueuedOp = {
+  id: string;
+  kind: "inbox_capture" | "inbox_action";
+  path: string;
+  body: Record<string, unknown>;
+  label: string;
+  created_at: string;
+};
+
+export type SendResult = "ok" | "conflict" | "rejected" | "retry";
+
+function storage(): KV | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null; // zakázané úložiště (soukromý režim) → offline režim prostě není
+  }
+}
+
+const snapshotKey = (key: string) => `${OFFLINE_PREFIX}snap:${key}`;
+
+export function saveSnapshot<T>(key: string, data: T, now: Date = new Date(), kv: KV | null = storage()): void {
+  if (!kv) return;
+  try {
+    kv.setItem(snapshotKey(key), JSON.stringify({ data, saved_at: now.toISOString() }));
+  } catch {
+    // plné úložiště – snímek je jen pohodlí
+  }
+}
+
+export function loadSnapshot<T>(key: string, now: Date = new Date(), kv: KV | null = storage()): Snapshot<T> | null {
+  if (!kv) return null;
+  try {
+    const raw = JSON.parse(kv.getItem(snapshotKey(key)) ?? "null") as Snapshot<T> | null;
+    if (!raw || typeof raw.saved_at !== "string" || raw.data === undefined) return null;
+    const age = now.getTime() - Date.parse(raw.saved_at);
+    if (!Number.isFinite(age) || age < 0 || age > SNAPSHOT_MAX_AGE_MS) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+/** Smaže všechny offline snímky i frontu (odhlášení, vypršené přihlášení). */
+export function clearOffline(kv: KV | null = storage()): void {
+  if (!kv) return;
+  const keys: string[] = [];
+  for (let i = 0; i < kv.length; i += 1) {
+    const k = kv.key(i);
+    if (k && k.startsWith(OFFLINE_PREFIX)) keys.push(k);
+  }
+  for (const k of keys) kv.removeItem(k);
+}
+
+export function readQueue(kv: KV | null = storage()): QueuedOp[] {
+  if (!kv) return [];
+  try {
+    const raw = JSON.parse(kv.getItem(QUEUE_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter(isOp) : [];
+  } catch {
+    return [];
+  }
+}
+
+function isOp(v: unknown): v is QueuedOp {
+  const o = v as QueuedOp;
+  return Boolean(o) && typeof o.id === "string" && (o.kind === "inbox_capture" || o.kind === "inbox_action")
+    && typeof o.path === "string" && o.path.startsWith("/inbox") && typeof o.body === "object" && o.body !== null;
+}
+
+function writeQueue(ops: QueuedOp[], kv: KV | null): void {
+  if (!kv) return;
+  if (ops.length) kv.setItem(QUEUE_KEY, JSON.stringify(ops));
+  else kv.removeItem(QUEUE_KEY);
+}
+
+/** Přidá operaci do fronty. Stejné `id` (klíč zachycení / položka+akce) se nepřidá dvakrát. false = nejde uložit. */
+export function enqueue(op: QueuedOp, kv: KV | null = storage()): boolean {
+  if (!kv || !isOp(op)) return false;
+  const ops = readQueue(kv);
+  if (ops.some((o) => o.id === op.id)) return true;
+  if (ops.length >= QUEUE_MAX) return false;
+  try {
+    writeQueue([...ops, op], kv);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function captureOp(body: Record<string, unknown>, now: Date = new Date()): QueuedOp {
+  const key = String(body.client_key ?? "");
+  const text = String(body.text ?? "");
+  return { id: `capture:${key}`, kind: "inbox_capture", path: "/inbox", body, label: text.slice(0, 80), created_at: now.toISOString() };
+}
+
+const ACTION_LABELS = { done: "vyřízeno", archive: "archivace", restore: "vrácení" } as const;
+
+export function actionOp(item: { id: number; text: string; version: string }, action: keyof typeof ACTION_LABELS,
+  now: Date = new Date()): QueuedOp {
+  return {
+    id: `action:${item.id}:${action}:${item.version}`, kind: "inbox_action", path: `/inbox/${item.id}/${action}`,
+    body: { expected_updated_at: item.version }, label: `${ACTION_LABELS[action]}: ${item.text.slice(0, 60)}`,
+    created_at: now.toISOString(),
+  };
+}
+
+/** HTTP stav → co s operací: 2xx hotovo, 409 už provedeno/změněno jinde (zahodit), jiné 4xx zamítnuto (zahodit),
+ *  401 / 5xx / síť = zkusit znovu později (zůstává ve frontě). */
+export function classifyStatus(status: number | null): SendResult {
+  if (status === null) return "retry";
+  if (status >= 200 && status < 300) return "ok";
+  if (status === 409) return "conflict";
+  if (status === 401 || status === 408 || status === 429 || status >= 500) return "retry";
+  return "rejected";
+}
+
+export type FlushSummary = { sent: number; conflicts: number; rejected: number; remaining: number };
+
+/** Odešle frontu v pořadí. První „retry“ zastaví (síť pořád nejde) – zbytek počká na příští pokus. */
+export async function flushQueue(send: (op: QueuedOp) => Promise<SendResult>, kv: KV | null = storage()): Promise<FlushSummary> {
+  const summary: FlushSummary = { sent: 0, conflicts: 0, rejected: 0, remaining: 0 };
+  let ops = readQueue(kv);
+  while (ops.length) {
+    const op = ops[0];
+    let result: SendResult;
+    try {
+      result = await send(op);
+    } catch {
+      result = "retry";
+    }
+    if (result === "retry") break;
+    summary[result === "ok" ? "sent" : result === "conflict" ? "conflicts" : "rejected"] += 1;
+    // znovu přečíst: mezitím mohla přibýt další operace (jiná záložka / nové zachycení)
+    ops = readQueue(kv).filter((o) => o.id !== op.id);
+    writeQueue(ops, kv);
+  }
+  summary.remaining = readQueue(kv).length;
+  return summary;
+}
+
+/** Chyba fetch = síť (offline, server nedostupný), ne odpověď serveru. */
+export function isNetworkError(error: unknown): boolean {
+  return error instanceof TypeError;
+}
+
+export function savedAtLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  const sameDay = d.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }) === now.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" });
+  const time = d.toLocaleTimeString("cs-CZ", { timeZone: "Europe/Prague", hour: "2-digit", minute: "2-digit" });
+  return sameDay ? `dnes ${time}` : `${d.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague", day: "numeric", month: "numeric" })} ${time}`;
+}
+
+export function flushMessage(s: FlushSummary): string | null {
+  const parts: string[] = [];
+  if (s.sent) parts.push(`odesláno ${s.sent}`);
+  if (s.conflicts) parts.push(`${s.conflicts} už provedeno nebo změněno jinde`);
+  if (s.rejected) parts.push(`${s.rejected} server odmítl`);
+  if (!parts.length) return null;
+  return `Offline změny: ${parts.join(", ")}${s.remaining ? ` · čeká ještě ${s.remaining}` : ""}.`;
+}
