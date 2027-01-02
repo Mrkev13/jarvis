@@ -5063,6 +5063,22 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   }
 }
 
+// Sekce po issue (ui-check-sections/*.mjs): nové kontroly patří do vlastního souboru, ne na konec tohohle – dva PR se
+// pak nesrazí. Soubor exportuje `default async function (ui)`, sekce běží v pořadí názvů (README ve složce).
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("./ui-check-sections/", import.meta.url);
+  const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+  const ui = { browser, BASE, OUT, MOCK, check, eventually, open, fixture };
+  for (const name of readdirSync(dir).filter((n) => n.endsWith(".mjs")).sort()) {
+    try {
+      await (await import(new URL(name, dir))).default(ui);
+    } catch (e) {
+      check(`sekce ${name}: doběhla bez výjimky`, false, String(e?.stack || e));
+    }
+  }
+}
+
 // MRK-64 – Finance: import výpisu (upload → náhled → potvrzení → výsledek, neplatné řádky se souhlasem, zrušení,
 // už importováno, neznámý formát). Syntetické soubory z paměti; v DOM nikdy nic z obsahu souboru (CANARY).
 {
