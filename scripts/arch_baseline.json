@@ -20,7 +20,6 @@
     "backend/weekly_snapshot.py": 636,
     "desktop/agent-core/src/agent.rs": 1023,
     "desktop/src-tauri/src/main.rs": 1429,
-    "desktop/src-tauri/src/system.rs": 708,
     "desktop/ui/mascot3d.js": 978,
     "frontend/app/goals/page.tsx": 778,
     "frontend/app/school/page.tsx": 1186,
