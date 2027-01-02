@@ -119,12 +119,21 @@ def build(db, now: datetime | None = None, *, access=None) -> dict:
         elif it.get("status") in OPEN_STATUSES:
             still_open.append(_short(it))
     tomorrow_items = [_short(it) for it in _upcoming(db, now, access) if it.get("date") == tomorrow.isoformat()]
+    # ranní rituál: vyhodnocení priorit dne (hotová / otevřená) nad týmiž daty Dneška
+    import morning_ritual
+    try:
+        priorities = morning_ritual.for_today(db, now, today=data, access=access)
+    except Exception:  # noqa: BLE001 – priority nesmí shodit uzávěrku
+        log.exception("evening_review: priorities failed")
+        db.rollback()
+        priorities = {"items": [], "done": 0, "total": 0}
     suggestions = [{"ref": it["id"], "title": it["title"], "action": "snooze", "option": "tomorrow",
                     "label": "Odložit na zítra 8:00"}
                    for it in still_open if "snooze" in (it.get("actions") or [])]
     return {
         "date": today.isoformat(),
-        "summary": summary_text(len(done), len(still_open), len(tomorrow_items)),
+        "summary": summary_text(len(done), len(still_open), len(tomorrow_items), priorities),
+        "priorities": priorities,
         "done": done[:MAX_ITEMS], "done_count": len(done),
         "open": still_open[:MAX_ITEMS], "open_count": len(still_open),
         "tomorrow": tomorrow_items[:MAX_ITEMS], "tomorrow_count": len(tomorrow_items),
@@ -160,11 +169,14 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return one if n == 1 else few if 2 <= n <= 4 else many
 
 
-def summary_text(done: int, still_open: int, tomorrow: int) -> str:
-    """Krátká věta pro kartu i notifikaci – jen čísla, která spočítal Hub."""
+def summary_text(done: int, still_open: int, tomorrow: int, priorities: dict | None = None) -> str:
+    """Krátká věta pro kartu i notifikaci – jen čísla, která spočítal Hub. Priority dne (ranní rituál) jen když
+    byly ráno vybrané."""
     parts = [f"hotovo {done} {_plural(done, 'věc', 'věci', 'věcí')}" if done else "dnes nic odškrtnutého"]
     parts.append(f"otevřené {still_open}" if still_open else "nic otevřeného")
     parts.append(f"zítra {tomorrow} {_plural(tomorrow, 'termín', 'termíny', 'termínů')}" if tomorrow else "zítra volno")
+    if priorities and priorities.get("total"):
+        parts.append(f"priority dne {priorities['done']}/{priorities['total']}")
     return "Uzávěrka: " + ", ".join(parts) + "."
 
 

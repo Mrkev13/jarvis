@@ -86,6 +86,14 @@ Vyřešená upozornění zůstávají v tabulce jako **historie** (`resolved_at`
 | `trading.paper` | trading | zdraví a strategie paper tradingu |
 | `computer.gaming_before_exam` | computer | do `days_before` dní (5) zkouška a hry na PC dnes běžely ≥ `hours_threshold` h (2; bez launcherů a chatu – `NON_GAME_APP_IDS`); zkoušky přes core bridge `exam_watch_bridge` (vypnutá Škola → nic), jedno upozornění na pražský den (push) – MRK-171 |
 
+| `school.exam_unpracticed` | school | zkouška zítra až za `days_before` dní (3; v den zkoušky ne) a za `lookback_days` (7) žádný splněný blok přípravy, kartičky ani test z předmětu; Kartičky/Testy přes core bridge `practice_bridge` (vypnutý modul = nepočítá se); zítra = important (push) |
+| `life_admin.renewal_soon` | life_admin | předplatné se obnoví za 1 až `days_ahead` dní (1 = zítra); **bez částky** (upozornění čte AI kontext, MRK-60), v den platby přebírá Dnes |
+| `habits.missed_days` | habits | návyk vynechaný `missed_days` (3) dní po sobě – odvození jako stránka Návyky (`service.day_state`); dnešní splnění/přeskočení vyřeší |
+| `tasks.due_unscheduled` | tasks | osobní úkol s termínem dnes až za `days_ahead` (1) dní bez aktivní připomínky (naplánovaného času); po termínu hlídá `tasks.overdue` |
+
+Všechna pravidla jdou vypnout a jejich parametry změnit v Nastavení → Hlídání (popisky parametrů
+`frontend/lib/watchRules.ts` → `PARAM_LABELS`). Žádné z nich nezavádí novou doménovou událost.
+
 Další pravidlo = nová `WatchRule` v modulu + test; engine se nemění. Pravidlo, které potřebuje data jiného
 modulu, je čte přes core bridge, ne importem modulu (vzor: `exam_watch_bridge.upcoming_exams` pro Počítač).
 

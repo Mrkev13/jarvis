@@ -14,6 +14,7 @@ from modules.habits import service
 from modules.habits.exports import EXPORTS
 from modules.habits.models import Habit, HabitEntry
 from modules.habits.router import router
+from modules.habits.watch import MISSED_RULE
 from text_utils import format_num_cz, join_parts
 from today_types import TodayItem
 
@@ -98,4 +99,5 @@ INTEGRATIONS = ModuleIntegrations(
                        name_hints=habit_names),
     ),
     routers=(router,),
+    watch_rules=(MISSED_RULE,),  # návyk vynechaný N dní po sobě
 )

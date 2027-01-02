@@ -26,6 +26,7 @@ from llm_budget import estimate_tokens
 from models import Notification, WeeklyReview
 from planner_guard import build_evidence, strict_text_problems
 import review_status  # MRK-260
+import weekly_stats
 from structured_llm import StructuredLLMError, call_structured, clip, make_ref_stripper, parse_json_object
 from structured_llm import request_params as _structured_params
 from time_utils import local_to_utc, to_local, utc_now
@@ -374,6 +375,12 @@ def deterministic_content(snap: WeeklySnapshot) -> dict:
 
 # ===== perzistence a generování =====
 
+def _snapshot(db: Session, ws: date, cutoff: datetime) -> WeeklySnapshot:  # + hotové statistiky (weekly_stats)
+    snap = build_weekly_snapshot(db, ws, cutoff)
+    snap.metrics += weekly_stats.stat_metrics(db, *weekly_stats.ranges(ws, cutoff))
+    return snap
+
+
 def get_for_week(db: Session, week_start: date) -> WeeklyReview | None:
     return db.query(WeeklyReview).filter(WeeklyReview.week_start == week_start).first()
 
@@ -421,7 +428,7 @@ def generate(db: Session, *, trigger: str, now: datetime | None = None, regenera
     try:
         _ws_start, week_end = week_bounds_utc(ws)
         cutoff = min(now, week_end)
-        snap = build_weekly_snapshot(db, ws, cutoff)
+        snap = _snapshot(db, ws, cutoff)
         if snap.is_quiet:
             content, fixes = deterministic_content(snap), 0
             usage = {"model": "deterministic", "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
@@ -584,7 +591,7 @@ def week_payload(db: Session, ws: date, now: datetime | None = None, *, with_fal
             out["period_end_label"] = f"{_DAY_CZ[pe.weekday()]} {pe.day}. {pe.month}. {pe:%H:%M}"
     if out["review"] is None and with_fallback and ws == current:
         _s, week_end = week_bounds_utc(ws)
-        snap = build_weekly_snapshot(db, ws, min(now, week_end))
+        snap = _snapshot(db, ws, min(now, week_end))
         out["fallback"] = deterministic_content(snap)
     return out
 

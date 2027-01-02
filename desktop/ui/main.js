@@ -93,7 +93,9 @@ function renderRecent(recent) {
 
 // MRK-158: stav automatického nahrávání replayů
 let replaysDirTouched = false;
+let visionTouched = false; // MRK-210
 function renderReplays(v) {
+  if (!visionTouched) $("vision-blocked").value = (v.vision_blocked || []).join("\n"); // MRK-210
   $("replays-enabled").checked = v.replays_enabled;
   if (!replaysDirTouched) $("replays-dir").value = v.replays_dir_setting || "";
   const parts = [];
@@ -266,6 +268,16 @@ $("detect").addEventListener("click", () => act(() => invoke("detect_apps"), (n)
 $("replays-enabled").addEventListener("change", (e) =>
   act(() => invoke("set_replays", { enabled: e.target.checked, dir: $("replays-dir").value })));
 $("replays-dir").addEventListener("input", () => { replaysDirTouched = true; });
+// MRK-210: vlastní zakázaná okna pro „Ukázat Jarvisovi“
+$("vision-blocked").addEventListener("input", () => { visionTouched = true; });
+$("vision-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act(async () => {
+    const n = await invoke("set_vision_blocked", { text: $("vision-blocked").value });
+    visionTouched = false;
+    return n;
+  }, (n) => (n ? `Seznam uložen (${n}).` : "Seznam vyprázdněn – platí jen vestavěná pravidla."));
+});
 $("replays-form").addEventListener("submit", (e) => {
   e.preventDefault();
   act(() => invoke("set_replays", { enabled: $("replays-enabled").checked, dir: $("replays-dir").value }), "Složka uložena.")

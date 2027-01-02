@@ -5,6 +5,7 @@ import type { IconName } from "@/lib/icons";
 import Link from "next/link";
 import { JarvisAvatar } from "@/components/jarvis/JarvisAvatar";
 import { EveningReviewCard } from "@/components/today/EveningReviewCard";
+import { MorningRitualCard } from "@/components/today/MorningRitualCard";
 import { useOpenQuickAdd } from "@/components/quick-add/QuickAddProvider";
 import {
   AccentLine,
@@ -22,6 +23,8 @@ import {
   TextLink,
 } from "@/components/ui";
 import { useApiResource } from "@/hooks/useApiResource";
+import { useOfflineSnapshot } from "@/hooks/useOffline";
+import { OfflineBanner } from "@/components/OfflineBanner";
 import { useTodayActions, type RowError, type TodayNotice } from "@/hooks/useTodayActions";
 import {
   actionLabel,
@@ -58,8 +61,10 @@ const ActionsContext = createContext<ActionsCtx | null>(null);
  */
 export default function TodayPage() {
   const resource = useApiResource<unknown>("/today");
+  // offline: bez spojení ukáže poslední snímek z tohoto zařízení (lib/offline.ts)
+  const offline = useOfflineSnapshot("today", resource);
   const openQuickAdd = useOpenQuickAdd();
-  const data: TodayPayload | null = resource.data ? normalizeToday(resource.data) : null;
+  const data: TodayPayload | null = offline.data ? normalizeToday(offline.data) : null;
   // Roadmap 4H: akce z řádků → po úspěchu jedno obnovení GET /today (žádné dotazování na pozadí)
   const actions = useTodayActions(resource.reload);
 
@@ -93,16 +98,20 @@ export default function TodayPage() {
 
       <ActionNotice notice={actions.notice} busy={actions.busyKey === "undo"} onDismiss={actions.dismissNotice} />
 
+      {offline.offline ? <OfflineBanner savedAt={offline.savedAt} what="dnešek" /> : null}
+
       {resource.loading ? (
         <LoadingState lines={4} label="Načítám dnešek…" />
-      ) : resource.status === "error" || !data ? (
+      ) : !data ? (
         <ErrorState message={resource.error ?? "Dnešek se nepodařilo načíst."} onRetry={() => void resource.reload()} retrying={resource.refreshing} />
       ) : isEmptyDay(data) ? (
         <EmptyDay data={data} addButton={addButton} />
       ) : (
         <ActionsContext.Provider value={{ busyKey: actions.busyKey, rowErrors: actions.rowErrors, snoozeOptions: data.snooze_options, run: actions.run }}>
-          {resource.error ? <ErrorState message={`Obnovení selhalo: ${resource.error}`} /> : null}
+          {resource.error && !offline.offline ? <ErrorState message={`Obnovení selhalo: ${resource.error}`} /> : null}
           <DaySummary data={data} />
+          {/* ranní rituál: priority dne (vlastní dotaz – selhání nerozbije zbytek Dnes); pod souhrnem, ať „Další“ zůstane nahoře */}
+          <MorningRitualCard refreshSignal={`${data.summary.done}:${data.summary.remaining}:${data.summary.attention}`} />
           <Section id="attention" title="Vyžaduje pozornost" icon="alert" error={data.errors.attention}>
             {data.attention.length ? (
               <ItemList label="Vyžaduje pozornost" items={data.attention} />

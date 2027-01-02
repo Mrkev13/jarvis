@@ -51,8 +51,11 @@ class AnswerTrace:
     pending: list[str] = field(default_factory=list)
     planner_nudged: bool = False
     planner_actions_removed: int = 0
+    context_sections: tuple[str, ...] = ()  # MRK-265: sekce CURRENT STATE, které model dostal (jen názvy oblastí)
 
-    def set_route(self, route) -> None:
+    def set_route(self, route, context=None) -> None:
+        if context is not None:
+            self.context_sections = tuple(str(s) for s in (getattr(context, "sections", ()) or ()))
         self.route_reason = str(getattr(route, "reason", "") or "")
         self.route_areas = tuple(sorted(getattr(route, "areas", ()) or ()))
         self.route_tools = tuple(getattr(route, "names", ()) or ())
@@ -68,6 +71,7 @@ class AnswerTrace:
             "rounds": [list(r) for r in self.rounds],
             "pending": list(self.pending),
             "planner": {"nudged": self.planner_nudged, "actions_removed": self.planner_actions_removed},
+            "context": list(self.context_sections),
         }
 
 

@@ -236,6 +236,52 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Po uplynutí doby drak jednou nenápadně řekne, že je konec. Ruční ukončení je bez bubliny.
 - Stav drží jen paměť agenta: restart Jarvise soustředění ukončí. Logika je v `agent-core/src/focus.rs` s testy.
 
+### Ukázat Jarvisovi – snímek okna (MRK-209, Vision 3)
+
+- **Výchozí vypnuto.** Položka se v rychlém menu draka objeví, až v Hubu zapneš „Analýza obrazovky z PC“
+  (Jarvis → Nastavení). Agent se na to ptá Hubu každých 5 minut.
+- Rychlé menu draka → **Ukázat Jarvisovi…** vyfotí okno, ve kterém jsi naposledy pracoval (nikdy okno Jarvise –
+  agent si každou sekundu pamatuje jen identitu posledního cizího okna v popředí, ne obsah ani titulek). Snímek jde
+  přes Windows.Graphics.Capture: jen obsah toho okna (ne drak ani okna přes něj), bez kurzoru, bez žlutého rámečku
+  (Win11; Win10 ho na okamžik ukáže). Chráněný obsah (DRM, okna vyloučená ze snímání) Windows vrátí černě.
+- Okno náhledu: tažením přes obrázek **zakryješ** citlivá místa (Krok zpět odebere poslední), napíšeš otázku nebo
+  zvolíš rychlou (Vysvětli chybu / příklad / Co tu mám udělat). Zakrytí se vypálí do pixelů v agentovi ještě před
+  převodem na JPEG – v odeslaném obrázku žádná vrstva není.
+- **Bez „Odeslat Jarvisovi“ nic neodchází.** Zrušit, Esc i zavření okna snímek zahodí. Snímek je jen v paměti
+  agenta (zmenšený na max. 1568 px), náhled v okně je `blob:` URL, která se po zavření revokuje. Nic na disk.
+- Po odeslání drak přemýšlí, odpověď přijde do **chatu u draka** (nová konverzace „📷 …“ – stejná je v Hubu) a drak
+  se zaraduje. Snímek se posílá jen jednou: po chybě (limit, výpadek) je pryč a nový uděláš z menu.
+- Hub snímek neukládá (MRK-207); v konverzaci je jen otázka, „📷 snímek obrazovky (neuložen)“ a text odpovědi.
+
+**Místní ochrana citlivého obsahu (MRK-210, Vision 4)** – běží jen na PC, nic z ní neodchází:
+
+- **Zakázaná okna se nevyfotí vůbec:** správci hesel (KeePass, Bitwarden, 1Password…), bankovnictví (titulek),
+  přihlašovací a UAC dialogy Windows, okna Jarvise a **Finance v Hubu** (titulek „Finance · Standa Hub“). Vlastní
+  seznam (část názvu programu nebo titulku, jedno na řádek) je v okně → **Ukázat Jarvisovi**. Když nejde zjistit,
+  co je to za okno, snímek se pro jistotu neudělá. Proces a titulek se čtou jen pro tohle rozhodnutí.
+- **Místní OCR** (`Windows.Media.Ocr`, bez sítě) přečte text ve snímku a sám zakryje: IBAN a čísla účtů, čísla
+  karet (s kontrolou Luhn), částky s měnou (Kč, CZK, €, $…), e-maily, telefony, celé řádky se slovy heslo / PIN /
+  token / API key / password / secret a dlouhé náhodné řetězce (klíče, tokeny). Zakrytí se vypálí do obrázku ještě
+  před náhledem, takže ho v náhledu **nejde sundat**; náhled řekne, co zakryl („e-mail (2)“).
+- **Fail closed:** když OCR chybí (ve Windows není jazyk s rozpoznáváním textu – Nastavení → Čas a jazyk → Jazyk)
+  nebo selže, náhled řekne proč a **Odeslat je vypnuté** – snímek se neodešle.
+- Hub dostane v hlavičce `guard` verzi pravidel (`local-1`) a počet zakrytí (automatická + ruční).
+- Detekce je heuristika – proto je vedle ní vždy ruční zakrytí a náhled.
+
+**Drak jako kouč soustředění** (`agent-core/src/coach.rs`):
+
+- Během soustředění se agent každou sekundu podívá, který **proces** je v popředí (jen název exe, žádný titulek ani
+  obsah; nikam se neposílá). Rušivé aplikace jsou pevný seznam: herní launchery a hry (Steam, Epic, Battle.net,
+  Wargaming, World of Tanks/Warcraft, LoL, Valorant, Minecraft, Roblox), Discord, TikTok, Netflix. Prohlížeč se
+  nesoudí.
+- Když rušivá aplikace drží popředí déle než 45 s, drak tiše (bez zvuku) řekne „Soustředění ještě N min – X počká.“
+  Nejvýš 3× za blok a ne častěji než po 10 minutách. Je to jediná bublina, která při soustředění projde.
+- Po konci bloku (uplynul, nebo jsi ho ukončil po aspoň 10 min) nabídne rychlé menu do 3 hodin položku
+  **Zapsat blok do Hubu (N min)…**. Otevře chat u draka s předvyplněnou větou („Zapiš do Hubu můj blok soustředění:
+  dnes 14:05–14:30, 25 min… Šlo o: “). Nic se neodešle samo: doplníš, o co šlo (práce, učení…), a odešleš. Jarvis
+  pak navrhne běžnou akci a zápis proběhne až po **Potvrdit** (pending action, audit, undo). Agent sám do Hubu
+  nic nezapisuje.
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).

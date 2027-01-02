@@ -11,7 +11,7 @@
   "file-size": {
     "backend/ai.py": 925,
     "backend/main.py": 2859,
-    "backend/models.py": 1039,
+    "backend/models.py": 1040,
     "backend/mutation_service.py": 1097,
     "backend/offsite_backup.py": 955,
     "backend/offsite_restic.py": 611,
@@ -19,14 +19,10 @@
     "backend/weekly_review_service.py": 616,
     "backend/weekly_snapshot.py": 636,
     "desktop/agent-core/src/agent.rs": 1023,
-    "desktop/agent-core/src/events.rs": 767,
-    "desktop/agent-core/src/roam.rs": 1306,
     "desktop/src-tauri/src/main.rs": 1429,
-    "desktop/src-tauri/src/system.rs": 708,
     "desktop/ui/mascot3d.js": 978,
     "frontend/app/goals/page.tsx": 778,
     "frontend/app/school/page.tsx": 1186,
-    "frontend/app/wot/page.tsx": 646,
     "frontend/components/dashboard/widgets.tsx": 687
   }
 }

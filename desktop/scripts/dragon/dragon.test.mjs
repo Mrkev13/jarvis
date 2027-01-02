@@ -890,7 +890,7 @@ test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v
   const caps = JSON.parse(await read("../../src-tauri/capabilities/default.json"));
   assert.ok(caps.windows.includes("chat"));
   const main = await read("../../src-tauri/src/main.rs");
-  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject"]) {
+  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject", "chat_draft"]) {
     assert.match(main, new RegExp(`chat_window::${cmd},`), cmd);
   }
   assert.match(await read("../../src-tauri/src/dragon_menu.rs"), /"dragon_chat" => Action::Chat/);
@@ -1090,6 +1090,138 @@ test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #2
   assert.match(body, /still\(\)/);
 });
 
+// ---------- MRK-246: vrstvené reakce – jedna hlavní póza, slučitelné jemné vrstvy ----------
+test("MRK-246: hlavní póza – priority a přechody výrazu", () => {
+  const T = behavior.moodTransition;
+  assert.equal(T({ was: null, next: "idle" }), "instant");
+  assert.equal(T({ was: "idle", next: "warning", instant: true }), "instant", "omezený pohyb: rovnou cílový postoj");
+  // upozornění při odpočinku: nejdřív zvedne hlavu (vstávání), pak teprve postoj výrazu
+  assert.equal(T({ was: "sleep", next: "warning" }), "exit");
+  // nový výraz během vstávání: vstávání se dohraje a skončí rovnou v novém postoji (žádné utnutí v půlce)
+  assert.equal(T({ was: "idle", next: "success", onceClip: "Sleep_Exit" }), "finish");
+  assert.equal(T({ was: "idle", next: "warning", onceClip: "Move_Land" }), "finish", "přistání se dohraje");
+  // výraz během ulehání: zvednout se z rozpracovaného ulehnutí
+  assert.equal(T({ was: "sleep", next: "idle", onceClip: "Sleep_Enter" }), "exit");
+  assert.equal(T({ was: "idle", next: "sleep" }), "enter");
+  assert.equal(T({ was: "idle", next: "sleep", onceClip: "Sleep_Exit" }), "enter", "znovu usnout i při vstávání");
+  assert.equal(T({ was: "idle", next: "thinking" }), "blend");
+  assert.equal(T({ was: "idle", next: "success", onceClip: "React_Click" }), "blend", "reakce na klik se prolne");
+  // starší model bez klipů ulehání a vstávání: prolnutí
+  assert.equal(T({ was: "sleep", next: "idle", hasExit: false }), "blend");
+  assert.equal(T({ was: "idle", next: "sleep", hasEnter: false }), "blend");
+});
+
+test("MRK-246: druh pózy podle priorit (přechod > pohyb > reakce > spánek > klid)", () => {
+  const K = behavior.poseKind;
+  assert.equal(K({ mood: "warning", clip: "Sleep_Exit" }), "transition");
+  assert.equal(K({ mood: "idle", clip: "Move_Land", roaming: true }), "transition");
+  assert.equal(K({ mood: "success", roaming: true }), "move");
+  assert.equal(K({ mood: "idle", clip: "React_Click" }), "reaction");
+  assert.equal(K({ mood: "error" }), "reaction");
+  assert.equal(K({ mood: "sleep" }), "sleep");
+  assert.equal(K({ mood: "thinking" }), "rest");
+  const p = behavior.POSE_PRIORITY;
+  assert.ok(p.transition > p.move && p.move > p.reaction && p.reaction > p.sleep && p.sleep > p.rest);
+});
+
+test("MRK-246: jemné vrstvy jen slučitelné s hlavní pózou", () => {
+  const L = behavior.poseLayers;
+  assert.deepEqual(L({ mood: "idle" }), { kind: "rest", look: 1, blink: true, gestures: true });
+  // přechod: hlava ani víčka nebojují s ulehnutím / vstáváním / přistáním
+  for (const clip of behavior.TRANSITION_CLIPS) {
+    const l = L({ mood: "warning", clip, roaming: clip.startsWith("Move") });
+    assert.equal(l.look, 0, clip);
+    assert.equal(l.blink, false, clip);
+    assert.equal(l.gestures, false, clip);
+  }
+  assert.deepEqual(L({ mood: "sleep" }), { kind: "sleep", look: 0, blink: false, gestures: false });
+  const r = L({ mood: "warning" });
+  assert.ok(r.look > 0 && r.look < 1 && r.blink && !r.gestures, "reakce: hlava sleduje jen zlehka, žádná gesta");
+  assert.equal(L({ mood: "idle", clip: "React_Click" }).look, 0, "reakce na klik sama řídí hlavu");
+  assert.ok(L({ mood: "idle", roaming: true }).look < r.look, "za letu / chůze se kurzor sleduje nejméně");
+  // klidová akce, která sama hýbe hlavou, stáhne sledování kurzoru podle své váhy; ocas hlavu nechá být
+  assert.ok(Math.abs(L({ mood: "idle", mixClip: "Idle_Look", mixK: 1 }).look - 0.15) < 1e-9);
+  assert.equal(L({ mood: "idle", mixClip: "Idle_Look", mixK: 0 }).look, 1);
+  assert.equal(L({ mood: "idle", mixClip: "Idle_TailWag", mixK: 1 }).look, 1);
+  assert.equal(L({ mood: "idle", mixClip: "Idle_TailWag", mixK: 1 }).gestures, false, "naklonění ne přes běžící akci");
+  // každý klip modelu, který řídí pohled, existuje (překlep by vrstvu potichu nevypnul)
+  const names = new Set([...IDLE_VARIANTS, ...Object.values(ONE_SHOTS), ...Object.values(MOVES)]);
+  for (const clip of behavior.GAZE_CLIPS) assert.ok(names.has(clip), `${clip} v modelu chybí`);
+});
+
+test("MRK-246: přerušená akce dobíhá plynule (žádné trhnutí)", () => {
+  const fade = 0.5;
+  let prev = behavior.releaseStep(0.8, 0, fade);
+  assert.deepEqual(prev, { k: 0.8, done: false }, "začíná z aktuální váhy, ne z 1 ani z 0");
+  for (let t = 0.05; t <= 0.6; t += 0.05) {
+    const s = behavior.releaseStep(0.8, t, fade);
+    assert.ok(s.k <= prev.k && prev.k - s.k <= 0.8 * (0.05 / fade) + 1e-9, `t=${t.toFixed(2)}: skok ${prev.k - s.k}`);
+    prev = s;
+  }
+  assert.equal(prev.done, true);
+  assert.deepEqual(behavior.releaseStep(0.5, 0, 0), { k: 0, done: true });
+});
+
+test("MRK-246: testovací sekvence – upozornění při spánku, klik při akci, úspěch při vstávání", () => {
+  // zjednodušený řadič jako v mascot3d.js: jen rozhodnutí (bez three.js); v každém kroku kontroluje vrstvy
+  const run = (steps) => {
+    let mood = "idle";
+    let once = null;
+    let roaming = false;
+    const seen = [];
+    for (const [kind, value] of steps) {
+      if (kind === "mood") {
+        const plan = behavior.moodTransition({ was: mood, next: value, onceClip: once });
+        if (plan === "enter") once = "Sleep_Enter";
+        else if (plan === "exit") once = "Sleep_Exit";
+        else if (plan === "blend" || plan === "instant") once = null;
+        mood = value;
+        seen.push(plan);
+      } else if (kind === "click") once = "React_Click";
+      else if (kind === "done") once = null;
+      else if (kind === "roam") roaming = value;
+      const l = behavior.poseLayers({ mood, clip: once, roaming });
+      if (l.kind === "transition") assert.ok(l.look === 0 && !l.blink, `${kind}:${value}: vrstva přes přechod`);
+      if (once === "React_Click") assert.equal(l.look, 0, "kurzor nepřebíjí reakci na klik");
+      if (mood === "sleep" && !once) assert.ok(l.look === 0 && !l.blink, "spánek bez sledování a mrkání");
+    }
+    return seen;
+  };
+  assert.deepEqual(run([["mood", "sleep"], ["done"], ["mood", "warning"], ["done"]]), ["enter", "exit"]);
+  assert.deepEqual(run([["mood", "sleep"], ["done"], ["mood", "idle"], ["mood", "success"], ["done"]]), ["enter", "exit", "finish"]);
+  assert.deepEqual(run([["click"], ["mood", "success"], ["done"], ["roam", true], ["mood", "warning"], ["roam", false]]), ["blend", "blend"]);
+});
+
+test("MRK-246: klidová akce (dragon-mix.js) – sama dohraje, přerušená dobíhá z aktuální váhy", async () => {
+  const { createIdleMix } = await import("../../ui/dragon-mix.js");
+  const fake = (name, duration = 2) => ({ w: 1, time: 0, stopped: false, getClip: () => ({ name, duration }),
+    reset() { this.time = 0; return this; }, setEffectiveWeight(w) { this.w = w; return this; },
+    getEffectiveWeight() { return this.w; }, play() { this.stopped = false; return this; }, stop() { this.stopped = true; } });
+  const ended = [];
+  const mix = createIdleMix(0.5, (a) => ended.push(a.getClip().name));
+  const base = fake("Idle");
+  const look = fake("Idle_Look");
+  mix.play(look, base, 1);
+  assert.equal(mix.playing, look);
+  look.time = 1;
+  assert.equal(mix.step(0, false), false);
+  assert.ok(look.w > 0.99 && base.w < 0.01, "uprostřed klipu plná váha");
+  mix.release(10);
+  assert.equal(mix.playing, null, "dobíhající akce už nehraje pro vrstvy");
+  assert.ok(mix.busy, "ale klidová akce se zatím nespustí");
+  mix.release(10.1); // druhé přerušení nic nemění
+  assert.equal(mix.step(10.25, false), false);
+  assert.ok(look.w > 0.4 && look.w < 0.6, `doběh půlí: ${look.w}`);
+  assert.equal(mix.step(10.6, false), false, "přerušená akce se nehlásí jako dohraná");
+  assert.ok(!mix.busy && look.stopped && base.w === 1);
+  assert.deepEqual(ended, ["Idle_Look"]);
+  const yawn = fake("Idle_Yawn", 1);
+  mix.play(yawn, base, 1);
+  yawn.time = 1;
+  assert.equal(mix.step(20, false), true, "sama dohraná akce → naplánovat další");
+  assert.ok(!mix.busy);
+});
+
 // MRK-242: profily akcí – editor v okně nastavení (ui/profiles-lib.js) a napojení
 const profilesLib = await import("../../ui/profiles-lib.js");
 
@@ -1284,4 +1416,12 @@ test("časovač u draka je zapojený v aplikaci (MRK-244)", () => {
   assert.ok(caps.windows.includes("timer"));
   const menu = readFileSync(new URL("../../src-tauri/src/dragon_menu.rs", import.meta.url), "utf8");
   assert.match(menu, /"dragon_timer" => Action::Timer/);
+});
+
+test("kouč soustředění: věta o bloku nepřepíše ani neztratí rozepsanou zprávu (Codex review #326)", () => {
+  const { withDraft } = chatUi;
+  const draft = "Zapiš do Hubu můj blok soustředění: dnes 14:05–14:30, 25 min. Šlo o: ";
+  assert.equal(withDraft("", draft), draft);
+  assert.equal(withDraft("  \n", draft), draft);
+  assert.equal(withDraft("Already typed unfinished question  ", draft), `Already typed unfinished question\n${draft}`);
 });
