@@ -71,6 +71,9 @@ pub struct AgentConfig {
     /// MRK-181: id událostí z Hubu, které drak už ukázal (každou jen jednou, i přes restart)
     #[serde(default)]
     pub seen_events: Vec<String>,
+    /// MRK-242: profily akcí (studium, práce, hraní, večer…) – kroky jen z povoleného výčtu
+    #[serde(default = "crate::profiles::defaults")]
+    pub profiles: Vec<crate::profiles::Profile>,
     /// MRK-191: historie draka (první spuštění, počty interakcí, místo odpočinku, animace, milníky).
     /// Poškozená data se načtou jako prázdná historie – zbytek nastavení zůstane.
     #[serde(default, deserialize_with = "crate::history::lenient")]
@@ -102,6 +105,14 @@ pub struct AgentConfig {
     /// MRK-214: sezónní doplňky (čepice, dýně, ohňostroj) – výchozí zapnuto
     #[serde(default = "crate::look::default_true")]
     pub mascot_season: bool,
+    /// MRK-243: doplněk na hlavě (`auto` = sezónní, `none`, předmět z inventáře) a vzhled bidýlka
+    #[serde(default = "crate::wardrobe::default_accessory")]
+    pub mascot_accessory: String,
+    #[serde(default = "crate::wardrobe::default_perch")]
+    pub mascot_perch: String,
+    /// MRK-243: odznaky, které už někdy přišly – odemykají předměty i po restartu
+    #[serde(default)]
+    pub mascot_unlocked: Vec<String>,
     /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
     #[serde(default)]
     pub mascot_anchored: bool,
@@ -156,6 +167,7 @@ impl Default for AgentConfig {
             autostart_decided: false,
             personality: None,
             seen_events: Vec::new(),
+            profiles: crate::profiles::defaults(),
             dragon_history: DragonHistory::default(),
             mascot_roam: true,
             mascot_windows: true,
@@ -167,6 +179,9 @@ impl Default for AgentConfig {
             mascot_sound_quiet: true,
             mascot_rewards: true,
             mascot_season: true,
+            mascot_accessory: crate::wardrobe::default_accessory(),
+            mascot_perch: crate::wardrobe::default_perch(),
+            mascot_unlocked: Vec::new(),
             mascot_anchored: false,
             mascot_click_through: false,
             shortcut_home: default_shortcut_home(),

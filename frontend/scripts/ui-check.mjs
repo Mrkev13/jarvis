@@ -1243,7 +1243,8 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     const help = page.getByTestId("shortcuts-dialog");
     check(`zkratky ${label}: ? otevře přehled`, await eventually(() => help.isVisible(), 3000));
     check(`zkratky ${label}: přehled má navigaci na Úkoly`, (await help.innerText()).includes("Přejít: Úkoly"));
-    check(`zkratky ${label}: fokus v přehledu`, await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))));
+    // fokus přesouvá useModal až po vykreslení – na pomalém runneru až chvíli po viditelnosti dialogu
+    check(`zkratky ${label}: fokus v přehledu`, await eventually(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))), 2000));
     await help.screenshot({ path: `${OUT}shortcuts-desktop.png` });
     await page.keyboard.press("Escape");
     check(`zkratky ${label}: Esc zavře`, await eventually(async () => (await help.count()) === 0, 2000));
@@ -5077,6 +5078,22 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   }
 }
 
+// Sekce po issue (ui-check-sections/*.mjs): nové kontroly patří do vlastního souboru, ne na konec tohohle – dva PR se
+// pak nesrazí. Soubor exportuje `default async function (ui)`, sekce běží v pořadí názvů (README ve složce).
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("./ui-check-sections/", import.meta.url);
+  const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+  const ui = { browser, BASE, OUT, MOCK, check, eventually, open, fixture };
+  for (const name of readdirSync(dir).filter((n) => n.endsWith(".mjs")).sort()) {
+    try {
+      await (await import(new URL(name, dir))).default(ui);
+    } catch (e) {
+      check(`sekce ${name}: doběhla bez výjimky`, false, String(e?.stack || e));
+    }
+  }
+}
+
 // MRK-64 – Finance: import výpisu (upload → náhled → potvrzení → výsledek, neplatné řádky se souhlasem, zrušení,
 // už importováno, neznámý formát). Syntetické soubory z paměti; v DOM nikdy nic z obsahu souboru (CANARY).
 {
@@ -5414,6 +5431,112 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   await fetch(`${MOCK}/menu-layout/reset`, { method: "POST" });
 }
 
+// MRK-272: výběr seznamu v URL – Škola (druh / předmět / řazení) a Úkoly (pohled): reload, návrat, neplatné hodnoty, mobil
+for (const width of [1366, 390]) {
+  const label = width > 800 ? "desktop" : "mobil";
+  await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+  const { ctx, page, errors } = await open("/school?kind=exam&subject=1&sort=latest", { width, height: 900 });
+  const filter = page.getByRole("group", { name: "Filtr termínů" });
+  const rows = (prefix) => page.locator(`[data-search-target^="${prefix}-"]`).count();
+  const values = async () => (await filter.locator("select").evaluateAll((els) => els.map((e) => e.value))).join("|");
+  check(`url filtr ${label}: odkaz nastaví výběr`, await eventually(async () => (await values()) === "exam|1|latest", 5000), await values());
+  check(`url filtr ${label}: jen zkoušky předmětu`, (await rows("assignment")) === 0 && (await rows("moodle")) === 0
+    && (await rows("exam")) === 1, `${await rows("exam")} zkoušek`);
+  await page.reload({ waitUntil: "networkidle" });
+  check(`url filtr ${label}: reload výběr zachová`, await eventually(async () => (await values()) === "exam|1|latest", 5000));
+  await filter.getByLabel("Druh").selectOption("assignment");
+  check(`url filtr ${label}: změna jde do URL`, await eventually(async () => new URL(page.url()).searchParams.get("kind") === "assignment", 3000), page.url());
+  await page.goto(BASE + "/reminders", { waitUntil: "networkidle" });
+  await page.goBack({ waitUntil: "networkidle" });
+  check(`url filtr ${label}: návrat zpět zachová výběr`, await eventually(async () => (await values()) === "assignment|1|latest", 5000), await values());
+  await filter.getByRole("button", { name: "Zrušit filtr" }).click();
+  check(`url filtr ${label}: zrušit filtr nechá řazení`, await eventually(async () => new URL(page.url()).search === "?sort=latest", 3000), page.url());
+  await page.goto(BASE + "/school?kind=<b>&subject=999&sort=x", { waitUntil: "networkidle" });
+  check(`url filtr ${label}: neplatné hodnoty = výchozí`, await eventually(async () => (await values()) === "all||soonest", 5000), await values());
+  check(`url filtr ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+  if (width < 800) {
+    await filter.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-filter-mobile.png` });
+  } else {
+    await filter.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}school-filter-desktop.png` });
+  }
+  check(`url filtr ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const views = [];
+  const payload = (view) => ({ date: "2026-10-11", view, counts: { today: 1, upcoming: 1, done: 1, archived: 0 },
+    tasks: view === "archived" ? [] : [{ id: { today: 1, upcoming: 2, done: 3 }[view], title: `Úkol ${view}`, status: view === "done" ? "done" : "open",
+      priority: "normal", priority_label: "Normální", due_on: null, due_label: null, overdue: false, note: null, estimate_minutes: null,
+      goal_id: null, goal_title: null, reminder: null, done_via_reminder: false, completed_at: null, archived: false, bucket: view, version: "v1" }] });
+  const stubTasks = async (p) => {
+    await p.route(/:8000\/tasks\/goals$/, (r) => r.fulfill({ json: { goals: [] } }));
+    await p.route(/:8000\/tasks\/2$/, (r) => r.fulfill({ json: { task: payload("upcoming").tasks[0] } }));
+    await p.route(/:8000\/tasks\?view=/, (r) => { const v = new URL(r.request().url()).searchParams.get("view"); views.push(v); return r.fulfill({ json: payload(v) }); });
+  };
+  const { ctx, page, errors } = await open("/tasks?view=done", { width: 390, height: 844, setup: stubTasks });
+  const tab = (name) => page.getByRole("tab", { name: new RegExp(`^${name}`) });
+  check("url úkoly: ?view=done otevře Hotovo", await eventually(async () => (await tab("Hotovo").getAttribute("aria-selected")) === "true", 5000));
+  await tab("Nadcházející").click();
+  check("url úkoly: přepnutí jde do URL", await eventually(async () => new URL(page.url()).searchParams.get("view") === "upcoming", 3000), page.url());
+  await page.reload({ waitUntil: "networkidle" });
+  check("url úkoly: reload pohled zachová", await eventually(async () => (await tab("Nadcházející").getAttribute("aria-selected")) === "true", 5000));
+  await tab("Dnes").click();
+  check("url úkoly: výchozí pohled = čistá URL", await eventually(async () => new URL(page.url()).search === "", 3000), page.url());
+  await page.goto(BASE + "/tasks?view=__proto__", { waitUntil: "networkidle" });
+  check("url úkoly: neplatný pohled = Dnes", await eventually(async () => (await tab("Dnes").getAttribute("aria-selected")) === "true", 5000));
+  await page.goto(BASE + "/tasks?task=2", { waitUntil: "networkidle" });
+  check("url úkoly: cílový odkaz přepne na pohled úkolu", await eventually(async () => new URL(page.url()).searchParams.get("view") === "upcoming"
+    && new URL(page.url()).searchParams.get("task") === "2", 5000), page.url());
+  check("url úkoly: dotazy jen na povolené pohledy", views.every((v) => ["today", "upcoming", "done", "archived"].includes(v)), views.join(","));
+  check("url úkoly: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+
+// MRK-267: tisknutelný týdenní plán – bez rámu aplikace, jen GET, bez financí a poznámek, A4, prázdný týden
+{
+  const methods = [];
+  const { ctx, page, errors } = await open("/today/print?week=2026-10-05", {
+    width: 1366, height: 900, setup: (p) => p.on("request", (r) => { if (r.url().startsWith("http://127.0.0.1:8000/")) methods.push(r.method()); }),
+  });
+  const sheet = page.locator("[data-print-sheet]");
+  await page.getByTestId("print-footer").waitFor({ timeout: 5000 });
+  check("tisk týdne: bez navigace a Jarvise", (await page.locator("aside, [data-jarvis-lane]").count()) === 0);
+  check("tisk týdne: rozsah týdne česky", (await page.getByTestId("print-range").innerText()) === "5. 10. – 11. 10. 2026");
+  check("tisk týdne: 7 dní", (await sheet.locator("[data-print-day]").count()) === 7);
+  const text = await sheet.innerText();
+  check("tisk týdne: práce bez sazby, výdělku a popisu", text.includes("Klient XYZ") && !/Workshop|2437|375|Kč/.test(text), text.slice(0, 300));
+  check("tisk týdne: nedostupný zdroj označen", (await page.getByTestId("print-footer").innerText()).includes("Nedostupné"));
+  check("tisk týdne: jen čtení (GET)", methods.length > 0 && methods.every((m) => m === "GET" || m === "OPTIONS"), methods.join(","));
+  await page.emulateMedia({ media: "print" });
+  check("tisk týdne: lišta se netiskne", !(await page.locator("[data-print-toolbar]").isVisible()));
+  check("tisk týdne: bílé pozadí v tisku", (await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(255, 255, 255)");
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: false });
+  const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
+  check("tisk týdne: vejde se na 1 list A4", pages === 1, String(pages));
+  await page.emulateMedia({ media: "screen" });
+  await page.screenshot({ path: `${OUT}today-print-desktop.png`, fullPage: true });
+  check("tisk týdne: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page, errors } = await open("/today/print?week=2031-01-06", { width: 390, height: 844 });
+  await page.getByTestId("print-footer").waitFor({ timeout: 5000 });
+  check("tisk týdne mobil: prázdný týden", await page.getByTestId("print-empty").isVisible());
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check("tisk týdne mobil: bez vodorovného přetečení", overflow <= 1, String(overflow));
+  await page.screenshot({ path: `${OUT}today-print-mobile.png`, fullPage: true });
+  check("tisk týdne mobil: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open("/today", { width: 1366, height: 900 });
+  check("Dnes: odkaz na tisk týdne", (await page.getByRole("link", { name: "Tisk týdne" }).getAttribute("href")) === "/today/print");
+  await ctx.close();
+}
+
 // MRK-264: Kalendář – mapa vytíženosti 14 dní (desktop + mobil): dlaždice, detail dne, termíny s odkazy, odhad zvlášť
 // Mock API Kalendář nemá → /calendar a jeho read endpointy se tu podstrčí jen pro tuto sekci.
 async function stubCalendar(page) {
@@ -5445,6 +5568,23 @@ for (const width of [1366, 390]) {
   check(`vytíženost ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
   await map.screenshot({ path: `${OUT}calendar-load-map-${width}.png` });
   check(`vytíženost ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
+// Týdenní statistiky na /review: hodiny práce / studia / her, návyky, termíny; trend se znaménkem a slovem.
+for (const width of [1366, 390]) {
+  const { ctx, page, errors } = await open("/review", { width, height: 900 });
+  const card = page.locator("[data-weekly-stats]");
+  await card.waitFor({ timeout: 10000 });
+  const keys = await card.locator("[data-weekly-stat]").evaluateAll((els) => els.map((e) => e.getAttribute("data-weekly-stat")));
+  check(`statistiky ${width}: pět metrik v pořadí`, JSON.stringify(keys) === JSON.stringify(["work_hours", "study_hours", "game_hours", "habits_done", "deadlines_met"]), JSON.stringify(keys));
+  const habits = await card.locator('[data-weekly-stat="habits_done"]').innerText();
+  check(`statistiky ${width}: trend nese znaménko i slovo`, habits.includes("+3 · lepší") && habits.includes("minule 6") && habits.includes("vynecháno 2"), habits);
+  check(`statistiky ${width}: bez peněz`, !(await card.innerText()).includes("Kč"));
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(`statistiky ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
+  await card.screenshot({ path: `${OUT}review-stats-${width}.png` });
+  check(`statistiky ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
 

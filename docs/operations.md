@@ -354,19 +354,36 @@ are green**.
 
 The gate (`.github/workflows/review-gate.yml`) is green only when the newest review **on the PR's current head
 commit**, posted by the repository owner's account and not dismissed, contains the line `Codex-Verdict: MERGE`.
-`BLOCK` makes it red, no verdict keeps it pending, and every new push needs a new review. Each pass sets `pending`
-first and any API error ends in `error` (fail closed). The gate **never merges** and never enables GitHub
-auto-merge; a leftover auto-merge is switched off, and if that fails the status ends in `error`, never `success`.
+`BLOCK` makes it red, no verdict keeps it pending, and every new push needs a new review - with one exception:
+
+- **A clean merge of the base branch keeps the verdict.** When the head has no verdict of its own, the newest verdict
+  of the PR is `MERGE` on an older commit, that commit is an ancestor of the head, and the PR's own changes against
+  the base (`base...commit` via the compare API: file, status and hunk bodies, line numbers ignored - like
+  `git patch-id`) are identical on both commits, the verdict is carried to the head. The status says so
+  ("carried from abc1234: same PR changes after merging main"). A conflict resolved by hand, a new commit, a newer
+  `BLOCK`, a file without a patch (binary, too large) whose blob SHA differs or is missing, or 300+ changed files = no carry, a new review is needed.
+
+Each pass sets `pending` first and any API error ends in `error` (fail closed). The gate **never merges** and never
+enables GitHub auto-merge.
+
+**Auto-merge (optional).** Standa may turn on GitHub auto-merge (merge method *merge*) on a PR - himself, or by
+asking an agent to do it (button *Enable auto-merge* on the PR, or the GraphQL `enablePullRequestAutoMerge`). GitHub then merges it
+by itself once every required check and this status are green. The gate switches auto-merge **off** on every critical
+PR (`manual-merge`, see below) and on every PR that does not target the default branch (release PRs); if that fails
+the status ends in `error`, never `success`. The repository setting *Allow auto-merge* must be on.
 
 **The gate is trusted code.** It runs only the copy on `main` and never checks out or runs PR code:
-- `pull_request_target` (every push / label change) runs the base branch's file;
-- `schedule` every 10 minutes re-evaluates **all open PRs** - a review written, edited or dismissed is not an event
-  the trusted copy sees, so the status follows it within 10 minutes;
+- `workflow_run` after the workflow **Review signal** (`review-signal.yml`): that one runs on every push, label
+  change and review of a PR (`pull_request`, `pull_request_review`) from the PR's own copy, with **no permissions**
+  and only an `echo`. Its completion starts the gate from `main`, which takes just the head commit from the run and
+  finds the open PRs with that head through the API. GitHub blocks `pull_request_target` on public repositories by
+  default (the runs ended in `startup_failure`), which is why the gate does not use it;
+- `schedule` every 10 minutes re-evaluates **all open PRs** as a safety net (GitHub runs it less often under load);
 - `workflow_dispatch` (*Actions → Review gate → Run workflow*, branch `main`, PR number) for an immediate re-check;
   a dispatch from any other ref fails.
 
-Because `pull_request_target` checks land on the base commit, the result is a **commit status** on the PR head with
-the context `Review gate (Codex verdict)` - that is the required check.
+The result is a **commit status** on the PR head with the context `Review gate (Codex verdict)` - that is the
+required check. `Review signal` is not a required check.
 
 **Critical changes** get the label `manual-merge` (look at them extra carefully before merging):
 

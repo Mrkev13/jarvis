@@ -17,6 +17,7 @@ const CORE_BEFORE: NavPage[] = [
   { href: "/", label: "Řídicí centrum", area: null, keywords: ["dashboard", "home", "domů", "přehled", "command center"] },
   { href: "/today", label: "Dnes", area: null, keywords: ["today", "dnešek", "dnešní den", "co dnes", "časová osa"], menu: false },
   { href: "/review", label: "Týdenní přehled", area: "review", keywords: ["weekly review", "týden", "review", "shrnutí"], menu: false },
+  { href: "/archive", label: "Měsíční archiv", area: null, keywords: ["měsíc", "archiv", "co se stalo", "měsíční shrnutí", "export", "tisk", "markdown"], menu: false },
   { href: "/planner", label: "Plánovač", area: null, keywords: ["planner", "plán", "priority", "denní plán"], group: "more" },
   { href: "/reminders", label: "Připomínky", area: "reminders", keywords: ["reminders", "připomínka", "upozornění", "budík"] },
 ];

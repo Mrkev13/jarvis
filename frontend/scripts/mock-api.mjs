@@ -9,6 +9,12 @@ import { stubPng } from "./stub-png.mjs";
 import { MODULES } from "../lib/modules.ts";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+// Routy po issue (mock-api-routes/*.mjs): nové mock cesty patří do vlastního souboru, ne sem – dva PR se pak nesrazí.
+// Soubor exportuje `default function ({ url, req, body, respond, fixture, ACTION_DELAY_MS })` a vrátí true, když
+// požadavek obsloužil; zkouší se v pořadí názvů před vestavěnými cestami (README ve složce).
+const ROUTES_DIR = new URL("./mock-api-routes/", import.meta.url);
+const SECTION_ROUTES = await Promise.all((await import("node:fs")).readdirSync(ROUTES_DIR).filter((n) => n.endsWith(".mjs")).sort()
+  .map(async (n) => (await import(new URL(n, ROUTES_DIR))).default));
 const PORT = Number(process.env.MOCK_API_PORT || 8000);
 const DELAY_MS = Number(process.env.MOCK_API_DELAY_MS || 0); // simulace pomalé sítě pro skeletony
 const ACTION_DELAY_MS = 700; // akce trvají chvíli, aby byl vidět busy stav
@@ -168,6 +174,14 @@ const GET_ROUTES = {
   "/briefing/today": () => fixture("briefing"),
   "/weekly-review": () => fixture("weekly-review"),
   "/weekly-review/history": () => fixture("weekly-history"),
+  // Týdenní statistiky – tvar weekly_stats.payload (Metric.as_dict), syntetická čísla
+  "/weekly-review/stats": () => ({ week_start: "2026-10-05", partial: true, stats: [
+    { key: "work_hours", label: "Odpracováno", unit: "h", cur: 6, prev: 2, cur_text: "6 h", prev_text: "2 h", delta_text: "+4 h (+200 %)", trend: "up", note: "", url: "/work" },
+    { key: "study_hours", label: "Studium (příprava na zkoušky, testy)", unit: "h", cur: 2.5, prev: 4, cur_text: "2,5 h", prev_text: "4 h", delta_text: "−1,5 h (−38 %)", trend: "worse", note: "", url: "/school" },
+    { key: "game_hours", label: "Hry na PC", unit: "h", cur: 3, prev: 1, cur_text: "3 h", prev_text: "1 h", delta_text: "+2 h (+200 %)", trend: "up", note: "", url: "/devices" },
+    { key: "habits_done", label: "Splněné návyky", unit: "", cur: 9, prev: 6, cur_text: "9", prev_text: "6", delta_text: "+3", trend: "better", note: "vynecháno 2", url: "/habits" },
+    { key: "deadlines_met", label: "Termíny splněné včas", unit: "", cur: 3, prev: 3, cur_text: "3", prev_text: "3", delta_text: "±0", trend: "same", note: "po termínu 1", url: "/school" },
+  ] }),
   "/notifications/summary": () => fixture("notifications-summary"),
   "/notifications": () => fixture("notifications").filter((n) => !watchState.snoozed.some((s) => s.id === n.id)),
   "/push/config": () => fixture("push-config"),
@@ -1118,6 +1132,7 @@ createServer(async (req, res) => {
   if (req.method === "OPTIONS") return send(res, req, 204);
   const respond = (status, body, delay = DELAY_MS, headers) => setTimeout(() => send(res, req, status, body, headers), delay);
   const body = req.method === "GET" ? null : await readBody(req);
+  for (const route of SECTION_ROUTES) if (await route({ url, req, body, respond, fixture, ACTION_DELAY_MS })) return;
   if (url.pathname === "/auth/session/validate") {
     return respond(200, { valid: sessionOf(req) !== "expired", auth_disabled: false });
   }

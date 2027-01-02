@@ -9,6 +9,7 @@ import { pragueHour } from "@/lib/boot";
 import { readHudPrefs } from "@/lib/hud";
 import { VOICE_SPOKEN_KEY, greetThenGo, sayGreeting } from "@/lib/hudVoice";
 import { loginErrorMessage } from "@/lib/loginError";
+import { clearOffline } from "@/lib/offline";
 import { safeNextPath } from "@/lib/safeNext";
 import { cx } from "@/lib/ui";
 
@@ -66,6 +67,7 @@ function LoginInner() {
           const b = await r.json();
           if (b.auth_disabled) setAuthDisabled(true);
           else if (b.valid) goTo(next);
+          else clearOffline(); // odhlášeno / přihlášení vypršelo → offline snímky a fronta ze zařízení pryč
         }
       } catch {
         // backend nedostupný – formulář zůstane, chyba se ukáže až při pokusu o přihlášení
