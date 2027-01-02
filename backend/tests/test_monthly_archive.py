@@ -75,8 +75,16 @@ def _seed(db):
           summary="Cíl 'Našetřit' splněn", entity_type="Goal", payload={"goal_id": 2})
     # návyky a úkoly
     for day in (3, 4, 5):
-        _fact(db, "habits.entry.done", "entry", day, datetime(2027, 1, day, 18), payload={"habit_id": 1})
-    _fact(db, "habits.entry.skipped", "entry", 9, datetime(2027, 1, 9, 18), payload={"habit_id": 1})
+        _fact(db, "habits.entry.done", "entry", day, datetime(2027, 1, day, 18),
+              payload={"habit_id": 1, "date": f"2027-01-{day:02d}"})
+    _fact(db, "habits.entry.skipped", "entry", 9, datetime(2027, 1, 9, 18), payload={"habit_id": 1, "date": "2027-01-09"})
+    # review #323: přepnutí téhož dne done → skipped → done = jeden splněný den
+    for state, hour in (("done", 8), ("skipped", 9), ("done", 10)):
+        _fact(db, f"habits.entry.{state}", "entry", 10, datetime(2027, 1, 10, hour),
+              payload={"habit_id": 1, "date": "2027-01-10"})
+    # zpětný zápis lednového dne až v únoru patří do ledna; prosincový den zapsaný v lednu ne
+    _fact(db, "habits.entry.done", "entry", 31, datetime(2027, 2, 2, 8), payload={"habit_id": 1, "date": "2027-01-31"})
+    _fact(db, "habits.entry.skipped", "entry", 30, datetime(2027, 1, 2, 8), payload={"habit_id": 1, "date": "2026-12-30"})
     _fact(db, "tasks.task.completed", "task", 3, datetime(2027, 1, 10, 12), area="tasks",
           summary="Dokončen úkol: Zavolat pojišťovně", entity_type="personal_task", payload={"task_id": 3})
     # práce
@@ -132,8 +140,9 @@ class ArchiveTestCase(unittest.TestCase):
         goals = self._section(a, "goals")
         self.assertEqual(goals["numbers"][0]["value"], "1", "finanční cíl se nepočítá")
         self.assertNotIn("Našetřit", " ".join(goals["items"]))
-        self.assertEqual(self._section(a, "habits")["numbers"], [{"label": "Splněno", "value": "3"},
-                                                                 {"label": "Vynecháno", "value": "1"}])
+        self.assertEqual(self._section(a, "habits")["numbers"], [{"label": "Splněno", "value": "5"},
+                                                                 {"label": "Přeskočeno", "value": "1"}],
+                         "3., 4., 5., 10. (jednou) a zpětně 31.; přeskočeno jen 9.")
         self.assertEqual(self._section(a, "tasks")["items"], ["10. 1. Dokončen úkol: Zavolat pojišťovně"])
         activity = self._section(a, "activity")
         self.assertFalse([i for i in activity["items"] if "Finance" in i or "finance" in i])

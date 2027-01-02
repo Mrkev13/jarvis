@@ -14,7 +14,7 @@ pravdy. Nepotřebuje migraci a jde vygenerovat zpětně za kterýkoli měsíc.
 | Škola | fakty `school.assignment.completed` / `.reopened` (čistý stav na konci měsíce), `school.exam.closed` (složeno / nesloženo); názvy z Aktivity |
 | Práce | `work_sessions`: hodiny, dny s prací, hodiny podle projektu |
 | Cíle | fakt `goals.goal.completed` – bez finančních cílů (MRK-60) |
-| Návyky | fakty `habits.entry.done` / `.skipped` |
+| Návyky | fakty `habits.entry.done` / `.skipped`: konečný stav každého záznamu (návyk + den) podle `payload.date` – přepnutí tam a zpět se nepočítá vícekrát, zpětně doplněný den patří do svého měsíce |
 | Úkoly | fakty `tasks.task.completed` / `.reopened` |
 | Aktivita celkem | smysluplné záznamy Aktivity (`briefing_snapshot.meaningful_activity`) podle oblastí, bez Finance |
 | Finance | **jen čísla**: příjmy, výdaje a bilance v CZK (stejný výpočet jako Řídicí centrum) |

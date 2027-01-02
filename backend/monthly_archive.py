@@ -111,6 +111,27 @@ def net_ids(events: list[DomainEvent], done_type: str, undo_type: str) -> list[s
     return [k for k, v in last.items() if v == done_type]
 
 
+HABIT_EVENTS = ("habits.entry.done", "habits.entry.skipped")
+
+
+def _habit_events(db: Session, lo: datetime) -> list[DomainEvent]:
+    # zápis dne z měsíce může přijít i později (zpětné doplnění) → bez horní meze, den rozhodne payload.date
+    return (db.query(DomainEvent).filter(DomainEvent.event_type.in_(HABIT_EVENTS),
+                                         DomainEvent.occurred_at >= lo.replace(tzinfo=timezone.utc))
+            .order_by(DomainEvent.id).all())
+
+
+def habit_day_states(events: list[DomainEvent], first: date) -> Counter:
+    """Konečný stav každého záznamu návyku (jeden záznam = návyk + den) za dny měsíce – přepnutí tam a zpět
+    se nepočítá vícekrát, den se bere z `payload.date`, ne z času zápisu."""
+    last: dict[str, tuple[str, str]] = {}
+    for e in events:
+        if e.event_type in HABIT_EVENTS and e.aggregate_id:
+            last[e.aggregate_id] = (e.event_type.rsplit(".", 1)[-1], str((e.payload or {}).get("date") or ""))
+    start, end = first.isoformat(), next_month(first).isoformat()
+    return Counter(state for state, day in last.values() if start <= day < end)
+
+
 def _complete_items(logs: list[ActivityLog], area: str, still_done: tuple[str, set[int]] | None = None) -> list[str]:
     """Názvy splněných položek z Aktivity (projekce faktu). `still_done` = (typ záznamu, ids splněné na konci
     měsíce): záznam toho typu, který byl mezitím znovu otevřen, se vynechá."""
@@ -192,10 +213,9 @@ def build_archive(db: Session, first: date, *, access: ModuleAccess, now: dateti
         sections.append(s)
 
     if on("habits"):
-        states = Counter(e.event_type.rsplit(".", 1)[-1] for e in events
-                         if e.event_type in ("habits.entry.done", "habits.entry.skipped"))
+        states = habit_day_states(_habit_events(db, lo), first)
         sections.append(Section("habits", "Návyky", [("Splněno", str(states["done"])),
-                                                     ("Vynecháno", str(states["skipped"]))]))
+                                                     ("Přeskočeno", str(states["skipped"]))]))
 
     if on("tasks"):
         done = net_ids(events, "tasks.task.completed", "tasks.task.reopened")
