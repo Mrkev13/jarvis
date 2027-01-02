@@ -33,3 +33,10 @@
     font-family: Arial, Helvetica, sans-serif;
   }
 }
+
+/* MRK-267: tisk týdenního plánu – A4, bílý list bez pozadí aplikace (jen stránky s [data-print-sheet]) */
+@media print {
+  @page { size: A4; margin: 12mm; }
+  body:has([data-print-sheet]) { background: #fff !important; color: #000 !important; }
+  body:has([data-print-sheet]) .hud-grid::before, body:has([data-print-sheet]) .hud-grid::after { display: none !important; }
+}
