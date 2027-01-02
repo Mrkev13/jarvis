@@ -71,6 +71,9 @@ pub struct AgentConfig {
     /// MRK-181: id událostí z Hubu, které drak už ukázal (každou jen jednou, i přes restart)
     #[serde(default)]
     pub seen_events: Vec<String>,
+    /// MRK-242: profily akcí (studium, práce, hraní, večer…) – kroky jen z povoleného výčtu
+    #[serde(default = "crate::profiles::defaults")]
+    pub profiles: Vec<crate::profiles::Profile>,
     /// MRK-191: historie draka (první spuštění, počty interakcí, místo odpočinku, animace, milníky).
     /// Poškozená data se načtou jako prázdná historie – zbytek nastavení zůstane.
     #[serde(default, deserialize_with = "crate::history::lenient")]
@@ -167,6 +170,7 @@ impl Default for AgentConfig {
             autostart_decided: false,
             personality: None,
             seen_events: Vec::new(),
+            profiles: crate::profiles::defaults(),
             dragon_history: DragonHistory::default(),
             mascot_roam: true,
             mascot_windows: true,
