@@ -1345,12 +1345,13 @@ async function qaType(page, text) {
   await qaType(page, "");
   await dialog.getByRole("button", { name: "6,5 h Workshop za 375 Kč/h" }).click();
   await page.waitForTimeout(450);
-  check("quick add: práce – sazba a výdělek", (await preview.getAttribute("data-kind")) === "work" && /2\s437,50\sKč/.test(await preview.innerText()) && (await dialog.getByLabel(/^Sazba/).inputValue()) === "375");
+  // rozbor běží po debounce – na pomalém runneru náhled přijde až po pevné pauze v qaType, proto eventually
+  check("quick add: práce – sazba a výdělek", await eventually(async () => (await preview.getAttribute("data-kind")) === "work" && /2\s437,50\sKč/.test(await preview.innerText()) && (await dialog.getByLabel(/^Sazba/).inputValue()) === "375", 3000));
   await page.screenshot({ path: `${OUT}quick-add-work.png` });
 
   // připomínka: relativní den
   await qaType(page, "zítra fyzio v 17:00");
-  check("quick add: připomínka zítra v 17:00", (await preview.getAttribute("data-kind")) === "reminder" && (await dialog.getByLabel(/^Kdy/).inputValue()) === "2026-10-12T17:00" && (await preview.getByText("zítra v 17:00").count()) === 1);
+  check("quick add: připomínka zítra v 17:00", await eventually(async () => (await preview.getAttribute("data-kind")) === "reminder" && (await dialog.getByLabel(/^Kdy/).inputValue()) === "2026-10-12T17:00" && (await preview.getByText("zítra v 17:00").count()) === 1, 3000));
   await page.screenshot({ path: `${OUT}quick-add-reminder.png` });
 
   // MRK-11: „od 14 hodin" = čas začátku → připomínka, ne 14 hodin práce; „práce 4 h" zůstává délkou
