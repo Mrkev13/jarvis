@@ -10,6 +10,7 @@ mod chat_window;
 mod dragon_menu;
 mod look_cmd;
 mod perf_monitor;
+mod profiles_cmd;
 mod roaming;
 mod system;
 mod timer_window;
@@ -1031,15 +1032,6 @@ fn set_dragon(
     res
 }
 
-/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
-#[tauri::command]
-fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
-    let w = app
-        .get_webview_window(MASCOT)
-        .ok_or_else(|| "postavička není".to_string())?;
-    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
-}
-
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
 #[tauri::command]
 fn dragon_home(app: AppHandle, shared: State<'_, Arc<Shared>>) {
@@ -1263,7 +1255,8 @@ fn main() {
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu,
+            dragon_menu::dragon_menu,
+            profiles_cmd::profile_command,
             perf_monitor::mascot_perf,
             perf_monitor::perf_report,
             perf_monitor::perf_reset
