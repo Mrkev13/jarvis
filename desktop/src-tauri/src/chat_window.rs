@@ -24,7 +24,7 @@ fn now_unix() -> u64 {
 }
 
 /// Spojení s Hubem jako hlavní smyčka agenta (adresa z nastavení, token ze Správce pověření).
-fn hub(shared: &Shared) -> Result<HttpHub, ChatError> {
+pub(crate) fn hub(shared: &Shared) -> Result<HttpHub, ChatError> {
     let url = lock(&shared.config).hub_url.clone();
     match load_token() {
         Some(token) if !url.is_empty() => Ok(HttpHub::new(&url, &token)),
@@ -148,6 +148,12 @@ pub async fn chat_send(
         st.chat_replied_at = Some(now_unix());
     }
     reply
+}
+
+/// Kouč soustředění: předvyplněná věta o bloku (jednou). Okno ji jen vloží do políčka – odešle uživatel.
+#[tauri::command]
+pub fn chat_draft() -> Option<String> {
+    crate::focus_coach::take_chat_draft()
 }
 
 /// Potvrzení návrhu změny – zapíše až Hub (stale check, audit).

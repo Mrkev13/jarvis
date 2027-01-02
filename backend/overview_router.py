@@ -265,3 +265,9 @@ def topic_get(q: str = ""):
         return topic_service.topic(db, q)
     finally:
         db.close()
+
+
+# Měsíční archiv „co se stalo" (Markdown + tisk) – vlastní soubor, připojený sem, aby main.py nerostl (P16)
+from monthly_archive_router import router as monthly_archive_router  # noqa: E402
+
+router.include_router(monthly_archive_router)

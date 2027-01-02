@@ -24,7 +24,10 @@ import {
 import { useOpenQuickAdd } from "@/components/quick-add/QuickAddProvider";
 import { useApiResource } from "@/hooks/useApiResource";
 import { useModuleAccess } from "@/hooks/useModules";
+import { useOfflineSnapshot, useOutbox } from "@/hooks/useOffline";
+import { OfflineBanner } from "@/components/OfflineBanner";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
+import { actionOp, captureOp, isNetworkError } from "@/lib/offline";
 import { staggerStyle } from "@/lib/motion";
 import {
   captureBody,
@@ -61,6 +64,10 @@ function InboxInner() {
   const target = targetItemId(useSearchParams().get("item"));
   const [view, setView] = useState<InboxView>("new");
   const res = useApiResource<InboxPayload>(`/inbox?view=${view}`);
+  // offline (lib/offline.ts): snímek posledních dat + fronta zachycení a vyřízení/archivace bez duplicit
+  const offline = useOfflineSnapshot(`inbox:${view}`, res, (d) => d.view === view);
+  const outbox = useOutbox(res.reload);
+  const [queuedNotice, setQueuedNotice] = useState<string | null>(null);
   const { access } = useModuleAccess();
   const openQuickAdd = useOpenQuickAdd();
   const [text, setText] = useState("");
@@ -101,7 +108,14 @@ function InboxInner() {
       if (view !== "new") setView("new");
       else await res.reload();
     } catch (err) {
-      setActionError(errorMessage(err, "Uložení se nepovedlo."));
+      if (isNetworkError(err) && outbox.enqueue(captureOp(body))) {
+        // bez spojení: do fronty se stejným client_key → po připojení vznikne právě jedna položka
+        setText("");
+        keyRef.current = null;
+        setQueuedNotice("Bez spojení – uloženo do fronty, do Inboxu se odešle po připojení.");
+      } else {
+        setActionError(errorMessage(err, "Uložení se nepovedlo."));
+      }
     } finally {
       setSaving(false);
     }
@@ -113,7 +127,11 @@ function InboxInner() {
     try {
       await apiJson(`/inbox/${item.id}/${action}`, jsonBody("POST", { expected_updated_at: item.version }));
     } catch (err) {
-      setActionError(errorMessage(err, "Akce se nepovedla."));
+      if (isNetworkError(err) && outbox.enqueue(actionOp(item, action))) {
+        setQueuedNotice("Bez spojení – akce čeká ve frontě a provede se po připojení (jen pokud se položka mezitím nezměnila).");
+      } else {
+        setActionError(errorMessage(err, "Akce se nepovedla."));
+      }
     } finally {
       setBusyId(null);
       await res.reload();
@@ -136,7 +154,7 @@ function InboxInner() {
       await apiJson(`/inbox/${converting.item.id}/convert`, jsonBody("POST", body));
       setConverting(null);
     } catch (err) {
-      setActionError(errorMessage(err, "Převod se nepovedl."));
+      setActionError(isNetworkError(err) ? "Převod jde jen se spojením – zkus to po připojení." : errorMessage(err, "Převod se nepovedl."));
     } finally {
       setBusyId(null);
       await res.reload();
@@ -251,7 +269,8 @@ function InboxInner() {
     );
   }
 
-  const data = res.data;
+  const data = offline.data;
+  const queued = outbox.pending;
   const tabs = VIEW_OPTIONS.map((v) => ({ value: v.value, label: v.label, count: data?.counts[v.value] }));
 
   return (
@@ -262,7 +281,15 @@ function InboxInner() {
         subtitle="Odkladiště pro nápady, text a odkazy. Ulož hned, zatřiď později – na úkol, připomínku nebo jinam."
       />
 
+      {offline.offline || queued.length ? <OfflineBanner savedAt={offline.savedAt} pending={queued.length} what="Inbox" /> : null}
+      {queuedNotice || outbox.notice ? (
+        <p role="status" className="mb-4 text-sm text-ink-2" data-offline-notice="">
+          {outbox.notice ?? queuedNotice}{" "}
+          <button type="button" className="text-accent-strong hover:underline" onClick={() => { setQueuedNotice(null); outbox.dismissNotice(); }}>Zavřít</button>
+        </p>
+      ) : null}
       {actionError ? <ErrorState message={actionError} /> : null}
+      {res.error && data && !offline.offline ? <ErrorState message={`Obnovení selhalo: ${res.error}`} /> : null}
 
       <div className="max-w-4xl space-y-6">
         <Card as="section" aria-labelledby="inbox-form">
@@ -287,12 +314,20 @@ function InboxInner() {
             </Button>
           </form>
         </Card>
+        {queued.length ? (
+          <Card as="section" aria-labelledby="inbox-queue" data-offline-queue="">
+            <CardHeader as="h2" title={<span id="inbox-queue">Čeká na odeslání</span>} description="Uloženo v tomto zařízení, odešle se samo po připojení." />
+            <ul className="space-y-1 text-sm text-ink-2">
+              {queued.map((op) => <li key={op.id} className="break-words">{op.kind === "inbox_capture" ? `Nová položka: ${op.label}` : op.label}</li>)}
+            </ul>
+          </Card>
+        ) : null}
         <div className="min-w-0 space-y-4">
           <Tabs id="inbox-view" label="Pohled na Inbox" items={tabs} value={view} onChange={(v) => { setView(v); setConverting(null); }} className="max-w-full flex-wrap" />
           <div role="tabpanel" id="inbox-view-panel" aria-labelledby={`inbox-view-${view}`}>
             {res.loading && !data ? (
               <LoadingState lines={4} label="Načítám Inbox…" />
-            ) : res.status === "error" || !data ? (
+            ) : !data ? (
               <ErrorState message={res.error} onRetry={() => void res.reload()} />
             ) : data.items.length ? (
               <EntityList label={`Inbox – ${VIEW_OPTIONS.find((v) => v.value === view)?.label}`}>{data.items.map(renderItem)}</EntityList>
