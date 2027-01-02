@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import types
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +23,7 @@ import tools  # noqa: E402
 from database import Base  # noqa: E402
 from llm_budget import estimate_prompt_tokens  # noqa: E402
 from models import JarvisSetting  # noqa: E402
+from time_utils import now_local  # noqa: E402
 
 PROFESSIONAL = next(p["values"] for p in jp.PRESETS if p["id"] == "professional")
 PLAYFUL = next(p["values"] for p in jp.PRESETS if p["id"] == "playful")
@@ -101,7 +103,11 @@ def _reply(content):
     return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason="stop")], usage=None)
 
 
-def run_chat(Session):
+# Pevné hodiny: systémový prompt nese „Current local time: HH:MM" – dva běhy přes přelom minuty by se lišily.
+FIXED_NOW_UTC = datetime(2027, 1, 15, 9, 30)
+
+
+def run_chat(Session, now_utc=FIXED_NOW_UTC):
     seen = []
 
     def fake_llm(api_messages, **kw):
@@ -109,7 +115,8 @@ def run_chat(Session):
         return _reply("Ahoj.")
     with patch.object(ai, "SessionLocal", Session), patch.object(tools, "SessionLocal", Session), \
             patch.object(ai, "_llm_create_with_retry", fake_llm), \
-            patch.object(ai, "_build_context_safely", lambda db, message: None):
+            patch.object(ai, "_build_context_safely", lambda db, message: None), \
+            patch.object(ai, "now_local", lambda: now_local(now_utc)):
         ai.ask_ai([{"role": "user", "content": "vysvětli mi, jak funguje fotosyntéza"}])
     assert seen, "dotaz musí jít do (falešného) LLM"
     return seen[0]
@@ -126,3 +133,11 @@ def test_ask_ai_system_prompt_gets_style_and_nothing_else_changes(Session, profi
     assert call["system"].endswith(expected) and call["system"].count("STYLE (") == 1
     assert call["system"].replace(expected, "") == baseline["system"].replace(style.style_block(jp.DEFAULTS), "")
     assert call["tools"] == baseline["tools"], "osobnost nemění nástroje"
+
+
+def test_fixed_clock_is_what_makes_prompts_comparable(Session):
+    """Regrese: porovnání promptů nesmí záviset na reálných hodinách (dřív padalo na přelomu minuty)."""
+    a = run_chat(Session, datetime(2027, 1, 15, 9, 30, 59))
+    b = run_chat(Session, datetime(2027, 1, 15, 9, 31, 0))
+    assert a["system"] != b["system"] and "Current local time: 10:30" in a["system"]
+    assert run_chat(Session)["system"] == run_chat(Session)["system"]
