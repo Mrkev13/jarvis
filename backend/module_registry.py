@@ -149,7 +149,7 @@ MODULES: tuple[ModuleDef, ...] = (
     _planned("food", "Jídlo"),
     ModuleDef("fitness", "Fitness", default_enabled=True, implemented=True,
               capabilities=frozenset({"nav", "search", "today", "ai_context"}),
-              entity_types=frozenset({"fitness_exercise", "fitness_workout", "fitness_rehab_exercise", "fitness_rehab_session"}),
+              entity_types=frozenset({"fitness_exercise", "fitness_workout", "fitness_rehab_exercise", "fitness_rehab_session", "fitness_football"}),
               context_areas=frozenset({"fitness"}), api_prefixes=("/fitness",),
               integrations=fitness_integrations.INTEGRATIONS, event_types=frozenset(fitness_integrations.EVENTS)),
     # MRK-21: první modul postavený celý v balíčku modules/habits/ (pilot rámce, docs/habits.md).

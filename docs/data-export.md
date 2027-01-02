@@ -56,7 +56,7 @@ other contribution). Errors are JSON `{ok: false, error, message}`: `invalid_for
 | work | work_sessions (`date`) |
 | goals | goals (`created_at`), without Finance goals |
 | habits | habits (–), habit_entries (`date`) |
-| fitness | workouts, workout_sets, rehab_sessions, rehab_entries (`performed_on`) |
+| fitness | workouts, workout_sets, rehab_sessions, rehab_entries (`performed_on`), football (`played_on`, MRK-251) |
 | calendar | events (`starts_at`) |
 | life_admin | subscriptions (–), documents (–) |
 | games | games (–) |

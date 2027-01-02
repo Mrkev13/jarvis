@@ -25,6 +25,11 @@ def _columns(row):
     return {c.name:_iso(getattr(row,c.name)) for c in row.__table__.columns}
 
 
+def row_columns(row):
+    """Veřejná serializace sloupců (MRK-251: sdílí ji fotbalová evidence)."""
+    return _columns(row)
+
+
 def exercise_dict(row):
     return _columns(row)
 
