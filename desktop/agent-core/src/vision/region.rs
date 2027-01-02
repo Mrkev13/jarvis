@@ -99,17 +99,22 @@ pub fn blocked_region(area: Area, windows: &[RegionWindow], user: &[String]) -> 
     None
 }
 
-/// Výřez s ochranou: když výřez protíná zakázané / neznámé okno nebo okno Jarvise, monitor se **nevyfotí**
-/// (capture se nezavolá). Jinak ořez, OCR a automatické zakrytí – stejně jako u snímku okna.
+/// Odmítnutí, když výčet oken ve výřezu není úplný (chyba Windows API) – vynechané okno může být zakázané.
+pub const INCOMPLETE_WINDOWS: &str =
+    "Nepodařilo se zjistit všechna okna ve výřezu – kvůli ochraně se nic nevyfotí. Zkus to znovu.";
+
+/// Výřez s ochranou: když výčet oken selhal nebo výřez protíná zakázané / neznámé okno či okno Jarvise, monitor
+/// se **nevyfotí** (capture se nezavolá). Jinak ořez, OCR a automatické zakrytí – stejně jako u snímku okna.
 pub fn guarded_region_shot(
     area: Area,
     monitor: Area,
-    windows: &[RegionWindow],
+    windows: Result<Vec<RegionWindow>, String>,
     user: &[String],
     capture_monitor: impl FnOnce() -> Result<Frame, String>,
     ocr: impl FnOnce(&Frame) -> Result<Vec<OcrLine>, String>,
 ) -> Result<(Frame, Protection), String> {
-    if let Some(why) = blocked_region(area, windows, user) {
+    let windows = windows.map_err(|_| INCOMPLETE_WINDOWS.to_string())?;
+    if let Some(why) = blocked_region(area, &windows, user) {
         return Err(why);
     }
     let full = capture_monitor()?;
@@ -268,7 +273,7 @@ mod tests {
         let r = guarded_region_shot(
             area,
             MON,
-            &[finance],
+            Ok(vec![finance]),
             &[],
             || {
                 captured.set(captured.get() + 1);
@@ -283,7 +288,7 @@ mod tests {
         let (frame, p) = guarded_region_shot(
             area,
             MON,
-            &[window(-1900, 0, 900, 700, info("Code.exe", "x"))],
+            Ok(vec![window(-1900, 0, 900, 700, info("Code.exe", "x"))]),
             &[],
             || Ok(gradient(1920, 1080)),
             |f| {
@@ -299,12 +304,40 @@ mod tests {
         let (_, p) = guarded_region_shot(
             area,
             MON,
-            &[],
+            Ok(vec![]),
             &[],
             || Ok(gradient(1920, 1080)),
             |_| Err("chybí jazyk.".into()),
         )
         .unwrap();
         assert!(p.blocked.is_some());
+    }
+    #[test]
+    fn incomplete_window_list_never_captures() {
+        // Codex review #320: selhání výčtu oken (EnumWindows / hranice okna) = nic se nevyfotí
+        let captured = Cell::new(0);
+        let ocred = Cell::new(0);
+        let area = Area {
+            x: -1800,
+            y: 100,
+            w: 200,
+            h: 100,
+        };
+        let r = guarded_region_shot(
+            area,
+            MON,
+            Err("hranice 1 oken".into()),
+            &[],
+            || {
+                captured.set(captured.get() + 1);
+                Ok(gradient(1920, 1080))
+            },
+            |_| {
+                ocred.set(ocred.get() + 1);
+                Ok(vec![])
+            },
+        );
+        assert_eq!(r.unwrap_err(), INCOMPLETE_WINDOWS);
+        assert_eq!((captured.get(), ocred.get()), (0, 0));
     }
 }

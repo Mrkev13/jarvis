@@ -101,7 +101,7 @@ pub fn vision_pick_done(
         let result = region::guarded_region_shot(
             area,
             monitor,
-            &windows,
+            windows,
             &user,
             || {
                 let (frame, m) = capture::capture_monitor(area)?;

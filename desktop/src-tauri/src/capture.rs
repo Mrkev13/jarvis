@@ -19,7 +19,8 @@ pub fn capture_monitor(area: Area) -> Result<(Frame, Area), String> {
 }
 
 /// MRK-211: okna, která výřez protíná (s identitou pro seznam zakázaných oken); `skip` = drak.
-pub fn windows_in(area: Area, skip: &[u64]) -> Vec<RegionWindow> {
+/// `Err` = výčet není úplný (chyba Windows API) → výřez se nevyfotí (fail closed, Codex review #320).
+pub fn windows_in(area: Area, skip: &[u64]) -> Result<Vec<RegionWindow>, String> {
     platform::windows_in(area, skip)
 }
 
@@ -122,44 +123,52 @@ mod platform {
 
     /// MRK-211: viditelná okna nejvyšší úrovně, která protínají výřez (i zčásti zakrytá – raději víc kontrol).
     /// Okna Jarvise mají `own`; `skip` = okna, která do výčtu nepatří (drak).
-    pub fn windows_in(area: Area, skip: &[u64]) -> Vec<RegionWindow> {
+    pub fn windows_in(area: Area, skip: &[u64]) -> Result<Vec<RegionWindow>, String> {
         use windows::Win32::Foundation::{LPARAM, RECT};
         use windows::Win32::Graphics::Dwm::{
             DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
         };
         use windows::Win32::System::Threading::GetCurrentProcessId;
         use windows::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+            EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
         };
+        /// výsledek výčtu: okna a počet viditelných oken, u kterých nešlo zjistit hranice
+        struct Found {
+            windows: Vec<(u64, Area, bool)>,
+            unknown: usize,
+        }
         unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-            // SAFETY: lparam je &mut Vec<(u64, Area, bool)> z windows_in, platný během EnumWindows
-            let out = unsafe { &mut *(lparam.0 as *mut Vec<(u64, Area, bool)>) };
+            // SAFETY: lparam je &mut Found z windows_in, platný během EnumWindows
+            let out = unsafe { &mut *(lparam.0 as *mut Found) };
             if !unsafe { IsWindowVisible(hwnd) }.as_bool() || unsafe { IsIconic(hwnd) }.as_bool() {
                 return true.into();
             }
+            // neznámý stav „cloaked“ = počítat s oknem (raději kontrola navíc než vynechané okno)
             let mut cloaked = 0u32;
-            let _ = unsafe {
+            let cloak_known = unsafe {
                 DwmGetWindowAttribute(
                     hwnd,
                     DWMWA_CLOAKED,
                     &mut cloaked as *mut u32 as *mut core::ffi::c_void,
                     std::mem::size_of::<u32>() as u32,
                 )
-            };
-            if cloaked != 0 {
+            }
+            .is_ok();
+            if cloak_known && cloaked != 0 {
                 return true.into();
             }
             let mut r = RECT::default();
-            if unsafe {
+            let dwm = unsafe {
                 DwmGetWindowAttribute(
                     hwnd,
                     DWMWA_EXTENDED_FRAME_BOUNDS,
                     &mut r as *mut RECT as *mut core::ffi::c_void,
                     std::mem::size_of::<RECT>() as u32,
                 )
-            }
-            .is_err()
-            {
+            };
+            // záložní cesta: obyčejný obdélník okna; když selže i ten, výčet není úplný (fail closed)
+            if dwm.is_err() && unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+                out.unknown += 1;
                 return true.into();
             }
             let mut pid = 0u32;
@@ -172,19 +181,22 @@ mod platform {
                 h: r.bottom - r.top,
             };
             if area.w > 0 && area.h > 0 {
-                out.push((hwnd.0 as usize as u64, area, own));
+                out.windows.push((hwnd.0 as usize as u64, area, own));
             }
             true.into()
         }
-        let mut found: Vec<(u64, Area, bool)> = Vec::new();
-        // SAFETY: callback dostane ukazatel na `found`, který žije déle než volání EnumWindows
-        let _ = unsafe {
-            EnumWindows(
-                Some(collect),
-                LPARAM(&mut found as *mut Vec<(u64, Area, bool)> as isize),
-            )
+        let mut found = Found {
+            windows: Vec::new(),
+            unknown: 0,
         };
-        found
+        // SAFETY: callback dostane ukazatel na `found`, který žije déle než volání EnumWindows
+        unsafe { EnumWindows(Some(collect), LPARAM(&mut found as *mut Found as isize)) }
+            .map_err(|_| "seznam oken".to_string())?;
+        if found.unknown > 0 {
+            return Err(format!("hranice {} oken", found.unknown));
+        }
+        Ok(found
+            .windows
             .into_iter()
             .filter(|(id, a, _)| a.intersects(&area) && !skip.contains(id))
             .map(|(id, a, own)| RegionWindow {
@@ -192,7 +204,7 @@ mod platform {
                 info: if own { None } else { window_info(id) },
                 own,
             })
-            .collect()
+            .collect())
     }
 
     fn capture_item(item: &GraphicsCaptureItem) -> Result<Frame, String> {
@@ -410,8 +422,8 @@ mod platform {
         Err("snímek obrazovky umí jen Windows".into())
     }
 
-    pub fn windows_in(_area: Area, _skip: &[u64]) -> Vec<RegionWindow> {
-        Vec::new()
+    pub fn windows_in(_area: Area, _skip: &[u64]) -> Result<Vec<RegionWindow>, String> {
+        Err("výčet oken umí jen Windows".into())
     }
 
     pub fn ocr(_frame: &Frame) -> Result<Vec<OcrLine>, String> {
