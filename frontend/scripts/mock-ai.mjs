@@ -72,6 +72,12 @@ const SCENARIOS = [
         { kind: "exam", id: 9, title: "Cizí odkaz", href: "https://evil.example/x", kind_label: "Zkouška", basis: "record" },
       ],
       missing: ["připomínky"],
+      // MRK-265: náhled použitého kontextu (jen názvy z registrů); jeden neplatný název frontend zahodí
+      context: {
+        modules: ["Datum a čas", "Škola", "Cíle"],
+        tools: [{ name: "get_school_exams", label: "zkoušky", empty: false }, { name: "get_reminders", label: "připomínky", empty: true },
+          { name: "<script>", label: "x", empty: false }],
+      },
     }),
   },
   {

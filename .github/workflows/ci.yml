@@ -1,7 +1,10 @@
 name: CI
 
+# A push to a PR branch is checked by its pull_request run; a second push run of the same commit only filled the
+# Actions queue. Push runs stay on main (release PR, MRK-150) and the production branch (updater, deploy v3).
 on:
   push:
+    branches: [main, mrk-101-ubuntu-production]
   pull_request:
 
 permissions:
@@ -12,6 +15,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which jobs a PR needs (.github/scripts/ci_changes.py): a desktop-only PR skips the app jobs, a PR without backend/
+  # changes skips the migration round-trip. Push runs always run everything. If this job fails, the outputs are empty
+  # and every job runs (fail closed: a skipped required job counts as passed).
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+      backend: ${{ steps.diff.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2   # the PR merge commit and its first parent (the base)
+      - id: diff
+        if: github.event_name == 'pull_request'
+        run: git diff --name-only HEAD^1 HEAD | python3 .github/scripts/ci_changes.py >> "$GITHUB_OUTPUT"
+
   architecture:
     # MRK-219: principy P4/P6/P12/P16 (docs/architecture-principles.md). Dluh v scripts/arch_baseline.json
     # smí jen klesat – nové porušení i nesnížená baseline po opravě shodí tenhle job.
@@ -27,6 +48,8 @@ jobs:
         run: python scripts/arch_check.py
 
   backend:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     name: Backend tests and pyflakes
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -68,6 +91,8 @@ jobs:
           if-no-files-found: warn
 
   migrations:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
     name: PostgreSQL migration round-trip
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -112,6 +137,8 @@ jobs:
         run: python -m pytest tests/test_migration_postgres.py -x -q
 
   frontend:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     name: Frontend lint, types, tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -148,6 +175,8 @@ jobs:
   # MRK-95: browser UI checks (mock API from fixtures, never Groq, no network beyond localhost).
   # Screenshots (desktop + 390 px) are uploaded as the "ui-check-screenshots" artifact for the PR review.
   ui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     name: UI checks (ui-check, module flags, changes)
     # Playwright 1.56 installs Chromium only on the Ubuntu releases it supports (not yet on 26.04 = ubuntu-latest).
     runs-on: ubuntu-24.04
