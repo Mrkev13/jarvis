@@ -411,10 +411,18 @@ they need a proper isolation boundary for the reviewer and the fixer (see that i
      `Architecture principles (ratchet)` (MRK-219), `Backend tests and pyflakes`, `PostgreSQL migration round-trip`,
      `Frontend lint, types, tests and build`, `UI checks (ui-check, module flags, changes)`, `Review gate (Codex verdict)`.
      A check is offered only after it has reported once, so add the gate after it ran on a PR;
+     The helper job `Changed areas` is not required: it only decides which jobs a PR needs (below);
    - leave *Require branches to be up to date* **off** (the gate is tied to the exact head commit anyway);
    - keep *Do not allow bypassing* **off**, so Standa can still merge by hand in an emergency.
 2. Check: open a PR, watch "Review gate" stay pending ("Waiting for a Codex review…"), and turn green within
    10 minutes after a `MERGE` review (or at once with *Run workflow*). Then merge by hand.
+
+**Lighter CI queue.** CI runs on `push` only for `main` and `mrk-101-ubuntu-production`; a PR branch is checked
+by its `pull_request` run (before, every push ran CI twice). The `Changed areas` job
+(`.github/scripts/ci_changes.py`) lets a PR that changes only `desktop/` skip the backend, frontend and UI jobs, and a
+PR without `backend/` changes skip the PostgreSQL round-trip. A skipped job counts as passed for a required check, so
+the rule fails closed: an empty diff, a change to CI itself or a failed `Changed areas` job runs everything. Push runs
+on `main` always run everything.
 
 ### Release to production (MRK-113)
 
