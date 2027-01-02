@@ -45,6 +45,29 @@ Pohledy stránky (počítá backend, `service.bucket`):
 `POST /tasks/{id}/complete|reopen|archive|restore` (tělo `expected_updated_at` = stale check, 409),
 `PUT /tasks/{id}/reminder` (`remind_at_local` nebo `null`).
 
+## Hromadné akce (MRK-268)
+
+`POST /tasks/bulk` s `{action: "complete"|"archive", items: [{id, expected_updated_at}]}` (nejvýš 100 úkolů).
+Každá položka jde přes stejnou službu jako jednotlivá akce (`complete_task` / `set_archived`) – audit, doménová
+událost i zrušení připomínky jsou po úkolu, žádná nová historie ani migrace. Služby odmítají dřív, než cokoli
+změní, takže odmítnutá položka nic nezapíše a ostatní pokračují; vše je jeden commit.
+Výsledek je po položkách: `done`, `already` (úkol už v cílovém stavu – i když verze v požadavku je stará, takže
+opakované odeslání nic nezapíše a nehlásí chybu) a `failed` (neexistuje, mezitím se změnil, archivovaný…),
+`ok` = žádná chyba. UI (`/tasks`): zaškrtávátka v Dnes / Nadcházející / Hotovo (v Archivu ne – obnova po jednom),
+lišta „Vybráno N · Dokončit vybrané · Archivovat vybrané“, archivace přes potvrzení s počtem, souhrn s názvy
+a důvody nepovedených; nepovedené zůstanou vybrané. AI tool pro hromadné akce není (případně samostatný issue).
+
+## Řazení podle naléhavosti (MRK-263)
+
+`GET /tasks?view=today|upcoming&sort=urgency` (výchozí `sort=due` = termín, priorita, id). Deterministické skupiny,
+nic se neukládá, každý otevřený úkol nese `urgency {key, rank, label}`:
+
+1. `overdue` – po termínu · 2. `soon` – termín do `SOON_DAYS` (7) dní včetně · 3. `high` – vysoká priorita
+4. `dated` – ostatní s termínem · 5. `undated` – bez termínu
+
+Uvnitř skupiny termín (bez termínu na konec), priorita, id – stejné pořadí při každém dotazu, na PC i mobilu.
+Odhad času do pořadí nevstupuje. Hotovo a Archiv se podle naléhavosti neřadí (`urgency = null`, vždy od nejnovějších).
+
 ## Ověření
 
 Backend `backend/tests/test_tasks.py`, frontend `frontend/modules/tasks/lib.test.mjs`, prohlížeč proti skutečnému

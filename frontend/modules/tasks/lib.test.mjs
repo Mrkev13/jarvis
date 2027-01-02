@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { emptyTaskForm, emptyText, estimateLabel, targetTaskId, taskBody, taskForm, taskMeta } from "./lib.ts";
+import {
+  BULK_MAX, bulkActionsFor, bulkBody, bulkSummary, emptyTaskForm, emptyText, estimateLabel, pruneSelected, selectableView,
+  sortableView, targetTaskId, taskBody, taskForm, taskMeta, tasksUrl, toggleAll, toggleSelected, urgencyBadge,
+} from "./lib.ts";
 import { TASKS_UI } from "./manifest.ts";
 import { MODULES, MODULE_UI } from "../../lib/modules.ts";
 import { NAV_PAGES } from "../../lib/navigation.ts";
@@ -51,4 +54,49 @@ test("manifest: navigace, oblast, akce Dnes splní úkol přes endpoint modulu",
 test("cílový odkaz ?task=: jen kladné celé id (regrese review #274)", () => {
   assert.equal(targetTaskId("12"), 12);
   for (const bad of [null, "", "0", "-1", "1.5", "abc", "1e3", "12345678901"]) assert.equal(targetTaskId(bad), null, String(bad));
+});
+
+test("hromadné akce (MRK-268): výběr, tělo s verzemi, souhrn s chybami po úkolech", () => {
+  const tasks = [1, 2, 3].map((id) => ({ ...task, id, title: `Úkol ${id}`, version: `v${id}` }));
+  assert.equal(selectableView("archived"), false);
+  assert.deepEqual(bulkActionsFor("today"), ["complete", "archive"]);
+  assert.deepEqual(bulkActionsFor("done"), ["archive"]);
+  let sel = toggleSelected(new Set(), 2);
+  sel = toggleSelected(sel, 3);
+  assert.deepEqual([...toggleSelected(sel, 3)], [2]);
+  assert.deepEqual([...toggleAll(sel, tasks)].sort(), [1, 2, 3]);
+  assert.deepEqual([...toggleAll(new Set([1, 2, 3]), tasks)], []);
+  assert.deepEqual([...pruneSelected(new Set([2, 9]), tasks)], [2]);
+  assert.deepEqual(bulkBody("complete", tasks, sel), {
+    action: "complete", items: [{ id: 2, expected_updated_at: "v2" }, { id: 3, expected_updated_at: "v3" }],
+  });
+  assert.throws(() => bulkBody("archive", tasks, new Set()), /aspoň jeden/);
+  const many = Array.from({ length: BULK_MAX + 5 }, (_, i) => ({ ...task, id: i + 1 }));
+  assert.equal(toggleAll(new Set(), many).size, BULK_MAX);
+  assert.throws(() => bulkBody("archive", many, new Set(many.map((t) => t.id))), /nejvýš 100/);
+  const s = bulkSummary({
+    ok: false, action: "complete", counts: { done: 3, already: 1, failed: 2 },
+    results: [
+      { id: 4, result: "failed", title: "Zavolat", error: "Úkol se mezitím změnil – načti ho znovu." },
+      { id: 9, result: "failed", title: null, error: "Úkol neexistuje." },
+    ],
+  });
+  assert.equal(s.tone, "warning");
+  assert.equal(s.text, "Dokončeno 3 úkoly · 1 už byl hotový · 2 se nepovedly");
+  assert.deepEqual(s.failures, ["Zavolat: Úkol se mezitím změnil – načti ho znovu.", "Úkol #9: Úkol neexistuje."]);
+  const ok = bulkSummary({ ok: true, action: "archive", counts: { done: 5, already: 2, failed: 0 }, results: [] });
+  assert.deepEqual([ok.tone, ok.text], ["success", "Archivováno 5 úkolů · 2 už byly archivované"]);
+});
+
+// MRK-263: řazení podle naléhavosti
+test("tasksUrl/sortableView/urgencyBadge: řazení jen u otevřených pohledů, odznak jen v režimu naléhavosti", () => {
+  assert.equal(tasksUrl("today", "urgency"), "/tasks?view=today&sort=urgency");
+  assert.equal(tasksUrl("today", "due"), "/tasks?view=today");
+  assert.equal(tasksUrl("done", "urgency"), "/tasks?view=done", "Hotovo se neřadí podle naléhavosti");
+  assert.deepEqual(["today", "upcoming", "done", "archived"].map(sortableView), [true, true, false, false]);
+  const overdue = { ...task, urgency: { key: "overdue", rank: 0, label: "po termínu" } };
+  assert.deepEqual(urgencyBadge(overdue, "urgency"), { label: "po termínu", tone: "danger" });
+  assert.equal(urgencyBadge(overdue, "due"), null);
+  assert.equal(urgencyBadge({ ...task, urgency: null }, "urgency"), null, "hotový úkol bez doporučení");
+  assert.equal(urgencyBadge({ ...task }, "urgency"), null, "starší backend bez pole");
 });

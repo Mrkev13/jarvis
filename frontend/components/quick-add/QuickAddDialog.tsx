@@ -5,7 +5,9 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AreaBadge, Button, ErrorState, FormField, StatusBadge, StatusPulse, fieldClass } from "@/components/ui";
 import { useModal } from "@/components/ui/useModal";
-import { apiFetch, errorMessage, isAbortError, jsonBody, readErrorDetail } from "@/lib/api";
+import { apiFetch, apiJson, errorMessage, isAbortError, jsonBody, readErrorDetail } from "@/lib/api";
+import { captureBody, newClientKey } from "@/modules/inbox/lib";
+import { QuickAddInboxed as Inboxed } from "./QuickAddInboxed";
 import { pulseJarvis } from "@/lib/jarvisSignals";
 import { confirmActionBody, rejectActionPath, type PendingAction } from "@/lib/pendingActions";
 import {
@@ -28,24 +30,28 @@ type SaveState =
   | { status: "idle" }
   | { status: "saving" }
   | { status: "failed"; message: string }
-  | { status: "saved"; kind: QuickAddKind; title: string; subtitle: string };
+  | { status: "saved"; kind: QuickAddKind; title: string; subtitle: string }
+  | { status: "inboxed"; title: string };
 
 /**
  * Rychlé přidání (Ctrl+Shift+K / „+"): jedno pole, deterministický náhled, úprava polí a VÝSLOVNÉ „Uložit".
  * Enter v poli jen znovu rozebere text – nikdy neukládá. Zápis jde přes běžnou pending akci + /actions/confirm.
  * Desktop: panel nahoře; mobil: celá obrazovka, pole nahoře, náhled pod ním, tlačítko dole.
  */
-export function QuickAddDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function QuickAddDialog({ open, onClose, initialText = "" }: { open: boolean; onClose: () => void; initialText?: string }) {
   if (!open) return null;
-  return <Dialog onClose={onClose} />;
+  return <Dialog onClose={onClose} initialText={initialText} />;
 }
 
-function Dialog({ onClose }: { onClose: () => void }) {
+function Dialog({ onClose, initialText }: { onClose: () => void; initialText: string }) {
   const { access: moduleAccess } = useModuleAccess();
+  const inboxOn = moduleAccess.isAvailable("inbox");
+  // MRK-235: klíč idempotence „Do Inboxu" – stejný text = tentýž klíč (dvojklik / opakování nezaloží duplicitu)
+  const inboxKeyRef = useRef<{ text: string; key: string } | null>(null);
   const ids = { title: useId(), input: useId(), status: useId(), hint: useId() };
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [parse, setParse] = useState<ParseState>({ status: "idle" });
   const [form, setForm] = useState<FormValues>({});
   const [resolved, setResolved] = useState<Set<string>>(new Set());
@@ -63,6 +69,7 @@ function Dialog({ onClose }: { onClose: () => void }) {
   const refocusRef = useRef(false);
 
   const busy = save.status === "saving";
+  const done = save.status === "saved" || save.status === "inboxed";
   useModal({ open: true, panelRef, initialFocus: () => inputRef.current, onClose, busy });
 
   // Nepotvrzená pending akce (confirm selhal a uživatel zavřel) se zamítne – v systému nezůstane viset.
@@ -187,6 +194,24 @@ function Dialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  /** MRK-235: uložit text tak, jak je, do Inboxu – bez rozboru a bez AI (zatřídí se později). */
+  async function saveToInbox() {
+    const value = text.trim();
+    if (value.length < 2 || busy) return;
+    if (inboxKeyRef.current?.text !== value) inboxKeyRef.current = { text: value, key: newClientKey() };
+    setSave({ status: "saving" });
+    try {
+      await apiJson("/inbox", jsonBody("POST", captureBody(value, "quick_add", inboxKeyRef.current.key)));
+      discardPending();
+      inboxKeyRef.current = null;
+      setSave({ status: "inboxed", title: value });
+      pulseJarvis("success");
+    } catch (error) {
+      setSave({ status: "failed", message: errorMessage(error, "Uložení do Inboxu se nepodařilo.") });
+      pulseJarvis("error");
+    }
+  }
+
   function again() {
     setSave({ status: "idle" });
     setText("");
@@ -212,7 +237,7 @@ function Dialog({ onClose }: { onClose: () => void }) {
   }
 
   const statusText =
-    save.status === "saved"
+    done
       ? "Uloženo."
       : parse.status === "parsing"
         ? "Rozebírám…"
@@ -268,7 +293,7 @@ function Dialog({ onClose }: { onClose: () => void }) {
             enterKeyHint="go"
             maxLength={300}
             value={text}
-            disabled={busy || save.status === "saved"}
+            disabled={busy || done}
             placeholder="např. oběd 189,90 Kč · zítra fyzio v 17:00"
             aria-describedby={ids.hint}
             onChange={(e) => {
@@ -287,6 +312,8 @@ function Dialog({ onClose }: { onClose: () => void }) {
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
           {save.status === "saved" ? (
             <Saved state={save} onAgain={again} onClose={onClose} />
+          ) : save.status === "inboxed" ? (
+            <Inboxed title={save.title} onAgain={again} onClose={onClose} />
           ) : parse.status === "error" ? (
             <ErrorState message={parse.message} onRetry={() => void runParse(text)} />
           ) : shown?.kind === "unknown" ? (
@@ -294,7 +321,10 @@ function Dialog({ onClose }: { onClose: () => void }) {
               <p className="text-sm text-ink" data-testid="quick-add-unknown">
                 Tomu zatím nerozumím.
               </p>
-              <p className="text-xs text-ink-muted">{kindsHint(moduleAccess)} Třeba:</p>
+              <p className="text-xs text-ink-muted">
+                {inboxOn ? "Můžeš to uložit do Inboxu a zatřídit později. " : ""}
+                {kindsHint(moduleAccess)} Třeba:
+              </p>
               <Examples onPick={setText} />
             </div>
           ) : kind && shown ? (
@@ -322,7 +352,7 @@ function Dialog({ onClose }: { onClose: () => void }) {
           ) : null}
         </div>
 
-        {save.status !== "saved" ? (
+        {!done ? (
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <span id={ids.status} role="status" aria-live="polite" className="mr-auto min-w-0 flex-1 basis-40 text-xs text-ink-muted">
               {statusText}
@@ -330,6 +360,16 @@ function Dialog({ onClose }: { onClose: () => void }) {
             <Button variant="ghost" onClick={onClose} disabled={busy}>
               Zrušit
             </Button>
+            {inboxOn ? (
+              <Button
+                variant="secondary"
+                onClick={() => void saveToInbox()}
+                disabled={busy || text.trim().length < 2}
+                data-testid="quick-add-inbox"
+              >
+                Do Inboxu
+              </Button>
+            ) : null}
             <Button
               variant="primary"
               onClick={() => void submit()}

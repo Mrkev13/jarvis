@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <title>Jarvis – časovač</title>
+  <link rel="stylesheet" href="chat.css">
+  <link rel="stylesheet" href="timer.css">
+</head>
+<body>
+  <!-- MRK-244: malé okno časovače u draka. Stopky a odpočet běží v agentovi (i se zavřeným oknem),
+       časovač směny je stav Hubu (MRK-240) – ukončení a uložení směny zůstává v Hubu. -->
+  <main class="timers">
+    <section aria-labelledby="sw-h">
+      <h2 id="sw-h">Stopky</h2>
+      <p class="clock" id="sw-time" aria-live="off">0:00</p>
+      <div class="buttons">
+        <button type="button" id="sw-toggle">Spustit</button>
+        <button type="button" class="ghost" id="sw-reset">Vynulovat</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="cd-h">
+      <h2 id="cd-h">Odpočet</h2>
+      <p class="clock" id="cd-time" aria-live="off">0:00</p>
+      <p class="muted done" id="cd-done" role="status" hidden>Doběhl.</p>
+      <div class="presets" role="group" aria-label="Rychlá délka odpočtu">
+        <button type="button" class="ghost" data-min="5">5 min</button>
+        <button type="button" class="ghost" data-min="15">15 min</button>
+        <button type="button" class="ghost" data-min="25">25 min</button>
+        <button type="button" class="ghost" data-min="50">50 min</button>
+      </div>
+      <form id="cd-form">
+        <input id="cd-input" inputmode="numeric" placeholder="např. 10 nebo 1:30" aria-label="Délka odpočtu (minuty nebo h:mm)">
+        <button type="submit" class="ghost">Nastavit</button>
+      </form>
+      <div class="buttons">
+        <button type="button" id="cd-toggle">Spustit</button>
+        <button type="button" class="ghost" id="cd-reset">Znovu</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="work-h">
+      <h2 id="work-h">Směna (Hub)</h2>
+      <p class="clock" id="work-time">–</p>
+      <p class="muted" id="work-status">načítám…</p>
+      <div class="buttons">
+        <button type="button" id="work-toggle" hidden>Začít směnu</button>
+      </div>
+      <p class="muted small">Ukončení a uložení směny je v Hubu (Práce → Časovač směny).</p>
+    </section>
+  </main>
+  <p class="banner error" id="error" role="alert" hidden></p>
+  <script type="module" src="timer.js"></script>
+</body>
+</html>

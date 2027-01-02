@@ -6,9 +6,16 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CLIP_FOR_MOOD, IDLE_VARIANTS, MOVES, ONE_SHOTS, WALK, buildClips, walkStance } from "./animations.mjs";
 import { countTriangles, exportDragonGlb } from "./export.mjs";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, FEET, LEG_NODES, RIG_NODES, buildDragon } from "./model.mjs";
 
 const MOODS = ["idle", "thinking", "success", "warning", "error", "sleep"]; // agent-core/src/mascot.rs
+
+// Testy po issue (tests/*.test.mjs): nové testy patří do vlastního souboru, ne na konec tohohle – dva PR se pak
+// nesrazí. Načtou se tady, takže CI i `node --test scripts/dragon/dragon.test.mjs` je spustí (README ve složce).
+for (const name of (await import("node:fs")).readdirSync(new URL("./tests/", import.meta.url)).filter((n) => n.endsWith(".test.mjs")).sort()) {
+  await import(new URL(`./tests/${name}`, import.meta.url));
+}
 
 test("rig má všechny ovládané uzly (hlava, oči, křídla, ocas, reaktor)", () => {
   const { root } = buildDragon();
@@ -948,7 +955,7 @@ test("zvuky: každý zvuk se postaví a spustí i zastaví (falešný Web Audio 
 test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vypnuto (MRK-189)", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   for (const cue of Object.keys(sounds.CUES)) assert.match(rt, new RegExp(`cue\\("${cue}"\\)`), cue);
   assert.match(await read("../../ui/mascot.html"), /src="dragon-sounds\.js"/);
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.sound = snd/);
@@ -986,7 +993,7 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.rewards = rewards/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   assert.match(rt, /s\.reactor\.add\(group\)/);
   assert.match(rt, /disposeBadge\(group\)/);
   const main = await read("../../src-tauri/src/main.rs");
@@ -998,7 +1005,7 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
 
 test("odznaky se překreslí i při omezeném pohybu (Codex review #231)", async () => {
   const { readFile } = await import("node:fs/promises");
-  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  const rt = (await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8")) + (await readFile(new URL("../../ui/dragon-cosmetics.js", import.meta.url), "utf8"));
   const i = rt.indexOf('attributeFilter: ["data-rewards"]');
   assert.ok(i > 0, "observer na data-rewards");
   const body = rt.slice(rt.lastIndexOf("new MutationObserver", i), i);
@@ -1062,7 +1069,7 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.season = season/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   assert.match(rt, /from "\.\/dragon-season\.js"/);
   assert.match(rt, /s\.head\.add\(accessory\.group\)/);
   assert.match(rt, /disposeAccessory\(accessory\)/);
@@ -1073,12 +1080,208 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
 
 test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #230)", async () => {
   const { readFile } = await import("node:fs/promises");
-  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
-  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season"\] \}\)/);
+  const rt = (await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8")) + (await readFile(new URL("../../ui/dragon-cosmetics.js", import.meta.url), "utf8"));
+  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season", "data-accessory"\] \}\)/);
   assert.match(rt, /setInterval\(seasonStill, 60000\)/);
   const body = rt.slice(rt.indexOf("const seasonStill"), rt.indexOf("new MutationObserver(seasonStill)"));
   assert.match(body, /reduceMotion\.matches/);
   assert.match(body, /seasonTarget\(\) === seasonKey/);
   assert.match(body, /seasonCheckedAt = -Infinity/);
   assert.match(body, /still\(\)/);
+});
+
+// MRK-242: profily akcí – editor v okně nastavení (ui/profiles-lib.js) a napojení
+const profilesLib = await import("../../ui/profiles-lib.js");
+
+test("profily: kroky jen z výčtu, popisy sedí s agentem (MRK-242)", () => {
+  const opts = { apps: [{ id: "wot", name: "World of Tanks" }], pages: [["/school", "Škola"]], minutes: [25, 50, 90] };
+  const { makeStep, stepLabel, canAdd } = profilesLib;
+  assert.deepEqual(makeStep("launch_app", "wot", opts), { kind: "launch_app", app_id: "wot" });
+  assert.equal(makeStep("launch_app", "cmd.exe", opts), null);
+  assert.deepEqual(makeStep("open_hub", "/school", opts), { kind: "open_hub", page: "/school" });
+  assert.equal(makeStep("open_hub", "/admin", opts), null);
+  assert.deepEqual(makeStep("open_link", " https://moodle.example.cz/my ", opts), { kind: "open_link", url: "https://moodle.example.cz/my" });
+  for (const bad of ["http://x.cz", "file:///C:/x", "javascript:alert(1)", "https://a b", "https://u@evil.cz", "https://"]) {
+    assert.equal(makeStep("open_link", bad, opts), null, bad);
+  }
+  assert.deepEqual(makeStep("focus", "50", opts), { kind: "focus", minutes: 50 });
+  assert.equal(makeStep("focus", "600", opts), null);
+  assert.equal(makeStep("shell", "del *", opts), null, "neznámý druh");
+  assert.equal(stepLabel({ kind: "launch_app", app_id: "wot" }, opts.apps), "Spustit World of Tanks");
+  assert.equal(stepLabel({ kind: "open_hub", page: "/school" }, [], opts.pages), "Otevřít v Hubu: Škola");
+  assert.equal(stepLabel({ kind: "open_link", url: "https://moodle.example.cz/x?y" }), "Otevřít odkaz: moodle.example.cz");
+  assert.equal(stepLabel({ kind: "focus", minutes: 25 }), "Soustředění na 25 min");
+  const p = { steps: [{ kind: "focus", minutes: 25 }] };
+  assert.equal(canAdd(p, { kind: "focus", minutes: 50 }), false, "soustředění jen jednou");
+  assert.equal(canAdd(p, { kind: "open_hub", page: "/school" }), true);
+  assert.equal(canAdd({ steps: Array(8).fill({ kind: "open_hub", page: "/school" }) }, { kind: "open_hub", page: "/school" }), false);
+  assert.equal(canAdd(p, null), false);
+});
+
+test("profily: shrnutí běhu (MRK-242)", () => {
+  const ok = { label: "a", ok: true }, bad = { label: "b", ok: false, error: "x" };
+  assert.equal(profilesLib.runSummary(null), "");
+  assert.equal(profilesLib.runSummary({ name: "Studium", active: true, results: [ok, ok] }), "Běží profil Studium – všechny kroky hotové");
+  assert.equal(profilesLib.runSummary({ name: "Hraní", active: false, results: [ok, bad] }), "Profil Hraní ukončen – 1 z 2 kroků selhalo");
+});
+
+test("profily jsou napojené: menu jen náhled, spouští potvrzení v okně, Rust a JS sedí (MRK-242)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rs = await read("../../agent-core/src/profiles.rs");
+  for (const k of profilesLib.STEP_KINDS) {
+    const variant = k.kind.split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+    assert.match(rs, new RegExp(`\\b${variant} \\{`), `krok ${k.kind} v Rustu`);
+  }
+  const menu = await read("../../src-tauri/src/dragon_menu.rs");
+  assert.match(menu, /Action::Profile\(index\) => crate::profiles_cmd::preview\(app, index\)/, "menu jen otevře náhled");
+  const cmd = await read("../../src-tauri/src/profiles_cmd.rs");
+  assert.doesNotMatch(cmd, /power|Command::new/, "profil nesahá na napájení ani příkazy");
+  const ui = await read("../../ui/profiles.js");
+  assert.match(ui, /command\(\{ action: "run", id: button\.dataset\.id \}\)/);
+  assert.match(ui, /tauri\.event\.listen\("jarvis-profile-preview", \(e\) => openPreview\(e\.payload\)\)/);
+  assert.doesNotMatch(ui, /innerHTML/);
+  const html = await read("../../ui/index.html");
+  assert.match(html, /<script type="module" src="profiles\.js"><\/script>/);
+  assert.match(html, /<dialog id="profile-preview"/);
+});
+
+// MRK-243: inventář doplňků a bidýlko (ui/dragon-wardrobe.js)
+const wardrobe = await import("../../ui/dragon-wardrobe.js");
+
+const meshStats = (group) => {
+  let tris = 0;
+  let meshes = 0;
+  group.traverse((o) => {
+    if (o.isMesh) {
+      meshes += 1;
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+  });
+  return { tris, meshes };
+};
+
+test("inventář: volba doplňku – auto = sezóna, none = základní model, předmět přebíjí sezónu (MRK-243)", () => {
+  assert.equal(wardrobe.accessoryWanted("auto", "on", "2026-12-24"), "hat");
+  assert.equal(wardrobe.accessoryWanted("auto", "off", "2026-12-24"), null, "sezóna vypnutá");
+  assert.equal(wardrobe.accessoryWanted("none", "on", "2026-12-24"), null, "vypnutí vrátí základní model");
+  assert.equal(wardrobe.accessoryWanted("crown", "on", "2026-12-24"), "crown");
+  assert.equal(wardrobe.accessoryWanted("headset", "off", "2026-07-01"), "headset", "předmět nezávisí na sezóně");
+  assert.equal(wardrobe.accessoryWanted("fireworks", "on", "2026-07-01"), null, "ohňostroj jen sezónně");
+  assert.equal(wardrobe.accessoryWanted("bogus", "on", "2026-10-30"), "pumpkin", "neznámé = auto");
+  assert.equal(wardrobe.accessoryWanted(undefined, "on", "2026-07-01"), null);
+});
+
+test("bidýlko: jen známé vzhledy, vidět jen doma v klidu (MRK-243)", () => {
+  assert.equal(wardrobe.perchKind("ring"), "ring");
+  assert.equal(wardrobe.perchKind("none"), null);
+  assert.equal(wardrobe.perchKind("throne"), null);
+  assert.equal(wardrobe.perchKind(undefined), null);
+  assert.equal(wardrobe.perchVisible(undefined, undefined), true, "po startu sedí doma");
+  assert.equal(wardrobe.perchVisible("rest", undefined), true);
+  assert.equal(wardrobe.perchVisible("rest", "curious"), false, "odpočinek na výletě");
+  for (const phase of ["walk", "fly", "glide", "take_off", "land"]) assert.equal(wardrobe.perchVisible(phase, undefined), false, phase);
+});
+
+test("inventář: předměty a bidýlka jsou malé modely v mezích a jdou uvolnit (MRK-243)", () => {
+  for (const kind of wardrobe.HEAD_ITEMS) {
+    const acc = wardrobe.buildWearable(THREE, kind, 0.4);
+    assert.equal(acc.kind, kind);
+    const { tris, meshes } = meshStats(acc.group);
+    assert.ok(meshes > 0 && tris < 3000, `${kind}: ${tris} trojúhelníků`);
+    const box = new THREE.Box3().setFromObject(acc.group);
+    assert.ok(box.getSize(new THREE.Vector3()).x < 0.4 * 1.2, `${kind}: není širší než hlava`);
+    season.disposeAccessory(acc);
+  }
+  for (const kind of wardrobe.PERCHES.filter((k) => k !== "none")) {
+    const perch = wardrobe.buildPerch(THREE, kind, 1);
+    const { tris, meshes } = meshStats(perch.group);
+    assert.ok(meshes > 0 && tris < 3000, `${kind}: ${tris} trojúhelníků`);
+    const box = new THREE.Box3().setFromObject(perch.group);
+    assert.ok(box.max.y <= 0.25 && box.min.y >= -0.2, `${kind}: leží pod nohama (y ${box.min.y.toFixed(2)}…${box.max.y.toFixed(2)})`);
+    assert.ok(box.getSize(new THREE.Vector3()).x <= 1.25, `${kind}: nepřesahuje šířku draka`);
+    perch.update(1.3);
+    wardrobe.disposePerch(perch);
+  }
+  assert.throws(() => wardrobe.buildPerch(THREE, "throne", 1));
+  assert.throws(() => wardrobe.buildHeadItem(THREE, "lootbox", 1));
+});
+
+test("inventář je napojený: seznamy sedí s agentem, kosmetika mimo masku kliknutí, omezený pohyb (MRK-243)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rs = await read("../../agent-core/src/wardrobe.rs");
+  const list = (name) => JSON.parse(rs.match(new RegExp(`${name}: \\[&str; \\d+\\] =\\s*(\\[[^\\]]*\\])`))[1]);
+  assert.deepEqual(list("ACCESSORY_CHOICES"), wardrobe.ACCESSORY_CHOICES);
+  assert.deepEqual(list("PERCHES"), wardrobe.PERCHES);
+  const html = await read("../../ui/index.html");
+  for (const p of wardrobe.PERCHES) assert.match(html, new RegExp(`<option value="${p}"`), `bidýlko ${p} v nastavení`);
+  assert.match(html, /id="dragon-accessory"/);
+  const ui = await read("../../ui/main.js");
+  assert.match(ui, /invoke\("set_dragon_wardrobe"/);
+  assert.match(await read("../../src-tauri/src/main.rs"), /set_dragon_wardrobe,/);
+  const m = await read("../../ui/mascot.js");
+  assert.match(m, /jarvis\.dataset\.accessory = accessory/);
+  assert.match(m, /jarvis\.dataset\.perch = perch/);
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
+  const alpha = rt.slice(rt.indexOf("const sendAlpha"), rt.indexOf("let alphaRaf"));
+  assert.match(alpha, /const hidden = cosmetics\.visible\(\);/, "maska kliknutí bez kosmetiky (hitbox se nemění)");
+  assert.ok(alpha.indexOf("g.visible = false") < alpha.indexOf("gl.readPixels"), "skrýt před čtením masky");
+  assert.ok(alpha.indexOf("g.visible = true") > alpha.indexOf("gl.readPixels"), "po čtení vrátit");
+  assert.match(rt, /visible: \(\) => \[accessory\?\.group, perch\?\.group, \.\.\.badges\.values\(\)\]/);
+  assert.match(rt, /cosmetics\.watch\(reduceMotion, still\);/);
+  assert.match(rt, /attributeFilter: \["data-perch", "data-roam", "data-roam-reason"\]/);
+  assert.match(rt, /cosmetics\.update\(now, t\);\n    renderer\.render/);
+  assert.match(rt, /updatePerch\(t\);\n    \},/);
+});
+
+// MRK-244: malé okno časovače u draka (ui/timer.js) – stopky a odpočet v agentovi, směna je stav Hubu
+const timerUi = await import("../../ui/timer.js");
+
+test("časovač u draka: formát času a délka odpočtu (MRK-244)", () => {
+  const { clock, parseCountdown } = timerUi;
+  assert.equal(clock(0), "0:00");
+  assert.equal(clock(65_400), "1:05");
+  assert.equal(clock(3_725_000), "1:02:05");
+  assert.equal(clock(-5), "0:00");
+  assert.equal(parseCountdown("10"), 600);
+  assert.equal(parseCountdown("1:30"), 5400);
+  assert.equal(parseCountdown("90s"), 90);
+  assert.equal(parseCountdown("2 h"), 7200);
+  assert.equal(parseCountdown("2,5"), 150);
+  for (const bad of ["", "0", "abc", "25:00", "1:75", "1441", "-5"]) assert.equal(parseCountdown(bad), null, bad);
+});
+
+test("časovač u draka: běžící čas se dopočítá mezi dotazy na agenta (MRK-244)", () => {
+  const { liveMs } = timerUi;
+  assert.equal(liveMs(5000, true, 1000, 3000, 1), 7000, "stopky přičítají");
+  assert.equal(liveMs(5000, true, 1000, 3000, -1), 3000, "odpočet odečítá");
+  assert.equal(liveMs(1000, true, 0, 9000, -1), 0, "odpočet nejde pod nulu");
+  assert.equal(liveMs(5000, false, 0, 9000, 1), 5000, "v pauze stojí");
+});
+
+test("časovač u draka: směna z Hubu jen start / pauza / pokračovat (MRK-244)", () => {
+  const { workView } = timerUi;
+  assert.deepEqual(workView({ status: "idle", timer: null }), { status: "Neběží.", ms: null, action: "start", label: "Začít směnu" });
+  const running = workView({ status: "running", timer: { elapsed_seconds: 60 } }, 1000, 4000);
+  assert.deepEqual([running.ms, running.action], [63_000, "pause"]);
+  const paused = workView({ status: "paused", timer: { elapsed_seconds: 60 } }, 1000, 99_000);
+  assert.deepEqual([paused.ms, paused.action, paused.label], [60_000, "resume", "Pokračovat"]);
+  // ukončení a zahození směny okno nenabízí – v Hubu je náhled a formulář
+  const js = readFileSync(new URL("../../ui/timer.js", import.meta.url), "utf8");
+  assert.doesNotMatch(js, /"finish"|"discard"/);
+  assert.doesNotMatch(js, /innerHTML/, "text jen přes textContent");
+});
+
+test("časovač u draka je zapojený v aplikaci (MRK-244)", () => {
+  const main = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
+  for (const cmd of ["timers_state", "timers_action", "work_timer_state", "work_timer_action"]) {
+    assert.match(main, new RegExp(`timer_window::${cmd},`), cmd);
+  }
+  assert.match(main, /timer_window::tick\(&shared, &app\);/, "odpočet hlídá hlavní smyčka, ne okno");
+  const caps = JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json", import.meta.url), "utf8"));
+  assert.ok(caps.windows.includes("timer"));
+  const menu = readFileSync(new URL("../../src-tauri/src/dragon_menu.rs", import.meta.url), "utf8");
+  assert.match(menu, /"dragon_timer" => Action::Timer/);
 });

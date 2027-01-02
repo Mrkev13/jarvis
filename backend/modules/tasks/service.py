@@ -123,20 +123,58 @@ def task_dict(t: PersonalTask, reminder: Reminder | None, today: date, goals: di
         "done_via_reminder": done and t.status != TASK_DONE,
         "completed_at": t.completed_at.isoformat() if t.completed_at else None,
         "archived": t.archived_at is not None, "bucket": bucket(t, reminder, today), "version": stamp(t),
+        "urgency": _urgency_out(urgency(t, reminder, today)),
     }
 
 
+def _urgency_out(key: str | None) -> dict | None:
+    return None if key is None else {"key": key, "rank": _URGENCY_RANK[key], "label": _URGENCY_LABEL[key]}
+
+
 _PRIORITY_ORDER = {"high": 0, "normal": 1, "low": 2}
+SORTS = ("due", "urgency")
+
+# MRK-263: řazení podle naléhavosti – deterministické skupiny s vysvětlením, nic se neukládá. Odhad času se do
+# pořadí nepočítá (neznámý odhad nesmí vypadat jako fakt); dokončené a archivované úkoly doporučení nemají.
+URGENCY_GROUPS = (
+    ("overdue", "po termínu"),
+    ("soon", f"brzy končí (do {SOON_DAYS} dní)"),
+    ("high", "vysoká priorita"),
+    ("dated", "s termínem"),
+    ("undated", "bez termínu"),
+)
+_URGENCY_RANK = {key: i for i, (key, _) in enumerate(URGENCY_GROUPS)}
+_URGENCY_LABEL = dict(URGENCY_GROUPS)
+
+
+def urgency(t: PersonalTask, reminder: Reminder | None, today: date) -> str | None:
+    """Skupina naléhavosti otevřeného úkolu; None pro hotový nebo archivovaný."""
+    if t.archived_at is not None or is_done(t, reminder):
+        return None
+    if t.due_on is not None and t.due_on < today:
+        return "overdue"
+    if t.due_on is not None and (t.due_on - today).days <= SOON_DAYS:
+        return "soon"
+    if t.priority == "high":
+        return "high"
+    return "dated" if t.due_on is not None else "undated"
 
 
 def _sort_key(t: PersonalTask):
     return (t.due_on or date.max, _PRIORITY_ORDER[t.priority], t.id)
 
 
-def list_tasks(db: Session, view: str = "today", today: date | None = None) -> dict:
+def _urgency_key(t: PersonalTask, reminder: Reminder | None, today: date):
+    # při shodě vždy stejné pořadí: termín (bez termínu na konec), priorita, id
+    return (_URGENCY_RANK[urgency(t, reminder, today) or "undated"],) + _sort_key(t)
+
+
+def list_tasks(db: Session, view: str = "today", today: date | None = None, sort: str = "due") -> dict:
     today = today or today_local()
     if view not in VIEWS:
         raise TaskError(422, "Neznámý filtr.")
+    if sort not in SORTS:
+        raise TaskError(422, "Neznámé řazení.")
     tasks = db.query(PersonalTask).order_by(PersonalTask.id).all()
     reminders = reminders_for(db, tasks)
     goals = goal_titles(db, tasks)
@@ -149,9 +187,12 @@ def list_tasks(db: Session, view: str = "today", today: date | None = None) -> d
             picked.append(t)
     if view in ("done", "archived"):
         picked.sort(key=lambda t: (t.completed_at or t.archived_at or t.updated_at or t.created_at), reverse=True)
+        sort = "due"  # hotové a archivované mimo doporučení – vždy od nejnovějších
+    elif sort == "urgency":
+        picked.sort(key=lambda t: _urgency_key(t, reminders.get(t.reminder_id), today))
     else:
         picked.sort(key=_sort_key)
-    return {"date": today.isoformat(), "view": view, "counts": counts,
+    return {"date": today.isoformat(), "view": view, "sort": sort, "counts": counts,
             "tasks": [task_dict(t, reminders.get(t.reminder_id), today, goals) for t in picked]}
 
 
@@ -363,6 +404,55 @@ def set_archived(db: Session, task_id: int, archived: bool, *, expected_updated_
     _event(db, t, "archived" if archived else "restored",
            f"{'Archivován' if archived else 'Obnoven'} úkol: {t.title}", user_context=user_context)
     return t
+
+
+# ---------- hromadné akce (MRK-268) ----------
+
+BULK_ACTIONS = ("complete", "archive")
+BULK_MAX = 100
+
+
+def _in_target_state(db: Session, t: PersonalTask | None, action: str) -> bool:
+    """Je úkol už ve stavu, kam ho akce vede? (opakovaný požadavek se starou verzí = „už hotovo“, ne chyba)"""
+    if t is None:
+        return False
+    if action == "archive":
+        return t.archived_at is not None
+    return t.archived_at is None and is_done(t, db.get(Reminder, t.reminder_id) if t.reminder_id else None)
+
+
+def bulk_action(db: Session, action: str, items: list[dict], *, user_context: str | None = "manual") -> dict:
+    """Dokončí / archivuje víc úkolů přes stejné doménové služby jako jednotlivá akce (audit a události po úkolu,
+    žádná nová historie). Výsledek po položkách: `done` (provedeno), `already` (už ve stavu – opakovaný požadavek
+    nic nezapíše), `failed` (neexistuje, změnil se, archivovaný…). Služby odmítají dřív, než cokoli změní,
+    takže odmítnutá položka nic nezapíše a ostatní pokračují. Pořadí výsledků = pořadí požadavku, duplicitní id jednou."""
+    if action not in BULK_ACTIONS:
+        raise TaskError(422, "Neznámá hromadná akce.")
+    if not items:
+        raise TaskError(422, "Vyber aspoň jeden úkol.")
+    if len(items) > BULK_MAX:
+        raise TaskError(422, f"Najednou jde nejvýš {BULK_MAX} úkolů.")
+    results, seen = [], set()
+    for item in items:
+        task_id = int(item.get("id") or 0)
+        if task_id in seen:
+            continue
+        seen.add(task_id)
+        expected = item.get("expected_updated_at")
+        try:
+            if action == "complete":
+                t = complete_task(db, task_id, expected_updated_at=expected, user_context=user_context)
+            else:
+                t = set_archived(db, task_id, True, expected_updated_at=expected, user_context=user_context)
+            results.append({"id": task_id, "result": "done", "title": t.title})
+        except TaskError as err:
+            current = db.get(PersonalTask, task_id) if task_id else None
+            already = err.status == 409 and _in_target_state(db, current, action)
+            title = current.title if current else None
+            results.append({"id": task_id, "result": "already" if already else "failed", "title": title,
+                            "error": None if already else err.message})
+    counts = {k: sum(1 for r in results if r["result"] == k) for k in ("done", "already", "failed")}
+    return {"ok": counts["failed"] == 0, "action": action, "counts": counts, "results": results}
 
 
 def set_reminder(db: Session, task_id: int, remind_at_local: str | None, *, user_context: str | None = "manual",
