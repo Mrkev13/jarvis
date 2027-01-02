@@ -96,8 +96,16 @@ def _top_level(cat_id: int | None, cats: dict[int, FinanceCategory]) -> int | No
     return c.parent_id if c is not None and c.parent_id is not None else cat_id
 
 
-def _spending(db: Session, start: date, end: date, transfers: list[int], cats, uncategorized: int) -> list[dict]:
-    """Výdaje (CZK, bez převodů) podle kategorie nejvyšší úrovně: top 5 + „ostatní“."""
+def spending_by_top_category(db: Session, start: date, end: date) -> dict[int, list[int]]:
+    """MRK-255: výdaje v CZK bez převodů a stornovaných řádků podle kategorie nejvyšší úrovně → [částka, počet].
+    Stejné pravidlo jako přehled měsíce (MRK-66) – rozpočty z něj čerpají, aby čísla seděla."""
+    transfers = _transfer_ids(db)
+    uncategorized = builtin_category_id(db.connection(), "uncategorized")
+    return _group_spending(db, start, end, transfers, _categories(db), uncategorized)
+
+
+def _group_spending(db: Session, start: date, end: date, transfers: list[int], cats,
+                    uncategorized: int) -> dict[int, list[int]]:
     rows = (db.query(FinanceTransaction.effective_category_id, func.sum(-FinanceTransaction.amount_minor),
                      func.count(FinanceTransaction.id))
             .filter(_active(), FinanceTransaction.currency == MAIN_CURRENCY, FinanceTransaction.direction == "out",
@@ -111,6 +119,22 @@ def _spending(db: Session, start: date, end: date, transfers: list[int], cats, u
         bucket = grouped.setdefault(key, [0, 0])
         bucket[0] += int(total or 0)
         bucket[1] += int(count)
+    return grouped
+
+
+def other_currency_expense_count(db: Session, start: date, end: date) -> int:
+    """MRK-255: počet výdajů v jiné měně než CZK (bez převodů) – rozpočet je v CZK, nepřepočítávají se."""
+    transfers = _transfer_ids(db)
+    return int(db.query(func.count(FinanceTransaction.id))
+               .filter(_active(), FinanceTransaction.currency != MAIN_CURRENCY, FinanceTransaction.direction == "out",
+                       FinanceTransaction.booked_on >= start, FinanceTransaction.booked_on < end,
+                       ~FinanceTransaction.effective_category_id.in_(transfers)
+                       | FinanceTransaction.effective_category_id.is_(None)).scalar() or 0)
+
+
+def _spending(db: Session, start: date, end: date, transfers: list[int], cats, uncategorized: int) -> list[dict]:
+    """Výdaje (CZK, bez převodů) podle kategorie nejvyšší úrovně: top 5 + „ostatní“."""
+    grouped = _group_spending(db, start, end, transfers, cats, uncategorized)
     ranked = sorted(grouped.items(), key=lambda kv: (-kv[1][0], kv[0]))
     out = [{"category_id": cid, "name": cats[cid].name if cid in cats else "Nezařazeno",
             "amount_minor": amount, "count": count} for cid, (amount, count) in ranked[:TOP_CATEGORIES]]
