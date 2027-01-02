@@ -30,6 +30,12 @@ export function budgetsPath(month: string | null): string {
   return month ? `/finance/budgets?month=${encodeURIComponent(month)}` : "/finance/budgets";
 }
 
+/** „2026-10“ → „10/2026“ (do věty „od …“ bez skloňování). */
+export function monthShort(month: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(month);
+  return m ? `${m[2]}/${m[1]}` : month;
+}
+
 export const STATUS_TONE: Record<BudgetStatus, "success" | "warning" | "danger"> = {
   ok: "success",
   warning: "warning",

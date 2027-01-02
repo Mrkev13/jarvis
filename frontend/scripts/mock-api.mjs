@@ -900,47 +900,6 @@ function mockPeriod(kind, from, to) {
   };
 }
 
-// MRK-255: tvar `GET/PUT /finance/budgets` (budgets.month_budgets) – limit platí od měsíce, čerpání z mock ledgeru.
-const budgetLimits = []; // {category_id, valid_from: "RRRR-MM", limit_minor | null}
-function mockBudgets(month) {
-  const transfers = ledger.categories.find((c) => c.key === "transfers").id;
-  const uncategorized = ledger.categories.find((c) => c.key === "uncategorized").id;
-  const top = ledger.categories.filter((c) => c.kind === "expense" && c.parent_id === null);
-  const spend = new Map();
-  let other = 0;
-  for (const t of ledger.txs) {
-    if (t.voided || t.direction !== "out" || t.category_id === transfers || !t.booked_on.startsWith(month)) continue;
-    if (t.currency !== "CZK") { other += 1; continue; }
-    const c = ledger.categories.find((x) => x.id === t.category_id);
-    const key = c?.parent_id ?? t.category_id ?? uncategorized;
-    const e = spend.get(key) ?? [0, 0];
-    e[0] += Math.abs(t.amount_minor); e[1] += 1;
-    spend.set(key, e);
-  }
-  const limits = new Map();
-  for (const b of [...budgetLimits].sort((a, b) => a.valid_from.localeCompare(b.valid_from))) {
-    if (b.valid_from <= month) limits.set(b.category_id, b);
-  }
-  const budgets = [];
-  for (const [cid, b] of limits) {
-    if (b.limit_minor === null) continue;
-    const [spent, count] = spend.get(cid) ?? [0, 0];
-    const pct = Math.round((100 * spent) / b.limit_minor);
-    budgets.push({ budget_id: cid, category_id: cid, name: ledger.categories.find((c) => c.id === cid)?.name ?? "Kategorie",
-      valid_from: b.valid_from, limit_minor: b.limit_minor, spent_minor: spent, remaining_minor: b.limit_minor - spent, count, pct,
-      status: spent > b.limit_minor ? "over" : spent * 100 >= b.limit_minor * 80 ? "warning" : "ok" });
-  }
-  budgets.sort((a, b) => b.pct - a.pct || a.name.localeCompare(b.name));
-  const budgeted = new Set(budgets.map((b) => b.category_id));
-  const unbudgeted = [...spend].filter(([cid]) => !budgeted.has(cid))
-    .map(([cid, [spent, count]]) => ({ category_id: cid, name: ledger.categories.find((c) => c.id === cid)?.name ?? "Nezařazeno", spent_minor: spent, count }))
-    .sort((a, b) => b.spent_minor - a.spent_minor);
-  return { month, currency: "CZK", budgets, unbudgeted,
-    totals: { limit_minor: budgets.reduce((a, b) => a + b.limit_minor, 0), spent_minor: budgets.reduce((a, b) => a + b.spent_minor, 0) },
-    other_currency_count: other,
-    categories: top.filter((c) => !c.archived).map((c) => ({ id: c.id, name: c.name })).sort((a, b) => a.name.localeCompare(b.name)) };
-}
-
 function mockOverview(month) {
   const [y, m] = month.split("-").map(Number);
   const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
@@ -1190,7 +1149,6 @@ createServer(async (req, res) => {
   if (url.pathname === "/__mock/finance/reset") {
     resetFinanceImport();
     resetLedger();
-    budgetLimits.length = 0;
     return respond(200, { ok: true }, 0);
   }
   if (url.pathname === "/__mock/finance/state") return respond(200, { accounts: financeImport.accounts.length, imports: financeImport.imports.map((i) => i.status) }, 0);
@@ -1216,21 +1174,6 @@ createServer(async (req, res) => {
     }
     const year = /^\d{4}$/.test(url.searchParams.get("year") ?? "") ? Number(url.searchParams.get("year")) : 2026;
     return respond(200, mockPeriod("year", `${year}-01-01`, `${year}-12-31`), 120);
-  }
-  // MRK-255: rozpočty kategorií (jen Finance UI)
-  if (url.pathname === "/finance/budgets" && (req.method === "GET" || req.method === "PUT")) {
-    if (req.method === "GET") {
-      const month = url.searchParams.get("month") ?? "2026-10";
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return respond(422, { detail: "Neplatný měsíc (čekám RRRR-MM)." }, 60);
-      return respond(200, mockBudgets(month), 100);
-    }
-    const cat = ledger.categories.find((c) => c.id === body?.category_id);
-    if (!cat || cat.kind !== "expense" || cat.parent_id !== null) return respond(422, { detail: "Rozpočet jde nastavit jen výdajové kategorii nejvyšší úrovně." }, 60);
-    if (body.limit_minor !== null && !(Number.isInteger(body.limit_minor) && body.limit_minor > 0)) return respond(422, { detail: "Limit musí být kladná částka." }, 60);
-    const i = budgetLimits.findIndex((b) => b.category_id === cat.id && b.valid_from === body.month);
-    if (i >= 0) budgetLimits[i].limit_minor = body.limit_minor;
-    else budgetLimits.push({ category_id: cat.id, valid_from: body.month, limit_minor: body.limit_minor });
-    return respond(200, mockBudgets(body.month), 120);
   }
   // MRK-66: měsíční přehled z mock ledgeru (aktuální měsíc mocku = říjen 2026)
   if (url.pathname === "/finance/overview" && req.method === "GET") {

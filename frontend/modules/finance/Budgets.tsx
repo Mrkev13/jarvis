@@ -9,7 +9,7 @@ import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { formatMinor, minorToInput, parseMinor } from "./ledgerLib";
 import { monthLabel, shiftMonth } from "./overviewLib";
-import { STATUS_TONE, alertText, budgetsPath, remainingText, type MonthBudgets } from "./budgetLib";
+import { STATUS_TONE, alertText, budgetsPath, monthShort, remainingText, type MonthBudgets } from "./budgetLib";
 
 export type BudgetsHandle = { reload: () => Promise<void> };
 
@@ -109,7 +109,7 @@ export function Budgets({ ref }: { ref?: React.Ref<BudgetsHandle> }) {
                         Upravit
                       </Button>
                       <Button size="sm" variant="ghost" disabled={saving} onClick={() => void save(null, b.category_id)}>
-                        Zrušit od {monthLabel(data.month).toLowerCase()}
+                        Zrušit od {monthShort(data.month)}
                       </Button>
                     </div>
                   </Card>
@@ -138,7 +138,7 @@ export function Budgets({ ref }: { ref?: React.Ref<BudgetsHandle> }) {
                 </select>
               )}
             </FormField>
-            <FormField label={`Měsíční limit (Kč) od ${monthLabel(data.month).toLowerCase()}`} className="flex-1" error={error ?? undefined}>
+            <FormField label={`Měsíční limit (Kč) od ${monthShort(data.month)}`} className="flex-1" error={error ?? undefined}>
               {(p) => <input {...p} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={fieldClass} />}
             </FormField>
             <Button type="submit" size="sm" busy={saving} busyLabel="Ukládám…">

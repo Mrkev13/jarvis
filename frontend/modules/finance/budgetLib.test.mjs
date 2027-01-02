@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { alertText, budgetsPath, remainingText } from "./budgetLib.ts";
+import { alertText, budgetsPath, monthShort, remainingText } from "./budgetLib.ts";
 
 test("cesta API s měsícem i bez", () => {
   assert.equal(budgetsPath(null), "/finance/budgets");
@@ -18,4 +18,9 @@ test("zbývá / překročeno", () => {
 test("upozornění jen když je co hlásit", () => {
   assert.equal(alertText([{ status: "ok" }]), null);
   assert.equal(alertText([{ status: "over" }, { status: "warning" }, { status: "warning" }]), "Rozpočty – přes limit: 1, blízko limitu: 2");
+});
+
+test("měsíc do věty", () => {
+  assert.equal(monthShort("2026-10"), "10/2026");
+  assert.equal(monthShort("x"), "x");
 });
