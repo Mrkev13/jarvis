@@ -5,6 +5,7 @@ import type { IconName } from "@/lib/icons";
 import Link from "next/link";
 import { JarvisAvatar } from "@/components/jarvis/JarvisAvatar";
 import { EveningReviewCard } from "@/components/today/EveningReviewCard";
+import { MorningRitualCard } from "@/components/today/MorningRitualCard";
 import { useOpenQuickAdd } from "@/components/quick-add/QuickAddProvider";
 import {
   AccentLine,
@@ -109,6 +110,8 @@ export default function TodayPage() {
         <ActionsContext.Provider value={{ busyKey: actions.busyKey, rowErrors: actions.rowErrors, snoozeOptions: data.snooze_options, run: actions.run }}>
           {resource.error && !offline.offline ? <ErrorState message={`Obnovení selhalo: ${resource.error}`} /> : null}
           <DaySummary data={data} />
+          {/* ranní rituál: priority dne (vlastní dotaz – selhání nerozbije zbytek Dnes); pod souhrnem, ať „Další“ zůstane nahoře */}
+          <MorningRitualCard refreshSignal={`${data.summary.done}:${data.summary.remaining}:${data.summary.attention}`} />
           <Section id="attention" title="Vyžaduje pozornost" icon="alert" error={data.errors.attention}>
             {data.attention.length ? (
               <ItemList label="Vyžaduje pozornost" items={data.attention} />
