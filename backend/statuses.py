@@ -60,6 +60,16 @@ TASK_OPEN = "open"
 TASK_DONE = "done"
 TASK_STATUSES = (TASK_OPEN, TASK_DONE)
 TASK_PRIORITIES = ("low", "normal", "high")
+# MRK-235: položka Inboxu (InboxItem.status). new = nezpracovaná; processed = převedená na záznam (odkaz
+# result_type/result_id) nebo ručně vyřízená; archived = odložená bez výsledku (jde vrátit mezi nezpracované).
+INBOX_NEW = "new"
+INBOX_PROCESSED = "processed"
+INBOX_ARCHIVED = "archived"
+INBOX_STATUSES = (INBOX_NEW, INBOX_PROCESSED, INBOX_ARCHIVED)
+# MRK-234: osobní projekt (PersonalProject.status). Archivace je zvlášť (`archived_at`), ne stav; nic se nemaže.
+PROJECT_ACTIVE = "active"
+PROJECT_DONE = "done"
+PROJECT_STATUSES = (PROJECT_ACTIVE, PROJECT_DONE)
 # MRK-252: 3D tisk – stav modelu (Print3dModel.status; archivace zvlášť přes `archived_at`) a pokusu o tisk
 # (PrintAttempt.status). Úspěšný pokus udělá z modelu „printed" ve stejné transakci (odvozeno z historie pokusů).
 PRINT_MODEL_IDEA = "idea"

@@ -178,6 +178,23 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Doplňky jsou malé samostatné modely poskládané za běhu (`ui/dragon-season.js`, desítky až stovky trojúhelníků).
   Model draka (GLB) se nemění; čepice a dýně jsou připnuté k hlavě, takže se hýbou s ní.
 
+### Inventář doplňků a bidýlko (MRK-243)
+
+- Okno → Jarvis na ploše → Vzhled → **Doplněk na hlavě**: „Podle sezóny“ (výchozí, chování MRK-214), „Žádný“
+  (základní drak), nebo předmět z inventáře – zimní čepice, dýně, **koruna** a **herní sluchátka**. Drak nosí vždy
+  nejvýš jeden doplněk; zvolený předmět přebije sezónní (ohňostroj zůstává jen sezónní).
+- Koruna se odemkne odznakem „návyky bez vynechání“, sluchátka odznakem „M-ko ve hrách“ (MRK-215). Odemčení se
+  uloží v nastavení agenta (`mascot_unlocked`) a platí i po restartu a po skončení odznaku; zamčené předměty jsou
+  v seznamu vidět, ale nejdou vybrat. Žádné obchody, lootboxy ani placená kosmetika.
+- **Bidýlko**: bez podstavce (výchozí), holografický prsten, šestiúhelníková plošina nebo větev. Je vidět jen
+  doma v klidu; při cestě a odpočinku u okna zmizí.
+- Volba (`mascot_accessory`, `mascot_perch`) se uloží v nastavení a zachová se po restartu; neznámou nebo
+  zamčenou hodnotu (ruční úprava configu) agent pošle jako výchozí.
+- Kosmetika nemění hitbox ani chování: maska průchozího kliknutí se kreslí bez doplňku, bidýlka i odznaků
+  (`sendAlpha` v `mascot3d.js`), okno má stejnou velikost a pohyb se neřídí vzhledem. Modely jsou malé (stovky
+  trojúhelníků, test drží limit 3000) a staví se jen při změně volby. Logika: `agent-core/src/wardrobe.rs`,
+  `ui/dragon-wardrobe.js`.
+
 ### Zvuky draka (MRK-189)
 
 - **Výchozí vypnuto.** Zapíná se v okně → Jarvis na ploše → Zvuky; tam je i hlasitost (0–100 %, výchozí 60 %).

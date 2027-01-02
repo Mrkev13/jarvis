@@ -4,14 +4,14 @@ MRK-252: 3D tisk – tabulky `print_models` (model / projekt: název, zdrojový 
 metadata souboru modelu, archivace) a `print_attempts` (pokus o tisk: den, materiál, počet, odhad a skutečná doba,
 stav, výsledek, volitelný ruční náklad). Jen nové tabulky, nic existujícího se nemění; downgrade je zahodí.
 
-Revision ID: 0055_printing
-Revises: 0054_calendar_google_links
+Revision ID: 0058_printing
+Revises: 0057_record_links
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0055_printing"
-down_revision = "0054_calendar_google_links"
+revision = "0058_printing"
+down_revision = "0057_record_links"
 branch_labels = None
 depends_on = None
 

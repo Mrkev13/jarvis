@@ -4,7 +4,7 @@ Evidence 3D modelů a pokusů o tisk. Modul `printing` (`backend/modules/printin
 stránka `/printing`. **Ve výchozím stavu je vypnutý** – zapíná se v Nastavení → Moduly, až bude tiskárna k dispozici.
 Vypnutí data nemaže. Žádné řízení tiskárny, žádná hardwarová závislost a žádná duplicita se slicerem.
 
-## Data (migrace `0055_printing`)
+## Data (migrace `0058_printing`)
 
 - `print_models` – model / projekt:
   - název, zdrojový odkaz (jen `http(s)://`), výchozí materiál, poznámka;

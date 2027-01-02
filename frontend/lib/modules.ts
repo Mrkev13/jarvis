@@ -18,6 +18,8 @@ import { TASKS_UI } from "../modules/tasks/manifest.ts";
 import { PRINTING_UI } from "../modules/printing/manifest.ts";
 import { FLASHCARDS_UI } from "../modules/flashcards/manifest.ts";
 import { QUIZZES_UI } from "../modules/quizzes/manifest.ts";
+import { INBOX_UI } from "../modules/inbox/manifest.ts";
+import { PROJECTS_UI } from "../modules/projects/manifest.ts";
 import { WOW_UI } from "../modules/wow/manifest.ts";
 import { TRADING_UI } from "../modules/trading/manifest.ts";
 import { COMPUTER_UI } from "../modules/computer/manifest.ts";
@@ -67,7 +69,8 @@ export const MODULES: ModuleDef[] = [
   { id: "printing", label: "3D tisk", defaultEnabled: false, implemented: true, capabilities: ["nav", "search"], entityTypes: ["print_model"], routes: ["/printing"], quickAddKinds: [] },
   { id: "flashcards", label: "Kartičky", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "today"], entityTypes: ["flashcard", "flashcard_deck"], routes: ["/flashcards"], quickAddKinds: [] },
   { id: "quizzes", label: "Testy", defaultEnabled: true, implemented: true, capabilities: ["nav", "search"], entityTypes: ["quiz_attempt", "quiz_question"], routes: ["/quizzes"], quickAddKinds: [] },
-  planned("projects", "Projekty"),
+  { id: "inbox", label: "Inbox", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "ai_context"], entityTypes: ["inbox_item"], routes: ["/inbox"], quickAddKinds: [] },
+  { id: "projects", label: "Projekty", defaultEnabled: true, implemented: true, capabilities: ["nav", "search", "ai_context"], entityTypes: ["personal_project"], routes: ["/projects"], quickAddKinds: [] },
   planned("knowledge", "Znalosti"),
   planned("car", "Auto"),
   planned("travel", "Cestování"),
@@ -120,6 +123,8 @@ export const MODULE_UI: Record<string, ModuleUi> = {
   printing: PRINTING_UI,
   flashcards: FLASHCARDS_UI,
   quizzes: QUIZZES_UI,
+  inbox: INBOX_UI,
+  projects: PROJECTS_UI,
   wow: WOW_UI,
   trading: TRADING_UI,
   computer: COMPUTER_UI,
