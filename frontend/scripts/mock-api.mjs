@@ -150,6 +150,14 @@ const GET_ROUTES = {
   "/briefing/today": () => fixture("briefing"),
   "/weekly-review": () => fixture("weekly-review"),
   "/weekly-review/history": () => fixture("weekly-history"),
+  // Týdenní statistiky – tvar weekly_stats.payload (Metric.as_dict), syntetická čísla
+  "/weekly-review/stats": () => ({ week_start: "2026-10-05", partial: true, stats: [
+    { key: "work_hours", label: "Odpracováno", unit: "h", cur: 6, prev: 2, cur_text: "6 h", prev_text: "2 h", delta_text: "+4 h (+200 %)", trend: "up", note: "", url: "/work" },
+    { key: "study_hours", label: "Studium (příprava na zkoušky, testy)", unit: "h", cur: 2.5, prev: 4, cur_text: "2,5 h", prev_text: "4 h", delta_text: "−1,5 h (−38 %)", trend: "worse", note: "", url: "/school" },
+    { key: "game_hours", label: "Hry na PC", unit: "h", cur: 3, prev: 1, cur_text: "3 h", prev_text: "1 h", delta_text: "+2 h (+200 %)", trend: "up", note: "", url: "/devices" },
+    { key: "habits_done", label: "Splněné návyky", unit: "", cur: 9, prev: 6, cur_text: "9", prev_text: "6", delta_text: "+3", trend: "better", note: "vynecháno 2", url: "/habits" },
+    { key: "deadlines_met", label: "Termíny splněné včas", unit: "", cur: 3, prev: 3, cur_text: "3", prev_text: "3", delta_text: "±0", trend: "same", note: "po termínu 1", url: "/school" },
+  ] }),
   "/notifications/summary": () => fixture("notifications-summary"),
   "/notifications": () => fixture("notifications").filter((n) => !watchState.snoozed.some((s) => s.id === n.id)),
   "/push/config": () => fixture("push-config"),
