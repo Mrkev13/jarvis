@@ -106,3 +106,8 @@ def system_diagnostics():
 from ai_budget_router import router as _ai_budget_router  # noqa: E402
 
 router.include_router(_ai_budget_router)
+
+# Systém → Zdraví Hubu (`/system/hub-health`) – jeden přehled provozu nad stejnými zdroji.
+from hub_health import router as _hub_health_router  # noqa: E402
+
+router.include_router(_hub_health_router)
