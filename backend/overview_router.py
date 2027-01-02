@@ -1,4 +1,5 @@
-"""Přehledy (MRK-224, vyčleněno z `main.py`): Řídicí centrum, „Co se změnilo", denní osa a Aktivita.
+"""Přehledy (MRK-224, vyčleněno z `main.py`): Řídicí centrum, „Co se změnilo", denní osa a Aktivita; Téma napříč
+Hubem (`GET /topic`, topic_service).
 
 Jen čtení a deterministické skládání (bez LLM). Cesty a tvary odpovědí jsou stejné jako dřív v `main.py` (P17).
 Session se bere z `database.SessionLocal` v okamžiku volání (testy ji nahrazují).
@@ -24,6 +25,7 @@ from planner_service import generate_plan
 from time_utils import today_local
 from timeline_service import get_day_timeline
 import load_map_service
+import topic_service
 
 router = APIRouter()
 
@@ -251,5 +253,15 @@ def exam_prep_summary(exam_id: int):
         return build_exam_summary(db, current_access(), exam_id)
     except PrepError as error:
         raise HTTPException(status_code=error.status, detail={"code": error.code, "message": str(error)}) from None
+    finally:
+        db.close()
+
+
+@router.get("/topic")
+def topic_get(q: str = ""):
+    """Vše k jednomu tématu napříč Hubem (bez Finance). Chráněné globální auth dependency; dotaz se neloguje."""
+    db = database.SessionLocal()
+    try:
+        return topic_service.topic(db, q)
     finally:
         db.close()
