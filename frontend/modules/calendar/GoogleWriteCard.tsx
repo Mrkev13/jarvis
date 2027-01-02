@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button, Card, CardHeader, ConfirmDialog, ErrorState, FormField, fieldClass, StatusBadge } from '@/components/ui';
 import { apiJson, errorMessage, jsonBody } from '@/lib/api';
+import { GoogleSchoolSection } from './GoogleSchoolSection';
 import { googleWriteView, projectionView, type GoogleWriteStatus } from './lib';
 
 /**
@@ -105,6 +106,7 @@ export function GoogleWriteCard({ status, onChanged }: { status: GoogleWriteStat
           </div>
         </div>
       ) : null}
+      {status.connected ? <GoogleSchoolSection calendarName={status.calendar_name} /> : null}
       <ConfirmDialog
         open={confirmProjection !== null}
         title={confirmProjection === 'on' ? 'Zapisovat rozvrh do Googlu?' : 'Vypnout rozvrh v Googlu?'}
