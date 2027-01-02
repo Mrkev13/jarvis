@@ -25,10 +25,15 @@ from time_utils import today_local, utc_now
 MAX_WORDS = 9
 _DONE = ("done", "past")
 
-# Fráze (bez diakritiky, malými písmeny). Záměr musí sedět CELÝ: klíčová slova + nic podezřelého navíc.
-_OPEN_TASKS = re.compile(r"\bkolik\b.*\bukol")
+# Fráze (bez diakritiky, malými písmeny). Záměr musí sedět CELÝ (fullmatch bez interpunkce): jen povolená slova
+# v povoleném pořadí. Jakýkoli filtr navíc (hotových, školních, zítra, v práci…) = jiný dotaz → chat (review #288).
+_OPEN_WORD = r"(?:otevrenych|nesplnenych|nedokoncenych|nehotovych)"
+_OPEN_TASKS = re.compile(
+    rf"(?:a\s+)?kolik(?:\s+(?:ted|jeste|vlastne))?(?:\s+(?:mam|je|jsou))?(?:\s+(?:ted|jeste))?"
+    rf"(?:\s+{_OPEN_WORD})?(?:\s+osobnich)?\s+ukolu(?:\s+(?:mam|je|jsou))?(?:\s+(?:ted|jeste))?(?:\s+{_OPEN_WORD})?")
 _NEXT_DEADLINE = re.compile(
-    r"\b(nejblizsi|dalsi|nejbliz)\b.*\b(termin|deadline|uzaverk)|\bco me ceka nejdriv\b|\bco mam nejdriv\b")
+    r"(?:(?:jaky|kdy|co)\s+(?:je|mam)\s+)?(?:muj\s+)?(?:nejblizsi|dalsi)\s+(?:termin|deadline|uzaverka)"
+    r"|co\s+me\s+ceka\s+nejdriv|co\s+mam\s+nejdriv")
 # Cokoli z toho = nejasné / jiný záměr → chat (zápis, Finance, škola zvlášť, čas, srovnání…)
 _BLOCKERS = re.compile(
     r"\b(oznac|smaz|pridej|zaloz|vytvor|zmen|uprav|presun|dokonc|archiv|posun|odloz|udelej|napis)"
@@ -41,7 +46,9 @@ def detect(prompt: str | None) -> str | None:
     text = " ".join(fold_text(prompt or "").split())
     if not text or len(text.split()) > MAX_WORDS or text.count("?") > 1 or _BLOCKERS.search(text):
         return None
-    hits = [name for name, pat in (("open_tasks", _OPEN_TASKS), ("next_deadline", _NEXT_DEADLINE)) if pat.search(text)]
+    phrase = " ".join(re.sub(r"[^a-z0-9 ]", " ", text).split())
+    hits = [name for name, pat in (("open_tasks", _OPEN_TASKS), ("next_deadline", _NEXT_DEADLINE))
+            if pat.fullmatch(phrase)]
     return hits[0] if len(hits) == 1 else None
 
 

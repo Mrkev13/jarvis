@@ -27,6 +27,10 @@ ALL_ON = ModuleAccess({})
 @pytest.mark.parametrize("prompt,intent", [
     ("Kolik mám otevřených úkolů?", "open_tasks"),
     ("kolik úkolů mám", "open_tasks"),
+    ("Kolik mám úkolů?", "open_tasks"),
+    ("kolik je nesplněných osobních úkolů", "open_tasks"),
+    ("Kolik úkolů mám ještě otevřených?", "open_tasks"),
+    ("Jaký je nejbližší deadline", "next_deadline"),
     ("Jaký je můj nejbližší termín?", "next_deadline"),
     ("další termín?", "next_deadline"),
     ("Co mě čeká nejdřív?", "next_deadline"),
@@ -46,6 +50,18 @@ def test_detect_known(prompt, intent):
     "kolik mám připomínek",                        # mimo sadu
     "kolik mám otevřených úkolů ve škole a v práci a co s nimi mám dělat dál",  # dlouhé
     "co mám dnes",                                 # řeší denní plán (planner), ne tady
+    # review #288: filtr, který rychlá odpověď neumí, nesmí spadnout do „všech otevřených úkolů“
+    "Kolik mám hotových úkolů?",                   # stav
+    "Kolik mám školních úkolů?",                   # jiné záznamy
+    "Kolik mám úkolů zítra?",                      # období
+    "kolik úkolů mám na zítra",
+    "kolik mám úkolů v práci",
+    "kolik úkolů po termínu",
+    "kolik mám dnešních úkolů",
+    "kolik splněných úkolů",
+    "kolik úkolů s vysokou prioritou",
+    "jaký je nejbližší termín zkoušky",            # termín jen jedné oblasti
+    "další termín ve škole",
 ])
 def test_detect_ambiguous_or_other_goes_to_chat(prompt):
     assert qa.detect(prompt) is None
