@@ -26,7 +26,6 @@
     "desktop/ui/mascot3d.js": 978,
     "frontend/app/goals/page.tsx": 778,
     "frontend/app/school/page.tsx": 1186,
-    "frontend/app/wot/page.tsx": 646,
-    "frontend/components/dashboard/widgets.tsx": 687
+    "frontend/app/wot/page.tsx": 646
   }
 }
