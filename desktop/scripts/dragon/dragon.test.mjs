@@ -1133,3 +1133,11 @@ test("časovač u draka je zapojený v aplikaci (MRK-244)", () => {
   const menu = readFileSync(new URL("../../src-tauri/src/dragon_menu.rs", import.meta.url), "utf8");
   assert.match(menu, /"dragon_timer" => Action::Timer/);
 });
+
+test("kouč soustředění: věta o bloku nepřepíše ani neztratí rozepsanou zprávu (Codex review #326)", () => {
+  const { withDraft } = chatUi;
+  const draft = "Zapiš do Hubu můj blok soustředění: dnes 14:05–14:30, 25 min. Šlo o: ";
+  assert.equal(withDraft("", draft), draft);
+  assert.equal(withDraft("  \n", draft), draft);
+  assert.equal(withDraft("Already typed unfinished question  ", draft), `Already typed unfinished question\n${draft}`);
+});

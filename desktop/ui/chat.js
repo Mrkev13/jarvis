@@ -53,6 +53,13 @@ export function afterLostSend(before, view, text) {
 /** Enter odešle, Shift+Enter dělá nový řádek (a během psaní IME nic). */
 export const sendsOnKey = (e) => e.key === "Enter" && !e.shiftKey && !e.isComposing;
 
+// kouč soustředění: věta o bloku se vloží vždy (agent ji vydá jen jednou). Rozepsaný text zůstane a věta se
+// připojí na nový řádek – nic se neztratí (Codex review #326).
+export function withDraft(current, draft) {
+  if (!current.trim()) return draft;
+  return `${current.replace(/\s+$/, "")}\n${draft}`;
+}
+
 function mount() {
   const tauri = window.__TAURI__;
   if (!tauri) return;
@@ -230,7 +237,7 @@ function mount() {
       return;
     }
     if (typeof text !== "string" || !text) return;
-    if (!input.value.trim()) input.value = text;
+    input.value = withDraft(input.value, text);
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   };
