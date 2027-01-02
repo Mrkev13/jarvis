@@ -144,6 +144,26 @@ class EvaluationTestCase(RitualBase):
         self.assertEqual(mr.evaluate(sel, today, set())["done"], 1)
 
 
+class DisabledModuleTestCase(RitualBase):
+    def test_priority_of_disabled_module_is_hidden_everywhere(self):
+        self.save(["assignment:1", "reminder:1"])
+        off = ModuleAccess({"calendar": False, "school": False})
+        empty = {"date": "2026-10-10", "timeline": [], "attention": [], "priorities": []}
+        with patch("today_service.build_today", return_value=empty):
+            body = mr.payload(self.db, MORNING, access=off)
+        self.assertEqual([p["ref"] for p in body["priorities"]["items"]], ["reminder:1"], "školní priorita skrytá")
+        self.assertNotIn("Laboratorní protokol", str(body))
+        evening = er.build(self.db, EVENING, access=off)
+        self.assertEqual([p["ref"] for p in evening["priorities"]["items"]], ["reminder:1"])
+        self.assertTrue(evening["summary"].endswith("priority dne 0/1."), evening["summary"])
+        with patch("module_registry.current_access", return_value=off), \
+                patch("device_mascot_bridge._game_minutes", return_value=0):
+            texts = [e["text"] for e in bridge.events(self.db, MORNING)["events"]]
+        self.assertFalse(any("Laboratorní protokol" in t for t in texts), texts)
+        # po zapnutí se uložený výběr vrátí
+        self.assertEqual(mr.for_today(self.db, MORNING, access=self.access)["total"], 2)
+
+
 class DragonTestCase(RitualBase):
     def events(self, now):
         with patch("module_registry.current_access", return_value=self.access), \

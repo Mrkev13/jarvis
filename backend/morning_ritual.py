@@ -100,7 +100,16 @@ def load_selection(db, day: date) -> list[dict]:
     return stored["items"] if stored["date"] == day.isoformat() else []
 
 
-def save_selection(db, refs, today: dict, *, now: datetime | None = None) -> list[dict]:
+def visible_selection(db, day: date, access=None) -> list[dict]:
+    """Uložené priority jen z modulů, které teď smí do Dnes (vypnutý modul = jeho priorita se nikde neukáže ani
+    nevyhodnotí; uložený záznam zůstává, po zapnutí se vrátí)."""
+    if access is None:
+        from module_registry import current_access
+        access = current_access()
+    return [p for p in load_selection(db, day) if access.allows_ref(p["ref"], "today")]
+
+
+def save_selection(db, refs, today: dict, *, now: datetime | None = None, access=None) -> list[dict]:
     """Uloží výběr (nejvýš 3 refy z dnešních kandidátů) + Aktivita v jedné transakci; commit dělá volající.
     Prázdný seznam = výběr zrušen. Nezměněný výběr = žádný zápis."""
     if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
@@ -112,7 +121,7 @@ def save_selection(db, refs, today: dict, *, now: datetime | None = None) -> lis
     now = now or utc_now()
     day = to_local(now).date()
     by_ref = {c["ref"]: c for group in candidates(today).values() for c in group}
-    before = load_selection(db, day)
+    before = visible_selection(db, day, access)
     kept = {p["ref"]: p for p in before}  # už vybraná položka zůstává vybratelná, i když mezitím zmizela z kandidátů
     items = []
     for ref in refs:
@@ -151,7 +160,7 @@ def for_today(db, now: datetime | None = None, *, today: dict | None = None, acc
     import today_service
 
     now = now or utc_now()
-    selection = load_selection(db, to_local(now).date())
+    selection = visible_selection(db, to_local(now).date(), access)
     if not selection:
         return {"items": [], "done": 0, "total": 0}
     today = today if today is not None else today_service.build_today(db, now, access=access)
@@ -164,7 +173,7 @@ def payload(db, now: datetime | None = None, *, access=None) -> dict:
 
     now = now or utc_now()
     today = today_service.build_today(db, now, access=access)
-    selection = load_selection(db, to_local(now).date())
+    selection = visible_selection(db, to_local(now).date(), access)
     closed = today_service.closed_refs(db, now, access=access) if selection else set()
     return {
         "date": today["date"],
