@@ -145,7 +145,7 @@ class RouteSelectionTestCase(unittest.TestCase):
         self.assertEqual(_names(route) & WRITE_NAMES, CREATE_NAMES)
         mutate = route_tools(["smaž to"])
         self.assertEqual(mutate.reason, REASON_WRITE_UNKNOWN)
-        self.assertEqual(_names(mutate) & WRITE_NAMES, {"modify_records", "manage_reminder", "manage_task"})
+        self.assertEqual(_names(mutate) & WRITE_NAMES, {"modify_records", "manage_reminder", "manage_task", "manage_inbox"})
 
     def test_supersede_wording_routes_to_modify_records(self):
         # MRK-111: „X nahrazuje Y“ = nahrazení vzpomínky přes modify_records (supersede), ne nová vzpomínka navíc
@@ -196,6 +196,11 @@ class RouteSelectionTestCase(unittest.TestCase):
         self.assertNotIn("manage_task", names)
         self.assertIn("manage_task", _names(route_tools(["označ osobní úkol pojištění jako hotový"])))
         self.assertNotIn("add_task", _names(route_tools(["kolik hodin jsem dnes pracoval?"])))
+
+    def test_inbox_routing(self):
+        # MRK-235: zařazení položky Inboxu (mutace) jen manage_inbox; běžné dotazy ho nedostanou
+        self.assertIn("manage_inbox", _names(route_tools(["označ položku v inboxu jako vyřízenou"])))
+        self.assertNotIn("manage_inbox", _names(route_tools(["kolik jsem utratil za oběd?"])))
 
     def test_mutation_tool_not_exposed_for_questions_or_creates(self):
         for msg in ("mám hotové všechny úkoly?", "kolik jsem utratil za oběd?", "přidej výdaj 300 Kč za oběd",

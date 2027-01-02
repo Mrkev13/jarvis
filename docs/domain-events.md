@@ -68,6 +68,9 @@ declaration. Pilot types:
 | `quizzes.attempt.finished` | `modules/quizzes/service.finish_attempt` (MRK-239; odpovědi a skóre i v `quiz_attempt_items`) | `attempt_id`, `question_count`, `correct_count`, `score_pct` |
 | `tasks.task.restored` | `modules/tasks/service.set_archived` (MRK-233) | `task_id` |
 | `flashcards.card.reviewed` | `modules/flashcards/service.review_card` (MRK-238; každé ohodnocení kartičky, historie i v `flashcard_reviews`) | `card_id`, `deck_id`, `grade`, `interval_days`, `due_on` |
+| `inbox.item.processed` | `modules/inbox/service.mark_processed` (MRK-235; převod přes `inbox_conversions` ve stejné transakci jako vznik úkolu / připomínky, nebo ručně vyřízeno) | `item_id`, `result_type`, `result_id` |
+| `inbox.item.archived` | `modules/inbox/service.set_archived` (MRK-235; nic se nemaže) | `item_id` |
+| `inbox.item.restored` | `modules/inbox/service.set_archived` (MRK-235) | `item_id` |
 | `fitness.exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.rehab_exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.workout.created` / `.updated` | `modules/fitness/service` | `id`, `date`, `count` |
