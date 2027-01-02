@@ -30,7 +30,7 @@ test("tokens: sizes, stroke, fillable, name guard", () => {
 
 const PICTOGRAPH = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}]/u;
 test("migrated screens use icons, not functional emoji", () => {
-  for (const file of ["../components/dashboard/widgets.tsx", "../app/page.tsx", "../app/today/page.tsx", "../components/WeeklyReviewCard.tsx",
+  for (const file of ["../components/dashboard/widgets.tsx", "../components/dashboard/gamesWidget.tsx", "../app/page.tsx", "../app/today/page.tsx", "../components/WeeklyReviewCard.tsx",
     "../components/NotificationsBell.tsx", "../components/wot/MilestoneCard.tsx", "../components/wot/replays/ReplayRow.tsx"]) {
     const code = readFileSync(new URL(file, import.meta.url), "utf8")
       .split("\n")
