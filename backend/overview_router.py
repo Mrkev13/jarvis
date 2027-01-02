@@ -253,3 +253,9 @@ def exam_prep_summary(exam_id: int):
         raise HTTPException(status_code=error.status, detail={"code": error.code, "message": str(error)}) from None
     finally:
         db.close()
+
+
+# Měsíční archiv „co se stalo" (Markdown + tisk) – vlastní soubor, připojený sem, aby main.py nerostl (P16)
+from monthly_archive_router import router as monthly_archive_router  # noqa: E402
+
+router.include_router(monthly_archive_router)
