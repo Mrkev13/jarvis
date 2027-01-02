@@ -328,6 +328,27 @@ def test_anything_but_the_same_pr_changes_needs_a_new_review(tmp_path, case):
     assert final(out) == 'pending', (case, out['statuses'])
 
 
+def binary_case(tmp_path, old, now):
+    one = lambda extra: cmp([{'filename': 'asset.bin', 'status': 'modified', 'changes': 0, **extra}])
+    return run_gate(tmp_path, reviews=[review(MERGE, commit=OLD)],
+                    compare={f'{OLD}...{HEAD}': cmp([]), f'main...{OLD}': one(old), f'main...{HEAD}': one(now)})
+
+
+@needs_node
+@pytest.mark.parametrize('old,now', [
+    ({}, {}),                                   # Codex review #310: no patch, changes=0, no blob SHA
+    ({'sha': '1' * 40}, {'sha': '2' * 40}),     # binary content changed since the verdict
+    ({'sha': '1' * 40}, {}),
+])
+def test_a_file_without_a_patch_is_carried_only_with_the_same_blob(tmp_path, old, now):
+    assert final(binary_case(tmp_path, old, now)) == 'pending'
+
+
+@needs_node
+def test_an_unchanged_binary_file_keeps_the_verdict(tmp_path):
+    assert final(binary_case(tmp_path, {'sha': '1' * 40}, {'sha': '1' * 40})) == 'success'
+
+
 @needs_node
 def test_too_many_files_to_compare_is_never_carried(tmp_path):
     many = [{'filename': f'f{i}.ts', 'status': 'added', 'changes': 1, 'patch': '@@ -0,0 +1 @@\n+x'} for i in range(300)]

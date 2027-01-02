@@ -361,7 +361,7 @@ commit**, posted by the repository owner's account and not dismissed, contains t
   the base (`base...commit` via the compare API: file, status and hunk bodies, line numbers ignored - like
   `git patch-id`) are identical on both commits, the verdict is carried to the head. The status says so
   ("carried from abc1234: same PR changes after merging main"). A conflict resolved by hand, a new commit, a newer
-  `BLOCK`, a file without a patch (binary, too large) or 300+ changed files = no carry, a new review is needed.
+  `BLOCK`, a file without a patch (binary, too large) whose blob SHA differs or is missing, or 300+ changed files = no carry, a new review is needed.
 
 Each pass sets `pending` first and any API error ends in `error` (fail closed). The gate **never merges** and never
 enables GitHub auto-merge.

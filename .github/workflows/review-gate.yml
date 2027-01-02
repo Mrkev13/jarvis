@@ -97,8 +97,12 @@ jobs:
               if (files.length >= MAX_COMPARE_FILES) return null;
               const parts = [];
               for (const f of files) {
-                if (typeof f.patch !== 'string' && (f.changes || 0) > 0) return null;   // binary or too large
-                const patch = (f.patch || '').replace(/^@@ [^\n]*$/gm, '@@');
+                // No patch (binary, too large, pure rename): only the file's blob SHA can prove it did not change.
+                // Without one the comparison proves nothing - fail closed, whatever `changes` says.
+                let patch;
+                if (typeof f.patch === 'string') patch = f.patch.replace(/^@@ [^\n]*$/gm, '@@');
+                else if (typeof f.sha === 'string' && f.sha) patch = `blob ${f.sha}`;
+                else return null;
                 parts.push(`${f.status} ${f.previous_filename || ''} ${f.filename}\n${patch}`);
               }
               return parts.sort().join('\n\0\n');
