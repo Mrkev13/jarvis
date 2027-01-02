@@ -90,12 +90,22 @@ def game_hours(db: Session, p) -> float:
 
 
 def habits(db: Session, p) -> tuple[int, int]:
-    """(splněno, vynecháno) záznamů návyků v pražských dnech rozsahu."""
-    from modules.habits.models import HabitEntry
-    rows = dict(db.query(HabitEntry.state, func.count(HabitEntry.id))
-                .filter(HabitEntry.date >= p.first_day, HabitEntry.date <= p.last_day)
-                .group_by(HabitEntry.state).all())
-    return int(rows.get("done", 0)), int(rows.get("missed", 0))
+    """(splněno, vynecháno) v pražských dnech rozsahu. „Vynecháno“ je v Návycích odvozené (den bez záznamu po
+    začátku sledování, `service.day_state`), ne jen uložené; den konce rozsahu, který ještě běží, se nepočítá."""
+    from modules.habits.models import Habit, HabitEntry
+    from modules.habits.service import day_state
+    today = to_local(p.end).date()  # konec o půlnoci = celý poslední den už uplynul
+    entries = {(e.habit_id, e.date): e for e in db.query(HabitEntry)
+               .filter(HabitEntry.date >= p.first_day, HabitEntry.date <= p.last_day)}
+    done = missed = 0
+    for h in db.query(Habit).all():
+        d = p.first_day
+        while d <= p.last_day:
+            state = day_state(h, d, entries.get((h.id, d)), today)
+            done += state == "done"
+            missed += state == "missed"
+            d += timedelta(days=1)
+    return done, missed
 
 
 def deadlines(db: Session, p, *, school: bool, tasks: bool) -> tuple[int, int]:

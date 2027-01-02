@@ -2,7 +2,7 @@
 import os
 import sys
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
@@ -70,8 +70,8 @@ class StatsBase(unittest.TestCase):
                              last_seen_at=utc(2, 19), ended_at=utc(2, 19)),
             DeviceAppSession(device_id=2, app_id="wot", app_name="World of Tanks", started_at=utc(9, 10),
                              last_seen_at=utc(9, 15), ended_at=utc(9, 15)),
-            # návyky: 3 splněné + 1 vynechaný, minulý týden 1 splněný
-            Habit(id=1, name="Běh"),
+            # návyky: 3 splněné + 1 vynechaný zapsaný + 2 odvozené (pá, so bez záznamu; neděle běží); minule 1
+            Habit(id=1, name="Běh", created_at=utc(1, 8) - timedelta(days=30)),
             *[HabitEntry(habit_id=1, date=date(2026, 10, d), state="done") for d in (5, 6, 7)],
             HabitEntry(habit_id=1, date=date(2026, 10, 8), state="missed"),
             HabitEntry(habit_id=1, date=date(2026, 9, 29), state="done"),
@@ -101,7 +101,7 @@ class StatsTestCase(StatsBase):
         self.assertEqual((s["work_hours"].cur, s["work_hours"].prev), (6, 2))
         self.assertEqual((s["study_hours"].cur, s["study_hours"].prev), (2, 2), "1,5 h blok + 0,5 h test; strop 2 h")
         self.assertEqual((s["game_hours"].cur, s["game_hours"].prev), (3, 1), "bez Discordu a zrušeného PC")
-        self.assertEqual((s["habits_done"].cur, s["habits_done"].prev, s["habits_done"].note), (3, 1, "vynecháno 1"))
+        self.assertEqual((s["habits_done"].cur, s["habits_done"].prev, s["habits_done"].note), (3, 1, "vynecháno 3"))
         self.assertEqual((s["deadlines_met"].cur, s["deadlines_met"].prev, s["deadlines_met"].note), (2, 1, "po termínu 1"))
         self.assertEqual(s["habits_done"].trend, "better")
         self.assertEqual(s["game_hours"].trend, "up", "hry nemají hodnocení lepší/horší")
@@ -120,6 +120,10 @@ class StatsTestCase(StatsBase):
         self.assertEqual(s["study_hours"].cur, 1.5, "jen příprava (Testy vypnuté)")
         self.assertEqual(s["deadlines_met"].cur, 1, "jen škola (Úkoly vypnuté)")
 
+    def test_full_past_week_counts_sunday_as_missed(self):
+        cur, prev = ws.ranges(WEEK, utc(20, 12))  # týden už skončil
+        self.assertEqual(ws.habits(self.db, cur), (3, 4), "i neděle bez záznamu je vynechaná")
+
     def test_no_money_in_stats(self):
         for m in self.stats().values():
             self.assertNotEqual(m.unit, "Kč")
@@ -134,7 +138,7 @@ class SnapshotTestCase(StatsBase):
         for key in ("study_hours", "game_hours", "habits_done", "deadlines_met"):
             self.assertIn(key, keys)
         rendered = snap.render()
-        self.assertIn("[metric:habits_done] Splněné návyky: 3 · minulý týden 1 · +2 · lepší · vynecháno 1", rendered)
+        self.assertIn("[metric:habits_done] Splněné návyky: 3 · minulý týden 1 · +2 · lepší · vynecháno 3", rendered)
         self.assertIn("[metric:game_hours] Hry na PC: 3 h", rendered)
 
     def test_fallback_content_compares_stats_without_llm(self):
