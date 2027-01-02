@@ -1,6 +1,7 @@
 // MRK-209: náhled snímku pro Jarvise. Snímek drží agent v paměti; sem přijde jen náhled jako bajty → `blob:` URL
 // (po zavření / novém snímku revokovaná). Zakrytí se posílá jako podíly šířky a výšky; agent je vypálí do pixelů
-// ještě před kódováním. Bez kliknutí na „Odeslat Jarvisovi“ se nic neodešle; Zrušit i zavření okna snímek zahodí.
+// ještě před kódováním. MRK-210: automatická zakrytí z místního OCR jsou už vypálená v náhledu; když OCR nejde,
+// Odeslat je vypnuté (fail closed). Bez kliknutí na „Odeslat Jarvisovi“ se nic neodešle; Zrušit i zavření okna snímek zahodí.
 
 /** Obdélník tažení (dva body v pixelech zobrazeného obrázku) → zakrytí jako podíl 0–1, oříznuté na obrázek.
  *  Příliš malé (omylem kliknutí) → null. Čistá funkce pro testy. */
@@ -37,7 +38,8 @@ function mount() {
   const quick = $("quick");
   const form = $("composer");
 
-  const state = { id: null, covers: [], url: null, sending: false, done: false };
+  const auto = $("auto");
+  const state = { id: null, covers: [], url: null, sending: false, done: false, blocked: null };
 
   const showError = (text) => {
     error.hidden = !text;
@@ -48,6 +50,12 @@ function mount() {
     state.url = null;
     image.removeAttribute("src");
   };
+  // obrázek se vejde do místa, které zbývá po bannerech (zakrytí jsou v procentech, takže sedí i po změně)
+  const stage = $("stage");
+  const fit = () => {
+    image.style.maxHeight = `${Math.max(120, stage.clientHeight - 24)}px`;
+  };
+  window.addEventListener("resize", fit);
   const render = () => {
     coversBox.replaceChildren();
     for (const c of state.covers) {
@@ -57,10 +65,12 @@ function mount() {
       coversBox.append(d);
     }
     const ready = state.id !== null && !state.sending && !state.done;
-    send.disabled = !ready || !question.value.trim();
+    // MRK-210: fail closed – bez místní kontroly textu Odeslat nejde
+    send.disabled = !ready || !!state.blocked || !question.value.trim();
     undo.disabled = !ready || !state.covers.length;
     for (const b of quick.querySelectorAll("button")) b.disabled = !ready;
     question.disabled = !ready;
+    fit();
   };
 
   const load = async () => {
@@ -68,6 +78,8 @@ function mount() {
     state.id = null;
     state.covers = [];
     state.done = false;
+    state.blocked = null;
+    auto.hidden = true;
     showError("");
     shotBox.hidden = true;
     status.hidden = false;
@@ -102,6 +114,13 @@ function mount() {
       state.url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
       image.src = state.url;
       state.id = view.shot.id;
+      state.blocked = view.shot.blocked || null;
+      // MRK-210: co místní ochrana sama zakryla (už vypálené do obrázku – nejde sundat)
+      if (view.shot.auto_redactions > 0) {
+        auto.textContent = `Automaticky zakryto: ${(view.shot.notes || []).join(", ")}. Tohle zakrytí nejde sundat – když obrázek bez toho nedává smysl, vyfoť jiné okno.`;
+        auto.hidden = false;
+      }
+      if (state.blocked) showError(state.blocked);
       status.hidden = true;
       shotBox.hidden = false;
     } catch (e) {

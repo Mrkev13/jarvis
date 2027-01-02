@@ -89,7 +89,7 @@ pub fn run(app: &AppHandle, action: Action) {
         Action::Timer => {
             let _ = timer_window::open(app);
         }
-        // nabízí se jen se zapnutím v Hubu a místní ochranou; Hub i tak vypnutou funkci odmítne (403)
+        // nabízí se jen se zapnutím v Hubu; Hub i tak vypnutou funkci odmítne (403)
         Action::Vision => {
             if app.state::<vision_window::VisionShared>().offered() {
                 vision_window::start(app);
@@ -180,7 +180,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         None::<&str>,
     )?;
     let timer = MenuItem::with_id(app, id("dragon_timer"), "Časovač…", true, None::<&str>)?;
-    // MRK-209: jen když je Vision zapnutá v Hubu a místní ochrana hotová (do MRK-210 nikdy)
+    // MRK-209: jen když je Vision zapnutá v Hubu (výchozí vypnuto)
     let vision = MenuItem::with_id(
         app,
         id("dragon_vision"),

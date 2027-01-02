@@ -657,6 +657,8 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
+    /// MRK-210
+    vision_blocked: Vec<String>,
     #[serde(flatten)] // MRK-243: inventář doplňků a bidýlko
     wardrobe: look_cmd::WardrobeView,
 }
@@ -695,6 +697,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
+        vision_blocked: cfg.vision_blocked.clone(),
         wardrobe: look_cmd::wardrobe_view(&cfg),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
@@ -986,6 +989,15 @@ fn set_dragon_sound(
     Ok(())
 }
 
+/// MRK-210: vlastní zakázaná okna pro „Ukázat Jarvisovi“ (řádky textu; ke vestavěnému seznamu se přidají).
+#[tauri::command]
+fn set_vision_blocked(shared: State<'_, Arc<Shared>>, text: String) -> Result<usize, String> {
+    let list = agent_core::vision::guard::clean_user_patterns(&text)?;
+    let n = list.len();
+    shared.update_config(|c| c.vision_blocked = list)?;
+    Ok(n)
+}
+
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
 /// v jednotném zápisu; neplatné nebo kolizní vrátí chybu a uložené nastavení se nezmění.
 #[derive(Deserialize)]
@@ -1246,6 +1258,7 @@ fn main() {
             look_cmd::set_dragon_rewards,
             look_cmd::set_dragon_season,
             look_cmd::set_dragon_wardrobe,
+            set_vision_blocked,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,

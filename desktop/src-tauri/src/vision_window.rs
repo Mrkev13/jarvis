@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use agent_core::chat::ChatError;
-use agent_core::vision::{self, Cover, Shot, Slot, VisionApi, VisionReply, VisionSettings};
+use agent_core::vision::{self, guard, Cover, Shot, Slot, VisionApi, VisionReply, VisionSettings};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -34,7 +34,7 @@ pub struct VisionShared {
 }
 
 impl VisionShared {
-    /// Nabídnout položku v menu? Jen se zapnutím v Hubu a s místní ochranou (MRK-210).
+    /// Nabídnout položku v menu? Jen se zapnutím v Hubu (výchozí vypnuto).
     pub fn offered(&self) -> bool {
         vision::offered(lock(&self.settings).as_ref())
     }
@@ -48,11 +48,8 @@ pub fn track_foreground(app: &AppHandle) {
     }
 }
 
-/// Vlákno: čas od času zjistí, jestli je funkce v Hubu zapnutá. Dokud není místní ochrana, nedělá nic.
+/// Vlákno: čas od času zjistí, jestli je funkce v Hubu zapnutá (výchozí vypnuto – pak položka v menu není).
 pub fn settings_loop(shared: Arc<Shared>, app: AppHandle) {
-    if !vision::LOCAL_GUARD_READY {
-        return;
-    }
     loop {
         let url = lock(&shared.config).hub_url.clone();
         let fresh = match load_token() {
@@ -67,21 +64,31 @@ pub fn settings_loop(shared: Arc<Shared>, app: AppHandle) {
 }
 
 /// Akce uživatele z menu: vyfotit a otevřít náhled. Jediný vstup snímání – žádný časovač ani příkaz z Hubu.
+/// MRK-210: zakázané nebo neznámé okno se nevyfotí; snímek projde místním OCR a citlivá místa se zakryjí dřív,
+/// než je uvidí i okno náhledu. Když OCR nejde, náhled se ukáže, ale odeslat nepůjde.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let vs = app.state::<VisionShared>();
         let target = *lock(&vs.last_window);
+        let user = lock(&app.state::<Arc<Shared>>().config)
+            .vision_blocked
+            .clone();
         let result = match target {
-            Some(id) => capture::capture_window(id),
+            Some(id) => guard::guarded_shot(
+                capture::window_info(id).as_ref(),
+                &user,
+                || capture::capture_window(id),
+                capture::ocr,
+            ),
             None => Err(
                 "Nevím, které okno ukázat. Klikni do okna, které chceš ukázat, a zkus to znovu."
                     .into(),
             ),
         };
         match result {
-            Ok(frame) => {
-                lock(&vs.slot).put(frame);
+            Ok((frame, protection)) => {
+                lock(&vs.slot).put(frame, protection);
                 *lock(&vs.error) = None;
             }
             Err(e) => {
