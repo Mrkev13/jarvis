@@ -25,7 +25,7 @@ const FIXTURES = [
   { id: "gamma", label: "Gama", defaultEnabled: false, implemented: false, capabilities: [], entityTypes: [], routes: [], quickAddKinds: [] },
 ];
 const EXISTING = ["school", "work", "finance", "goals", "wot", "mff", "habits", "calendar", "fitness", "wow"]; // habits = MRK-21 pilot, wow = MRK-127
-const FUTURE = ["food", "projects", "knowledge", "car", "travel", "entertainment"];
+const FUTURE = ["food", "knowledge", "car", "travel", "entertainment"]; // projects = MRK-234
 const DEFAULTS = createModuleAccess(manifestFlags());
 const off = (...ids) => createModuleAccess({ ...manifestFlags(), ...Object.fromEntries(ids.map((id) => [id, false])) });
 

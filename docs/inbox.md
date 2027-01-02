@@ -46,3 +46,17 @@ při změně položky mezi návrhem a potvrzením se nic neprovede (stale).
 
 `inbox.item.processed`, `inbox.item.archived`, `inbox.item.restored` (docs/domain-events.md). Uložení je jen
 řádek Aktivity (`create`).
+
+## Sdílení z telefonu (MRK-236)
+
+- **Android (Chrome, nainstalovaná PWA):** manifest má `share_target` (GET `/inbox/share?title=&text=&url=`), Hub se
+  objeví v nabídce Sdílet. Soubory se zatím nepřijímají (až po ověření limitů).
+- **iPhone / desktop:** Web Share Target nepodporují → stejná stránka `/inbox/share` bez parametrů je ruční
+  alternativa (vložit text, tlačítko „Vložit ze schránky“, kde to prohlížeč dovolí).
+- Stránka ukáže náhled (název, text a odkaz – každý jen jednou), uloží se až tlačítkem se zdrojem `share`.
+  Nic nejde do AI.
+- **Právě jednou:** klíč sdílení (`client_key`) je v `sessionStorage` vázaný na query – obnovení stránky ani
+  dvojklik nezaloží druhou položku, server drží unikátní `client_key`.
+- **Bezpečnost:** odkaz jen `http(s)` bez přihlašovacích údajů a do 1000 znaků (jinak se zahodí s varováním),
+  řídicí a směrové znaky se odstraní, text max. 2000 znaků (delší se zkrátí s varováním), vše se vykresluje jako
+  text. Bez přihlášení proxy přesměruje na `/login?next=…` a po přihlášení vrátí na sdílení i s parametry.

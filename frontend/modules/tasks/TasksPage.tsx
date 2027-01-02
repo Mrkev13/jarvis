@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
   Card,
@@ -20,10 +20,13 @@ import {
   StatusBadge,
   Tabs,
 } from "@/components/ui";
+import { RecordLinks } from "@/components/record-links/RecordLinks";
 import { useApiResource } from "@/hooks/useApiResource";
 import { apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { staggerStyle } from "@/lib/motion";
+import { enumParam, withParams } from "@/lib/listUrlState";
 import {
+  DEFAULT_TASK_VIEW,
   bulkActionsFor,
   bulkBody,
   bulkSummary,
@@ -36,6 +39,7 @@ import {
   taskForm,
   targetTaskId,
   taskMeta,
+  TASK_VIEWS,
   pruneSelected,
   selectableView,
   toggleAll,
@@ -67,17 +71,29 @@ export default function TasksPage() {
 }
 
 function TasksPageInner() {
-  const target = targetTaskId(useSearchParams().get("task"));
-  const [view, setView] = useState<TaskView>("today");
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const target = targetTaskId(params.get("task"));
+  // MRK-272: pohled je v URL (?view=…) – reload, návrat z úkolu i sdílený odkaz ho zachovají; neplatný = Dnes
+  const view = enumParam(params.get("view"), TASK_VIEWS, DEFAULT_TASK_VIEW);
+  // ruční přepnutí zahodí cílový ?task= (jinak by ho reload znovu otevřel)
+  const setView = (next: TaskView) =>
+    router.replace(withParams(pathname, params, { view: next, task: null }, { view: DEFAULT_TASK_VIEW }), { scroll: false });
   // Cílový odkaz (hledání, Dnes, briefing): otevřít záložku, ve které úkol je – SearchHighlighter ho pak zvýrazní.
   useEffect(() => {
     if (target === null) return;
     let alive = true;
     apiJson<{ task: Task }>(`/tasks/${target}`)
-      .then((body) => { if (alive) setView(body.task.bucket); })
+      .then((body) => {
+        if (!alive) return;
+        const { pathname: path, search } = window.location; // aktuální adresa (ne zachycená při spuštění efektu)
+        router.replace(withParams(path, search.slice(1), { view: body.task.bucket }, { view: DEFAULT_TASK_VIEW }),
+                       { scroll: false });
+      })
       .catch(() => undefined); // neexistující úkol = zůstane výchozí pohled
     return () => { alive = false; };
-  }, [target]);
+  }, [target, router]);
   const [sort, setSort] = useState<TaskSort>("due");
   const res = useApiResource<TasksPayload>(tasksUrl(view, sort));
   const goals = useApiResource<{ goals: { id: number; title: string }[] }>("/tasks/goals");
@@ -85,6 +101,7 @@ function TasksPageInner() {
   const [editing, setEditing] = useState<Task | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [linksOpen, setLinksOpen] = useState<number | null>(null); // MRK-237: propojení načítá jen rozbalený řádek
   const [actionError, setActionError] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Task | null>(null);
   // Hromadné akce (MRK-268): výběr platí jen pro aktuální pohled; výsledek se hlásí po úkolech.
@@ -228,13 +245,19 @@ function TasksPageInner() {
                   Upravit
                 </Button>
               ) : null}
+              <Button size="sm" variant="ghost" aria-expanded={linksOpen === t.id} aria-label={`Propojení úkolu: ${t.title}`}
+                onClick={() => setLinksOpen((cur) => (cur === t.id ? null : t.id))}>
+                Propojení
+              </Button>
               <Button size="sm" variant="ghost" disabled={busy} aria-label={`Archivovat úkol: ${t.title}`} onClick={() => setArchiveTarget(t)}>
                 Archivovat
               </Button>
             </>
           )
         }
-      />
+      >
+        {linksOpen === t.id ? <div className="pt-2"><RecordLinks type="personal_task" id={t.id} title={t.title} readOnly={t.archived} /></div> : null}
+      </EntityRow>
     );
   }
 
