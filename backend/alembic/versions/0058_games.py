@@ -1,15 +1,15 @@
 """MRK-254: Hry – osobní knihovna a rozehranost her (tabulka games).
 
-Revision ID: 0055_games
-Revises: 0054_calendar_google_links
+Revision ID: 0058_games
+Revises: 0057_record_links
 """
 from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0055_games"
-down_revision = "0054_calendar_google_links"
+revision = "0058_games"
+down_revision = "0057_record_links"
 branch_labels = None
 depends_on = None
 

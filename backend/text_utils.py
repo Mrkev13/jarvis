@@ -116,6 +116,7 @@ AI_TOOL_LABELS_CZ = {
     "manage_computer": "Příkaz pro počítač",
     "add_task": "Přidán osobní úkol",
     "manage_task": "Upravený osobní úkol",
+    "manage_inbox": "Zařazená položka Inboxu",
     "undo_change": "Vrácená změna",
 }
 

@@ -3,7 +3,7 @@
 Osobní knihovna her mimo statistické moduly WoT a WoW. Modul `games` (`backend/modules/games/`,
 `frontend/modules/games/`), stránka `/games`, výchozí zapnutý (Nastavení → Moduly; vypnutí data nemaže).
 
-## Data (migrace `0055_games`)
+## Data (migrace `0058_games`)
 
 Tabulka `games`:
 - název, platforma;

@@ -1,4 +1,4 @@
-"""Tabulka osobní knihovny her (MRK-254). Migrace 0055_games."""
+"""Tabulka osobní knihovny her (MRK-254). Migrace 0058_games."""
 from __future__ import annotations
 
 from sqlalchemy import CheckConstraint, Column, Date, DateTime, Integer, String, Text
