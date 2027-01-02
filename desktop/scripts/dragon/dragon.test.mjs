@@ -11,6 +11,12 @@ import { BASE_RIG_NODES, COLORS, EXPRESSION_NODES, FEET, LEG_NODES, RIG_NODES, b
 
 const MOODS = ["idle", "thinking", "success", "warning", "error", "sleep"]; // agent-core/src/mascot.rs
 
+// Testy po issue (tests/*.test.mjs): nové testy patří do vlastního souboru, ne na konec tohohle – dva PR se pak
+// nesrazí. Načtou se tady, takže CI i `node --test scripts/dragon/dragon.test.mjs` je spustí (README ve složce).
+for (const name of (await import("node:fs")).readdirSync(new URL("./tests/", import.meta.url)).filter((n) => n.endsWith(".test.mjs")).sort()) {
+  await import(new URL(`./tests/${name}`, import.meta.url));
+}
+
 test("rig má všechny ovládané uzly (hlava, oči, křídla, ocas, reaktor)", () => {
   const { root } = buildDragon();
   for (const name of RIG_NODES) assert.ok(root.getObjectByName(name), `chybí uzel ${name}`);
@@ -949,7 +955,7 @@ test("zvuky: každý zvuk se postaví a spustí i zastaví (falešný Web Audio 
 test("zvuky jsou napojené: podněty z klipů, nastavení z agenta, výchozí vypnuto (MRK-189)", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   for (const cue of Object.keys(sounds.CUES)) assert.match(rt, new RegExp(`cue\\("${cue}"\\)`), cue);
   assert.match(await read("../../ui/mascot.html"), /src="dragon-sounds\.js"/);
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.sound = snd/);
@@ -987,7 +993,7 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.rewards = rewards/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   assert.match(rt, /s\.reactor\.add\(group\)/);
   assert.match(rt, /disposeBadge\(group\)/);
   const main = await read("../../src-tauri/src/main.rs");
@@ -999,7 +1005,7 @@ test("odznaky jsou napojené: Hub → agent → okno → reaktor, vypínač v na
 
 test("odznaky se překreslí i při omezeném pohybu (Codex review #231)", async () => {
   const { readFile } = await import("node:fs/promises");
-  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
+  const rt = (await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8")) + (await readFile(new URL("../../ui/dragon-cosmetics.js", import.meta.url), "utf8"));
   const i = rt.indexOf('attributeFilter: ["data-rewards"]');
   assert.ok(i > 0, "observer na data-rewards");
   const body = rt.slice(rt.lastIndexOf("new MutationObserver", i), i);
@@ -1063,7 +1069,7 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
   const { readFile } = await import("node:fs/promises");
   const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
   assert.match(await read("../../ui/mascot.js"), /jarvis\.dataset\.season = season/);
-  const rt = await read("../../ui/mascot3d.js");
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
   assert.match(rt, /from "\.\/dragon-season\.js"/);
   assert.match(rt, /s\.head\.add\(accessory\.group\)/);
   assert.match(rt, /disposeAccessory\(accessory\)/);
@@ -1074,8 +1080,8 @@ test("sezóna je napojená: nastavení z agenta (výchozí zapnuto), runtime př
 
 test("sezónní doplněk se překreslí i při omezeném pohybu (Codex review #230)", async () => {
   const { readFile } = await import("node:fs/promises");
-  const rt = await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8");
-  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season"\] \}\)/);
+  const rt = (await readFile(new URL("../../ui/mascot3d.js", import.meta.url), "utf8")) + (await readFile(new URL("../../ui/dragon-cosmetics.js", import.meta.url), "utf8"));
+  assert.match(rt, /new MutationObserver\(seasonStill\)\.observe\(jarvis, \{ attributes: true, attributeFilter: \["data-season", "data-accessory"\] \}\)/);
   assert.match(rt, /setInterval\(seasonStill, 60000\)/);
   const body = rt.slice(rt.indexOf("const seasonStill"), rt.indexOf("new MutationObserver(seasonStill)"));
   assert.match(body, /reduceMotion\.matches/);
@@ -1138,6 +1144,96 @@ test("profily jsou napojené: menu jen náhled, spouští potvrzení v okně, Ru
   const html = await read("../../ui/index.html");
   assert.match(html, /<script type="module" src="profiles\.js"><\/script>/);
   assert.match(html, /<dialog id="profile-preview"/);
+});
+
+// MRK-243: inventář doplňků a bidýlko (ui/dragon-wardrobe.js)
+const wardrobe = await import("../../ui/dragon-wardrobe.js");
+
+const meshStats = (group) => {
+  let tris = 0;
+  let meshes = 0;
+  group.traverse((o) => {
+    if (o.isMesh) {
+      meshes += 1;
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+  });
+  return { tris, meshes };
+};
+
+test("inventář: volba doplňku – auto = sezóna, none = základní model, předmět přebíjí sezónu (MRK-243)", () => {
+  assert.equal(wardrobe.accessoryWanted("auto", "on", "2026-12-24"), "hat");
+  assert.equal(wardrobe.accessoryWanted("auto", "off", "2026-12-24"), null, "sezóna vypnutá");
+  assert.equal(wardrobe.accessoryWanted("none", "on", "2026-12-24"), null, "vypnutí vrátí základní model");
+  assert.equal(wardrobe.accessoryWanted("crown", "on", "2026-12-24"), "crown");
+  assert.equal(wardrobe.accessoryWanted("headset", "off", "2026-07-01"), "headset", "předmět nezávisí na sezóně");
+  assert.equal(wardrobe.accessoryWanted("fireworks", "on", "2026-07-01"), null, "ohňostroj jen sezónně");
+  assert.equal(wardrobe.accessoryWanted("bogus", "on", "2026-10-30"), "pumpkin", "neznámé = auto");
+  assert.equal(wardrobe.accessoryWanted(undefined, "on", "2026-07-01"), null);
+});
+
+test("bidýlko: jen známé vzhledy, vidět jen doma v klidu (MRK-243)", () => {
+  assert.equal(wardrobe.perchKind("ring"), "ring");
+  assert.equal(wardrobe.perchKind("none"), null);
+  assert.equal(wardrobe.perchKind("throne"), null);
+  assert.equal(wardrobe.perchKind(undefined), null);
+  assert.equal(wardrobe.perchVisible(undefined, undefined), true, "po startu sedí doma");
+  assert.equal(wardrobe.perchVisible("rest", undefined), true);
+  assert.equal(wardrobe.perchVisible("rest", "curious"), false, "odpočinek na výletě");
+  for (const phase of ["walk", "fly", "glide", "take_off", "land"]) assert.equal(wardrobe.perchVisible(phase, undefined), false, phase);
+});
+
+test("inventář: předměty a bidýlka jsou malé modely v mezích a jdou uvolnit (MRK-243)", () => {
+  for (const kind of wardrobe.HEAD_ITEMS) {
+    const acc = wardrobe.buildWearable(THREE, kind, 0.4);
+    assert.equal(acc.kind, kind);
+    const { tris, meshes } = meshStats(acc.group);
+    assert.ok(meshes > 0 && tris < 3000, `${kind}: ${tris} trojúhelníků`);
+    const box = new THREE.Box3().setFromObject(acc.group);
+    assert.ok(box.getSize(new THREE.Vector3()).x < 0.4 * 1.2, `${kind}: není širší než hlava`);
+    season.disposeAccessory(acc);
+  }
+  for (const kind of wardrobe.PERCHES.filter((k) => k !== "none")) {
+    const perch = wardrobe.buildPerch(THREE, kind, 1);
+    const { tris, meshes } = meshStats(perch.group);
+    assert.ok(meshes > 0 && tris < 3000, `${kind}: ${tris} trojúhelníků`);
+    const box = new THREE.Box3().setFromObject(perch.group);
+    assert.ok(box.max.y <= 0.25 && box.min.y >= -0.2, `${kind}: leží pod nohama (y ${box.min.y.toFixed(2)}…${box.max.y.toFixed(2)})`);
+    assert.ok(box.getSize(new THREE.Vector3()).x <= 1.25, `${kind}: nepřesahuje šířku draka`);
+    perch.update(1.3);
+    wardrobe.disposePerch(perch);
+  }
+  assert.throws(() => wardrobe.buildPerch(THREE, "throne", 1));
+  assert.throws(() => wardrobe.buildHeadItem(THREE, "lootbox", 1));
+});
+
+test("inventář je napojený: seznamy sedí s agentem, kosmetika mimo masku kliknutí, omezený pohyb (MRK-243)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+  const rs = await read("../../agent-core/src/wardrobe.rs");
+  const list = (name) => JSON.parse(rs.match(new RegExp(`${name}: \\[&str; \\d+\\] =\\s*(\\[[^\\]]*\\])`))[1]);
+  assert.deepEqual(list("ACCESSORY_CHOICES"), wardrobe.ACCESSORY_CHOICES);
+  assert.deepEqual(list("PERCHES"), wardrobe.PERCHES);
+  const html = await read("../../ui/index.html");
+  for (const p of wardrobe.PERCHES) assert.match(html, new RegExp(`<option value="${p}"`), `bidýlko ${p} v nastavení`);
+  assert.match(html, /id="dragon-accessory"/);
+  const ui = await read("../../ui/main.js");
+  assert.match(ui, /invoke\("set_dragon_wardrobe"/);
+  assert.match(await read("../../src-tauri/src/main.rs"), /set_dragon_wardrobe,/);
+  const m = await read("../../ui/mascot.js");
+  assert.match(m, /jarvis\.dataset\.accessory = accessory/);
+  assert.match(m, /jarvis\.dataset\.perch = perch/);
+  const rt = (await read("../../ui/mascot3d.js")) + (await read("../../ui/dragon-cosmetics.js"));
+  const alpha = rt.slice(rt.indexOf("const sendAlpha"), rt.indexOf("let alphaRaf"));
+  assert.match(alpha, /const hidden = cosmetics\.visible\(\);/, "maska kliknutí bez kosmetiky (hitbox se nemění)");
+  assert.ok(alpha.indexOf("g.visible = false") < alpha.indexOf("gl.readPixels"), "skrýt před čtením masky");
+  assert.ok(alpha.indexOf("g.visible = true") > alpha.indexOf("gl.readPixels"), "po čtení vrátit");
+  assert.match(rt, /visible: \(\) => \[accessory\?\.group, perch\?\.group, \.\.\.badges\.values\(\)\]/);
+  assert.match(rt, /cosmetics\.watch\(reduceMotion, still\);/);
+  assert.match(rt, /attributeFilter: \["data-perch", "data-roam", "data-roam-reason"\]/);
+  assert.match(rt, /cosmetics\.update\(now, t\);\n    renderer\.render/);
+  assert.match(rt, /updatePerch\(t\);\n    \},/);
 });
 
 // MRK-244: malé okno časovače u draka (ui/timer.js) – stopky a odpočet v agentovi, směna je stav Hubu
