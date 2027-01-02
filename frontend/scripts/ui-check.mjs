@@ -947,6 +947,10 @@ async function aiSend(page, text) {
   await drawer.getByRole("button", { name: /^Plán na týden/ }).click();
   await page.waitForTimeout(700);
   check("ai mobil: výběr konverzace zavře Drawer", (await page.getByRole("dialog").count()) === 0);
+  // MRK-265: odpověď z historie – náhled kontextu se neukládá, UI to řekne
+  const histCtx = page.locator("[data-answer-context]").first();
+  await histCtx.locator("summary").click();
+  check("ai mobil: historie – kontext nedostupný", await histCtx.locator("[data-answer-context-unavailable]").isVisible());
   await aiSend(page, "Zapiš práci 2 h");
   await page.waitForTimeout(1500);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -3814,6 +3818,13 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   check(`zdroje ${label}: chybějící data`, (await box.locator("[data-answer-missing]").innerText()).includes("připomínky"));
   check(`zdroje ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
   await box.screenshot({ path: `${OUT}ai-sources-${label === "mobil" ? "mobile" : "desktop"}.png` });
+  // MRK-265: náhled použitého kontextu – sbalený, po rozbalení oblasti a nástroje, neplatný název zahozen
+  const ctxBox = page.locator("[data-answer-context]").last();
+  check(`kontext ${label}: souhrn pod odpovědí`, (await ctxBox.locator("summary").innerText()).includes("3 oblasti · 2 nástroje"));
+  await ctxBox.locator("summary").click();
+  check(`kontext ${label}: nástroje a bez dat`, (await ctxBox.locator("[data-context-tool]").count()) === 2
+    && (await ctxBox.innerText()).includes("připomínky (bez dat)") && !(await ctxBox.innerText()).includes("script"));
+  await ctxBox.screenshot({ path: `${OUT}ai-context-${label === "mobil" ? "mobile" : "desktop"}.png` });
   await links.first().click();
   check(`zdroje ${label}: odkaz otevře záznam`, await eventually(() => new URL(page.url()).pathname === "/school" && new URL(page.url()).searchParams.get("exam") === "1", 5000), page.url());
   check(`zdroje ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
