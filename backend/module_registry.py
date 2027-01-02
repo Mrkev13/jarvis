@@ -54,6 +54,7 @@ from modules.trading import integrations as trading_integrations
 from modules.computer import integrations as computer_integrations
 from modules.life_admin import integrations as life_admin_integrations
 from modules.tasks import integrations as tasks_integrations  # MRK-233
+from modules.games import integrations as games_integrations  # MRK-254
 from modules.flashcards import integrations as flashcards_integrations
 from modules.quizzes import integrations as quizzes_integrations  # MRK-239
 from modules.inbox import integrations as inbox_integrations  # MRK-235
@@ -189,6 +190,10 @@ MODULES: tuple[ModuleDef, ...] = (
               capabilities=frozenset({"nav", "search", "today", "ai_context"}),
               entity_types=frozenset({"personal_task"}), context_areas=frozenset({"tasks"}), api_prefixes=("/tasks",),
               integrations=tasks_integrations.INTEGRATIONS, event_types=frozenset(tasks_integrations.EVENTS)),
+    # MRK-254: osobní knihovna her (docs/games.md) – stav, hodnocení, čas z PC (modul Počítač, jen čtení); bez AI.
+    ModuleDef("games", "Hry", default_enabled=True, implemented=True, capabilities=frozenset({"nav", "search"}),
+              entity_types=frozenset({"game"}), api_prefixes=("/games",),
+              integrations=games_integrations.INTEGRATIONS, event_types=frozenset(games_integrations.EVENTS)),
     # MRK-238: studijní kartičky a opakování (docs/flashcards.md). Deterministický plán, bez ai_context.
     ModuleDef("flashcards", "Kartičky", default_enabled=True, implemented=True,
               capabilities=frozenset({"nav", "search", "today"}),

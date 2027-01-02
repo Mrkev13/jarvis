@@ -13,6 +13,9 @@ export type EveningItem = {
 
 export type EveningSuggestion = { ref: string; title: string; label: string; untilLocal: string };
 
+/** Ranní rituál: priority dne vyhodnocené backendem (hotovo = dokončené v Hubu). */
+export type EveningPriority = { ref: string; title: string; href: string | null; done: boolean };
+
 export type EveningSettings = { enabled: boolean; time: string };
 
 export type EveningReview = {
@@ -28,6 +31,7 @@ export type EveningReview = {
   tomorrow: EveningItem[];
   tomorrowCount: number;
   suggestions: EveningSuggestion[];
+  priorities: EveningPriority[];
   errors: string[];
 };
 
@@ -90,6 +94,9 @@ export function normalizeEvening(raw: unknown): EveningReview {
           .filter((x) => /^reminder:\d+$/.test(str(x.ref)) && x.action === "snooze")
           .map((x) => ({ ref: str(x.ref), title: str(x.title), label: str(x.label) || "Odložit na zítra", untilLocal }))
       : [],
+    priorities: (Array.isArray(obj(review.priorities).items) ? (obj(review.priorities).items as unknown[]) : []).map(obj)
+      .filter((p) => str(p.ref) && str(p.title))
+      .map((p) => ({ ref: str(p.ref), title: str(p.title), href: internalHref(p.href), done: p.done === true })),
     errors: Object.keys(obj(review.errors)),
   };
 }

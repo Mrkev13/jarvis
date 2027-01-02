@@ -43,10 +43,12 @@ def test_only_a_standalone_verdict_line_counts(body, verdict):
 
 def test_gate_runs_only_the_trusted_copy_from_the_default_branch():
     """Review MRK-97 P1: a PR must not run its own copy of the gate (pull_request would)."""
-    assert set(TRIGGERS) == {'pull_request_target', 'workflow_dispatch', 'schedule'}
-    assert TRIGGERS['schedule'] == [{'cron': '*/10 * * * *'}], 'periodic trusted pass catches edited / dismissed reviews'
-    assert set(TRIGGERS['pull_request_target']['types']) >= {'opened', 'synchronize', 'reopened', 'labeled', 'unlabeled'}
+    assert set(TRIGGERS) == {'workflow_run', 'workflow_dispatch', 'schedule'}
+    assert TRIGGERS['schedule'] == [{'cron': '*/10 * * * *'}], 'periodic trusted pass as a safety net'
+    # GitHub blocks pull_request_target on public repos by default (startup_failure): the untrusted signal wakes us
+    assert TRIGGERS['workflow_run'] == {'workflows': ['Review signal'], 'types': ['completed']}
     assert 'pull_request' not in TRIGGERS and 'pull_request_review' not in TRIGGERS
+    assert 'pull_request_target' not in TRIGGERS
     assert 'actions/checkout' not in GATE_TEXT, 'never check out PR code with a write token'
     assert "context.eventName === 'workflow_dispatch' && context.ref !== trusted" in gate_script()
 
@@ -56,8 +58,9 @@ def test_least_privilege_and_no_untrusted_text_in_expressions():
     assert GATE['jobs']['gate']['permissions'] == {'contents': 'read', 'pull-requests': 'write', 'statuses': 'write'}
     assert 'enablePullRequestAutoMerge' not in GATE_TEXT, 'the gate never merges and never enables auto-merge'
     assert set(gate_step()['env']) == {'PR_INPUT'}, 'the dispatch input reaches the script only through env'
-    assert 'run:' not in GATE_TEXT, 'no shell step at all'
-    for risky in ('pull_request.title', 'pull_request.body', 'review.body', 'head.ref', 'head_ref'):
+    assert all('run' not in st for st in GATE['jobs']['gate']['steps']), 'no shell step at all'
+    for risky in ('pull_request.title', 'pull_request.body', 'review.body', 'head.ref', 'head_ref', 'head_branch',
+                  'display_title', 'head_commit'):
         assert risky not in GATE_TEXT, risky
 
 
@@ -67,7 +70,7 @@ NODE_HARNESS = r"""
 const fs = require('fs');
 const [scriptFile, scenarioFile] = process.argv.slice(2);
 const sc = JSON.parse(fs.readFileSync(scenarioFile, 'utf8'));
-const out = { statuses: [], labels: [], automerge: 0, automergeOff: 0, failed: null, notices: [], evaluated: [], compared: [] };
+const out = { statuses: [], labels: [], automerge: 0, automergeOff: 0, failed: null, notices: [], evaluated: [], compared: [], lookedUp: [] };
 const list = (name) => async () => sc[name];
 const github = {
   paginate: async (fn, args) => fn(args),
@@ -75,7 +78,8 @@ const github = {
     pulls: { get: async (a) => { out.evaluated.push(a.pull_number); return { data: { ...sc.pr, number: a.pull_number } }; },
              list: async () => sc.open || [], listFiles: list('files'),
              listReviews: async () => { if (sc.reviewsFail) throw new Error('API down'); return sc.reviews; } },
-    repos: { createCommitStatus: async (a) => { out.statuses.push([a.sha, a.state, a.context]); },
+    repos: { listPullRequestsAssociatedWithCommit: async (a) => { out.lookedUp.push(a.commit_sha);
+               return { data: sc.commitPrs || [] }; }, createCommitStatus: async (a) => { out.statuses.push([a.sha, a.state, a.context]); },
              compareCommitsWithBasehead: async (a) => { out.compared.push(a.basehead);
                return { data: (sc.compare || {})[a.basehead] || { behind_by: 1, files: [] } }; } },
     issues: { addLabels: async (a) => { out.labels.push(...a.labels); } },
@@ -90,7 +94,7 @@ const github = {
 };
 const core = { setFailed: (m) => { out.failed = m; }, notice: (m) => out.notices.push(m), warning: (m) => out.notices.push(m) };
 const context = { repo: { owner: 'Mrkev13', repo: 'jarvis' }, eventName: sc.event, ref: sc.ref,
-  payload: { repository: { default_branch: 'main' }, ...(sc.event === 'pull_request_target' ? { pull_request: { number: 7 } } : {}) } };
+  payload: { repository: { default_branch: 'main' }, ...(sc.event === 'workflow_run' ? { workflow_run: { head_sha: sc.runSha } } : {}) } };
 process.env.PR_INPUT = sc.input || '';
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 new AsyncFunction('github', 'context', 'core', 'process', fs.readFileSync(scriptFile, 'utf8'))(github, context, core, process)
@@ -102,9 +106,9 @@ new AsyncFunction('github', 'context', 'core', 'process', fs.readFileSync(script
 HEAD = 'a' * 40
 
 
-def run_gate(tmp_path, *, reviews=(), files=('backend/x.py',), labels=(), event='pull_request_target', ref='refs/heads/main',
-             inp='', draft=False, auto_merge=None, open_prs=(), reviews_fail=False, changed_files=None,
-             auto_merge_off_fails=False, base='main', compare=None):
+def run_gate(tmp_path, *, reviews=(), files=('backend/x.py',), labels=(), event='workflow_dispatch', ref='refs/heads/main',
+             inp='7', draft=False, auto_merge=None, open_prs=(), reviews_fail=False, changed_files=None,
+             auto_merge_off_fails=False, base='main', compare=None, run_sha=None, commit_prs=None):
     import json
     import subprocess
     pr = {'number': 7, 'state': 'open', 'draft': draft, 'node_id': 'PR_x', 'head': {'sha': HEAD}, 'base': {'ref': base},
@@ -112,7 +116,8 @@ def run_gate(tmp_path, *, reviews=(), files=('backend/x.py',), labels=(), event=
           'changed_files': len(files) if changed_files is None else changed_files}
     scenario = {'pr': pr, 'files': [{'filename': f} for f in files], 'reviews': list(reviews), 'event': event,
                 'ref': ref, 'input': inp, 'reviewsFail': reviews_fail, 'automergeOffFails': auto_merge_off_fails,
-                'open': [{'number': n} for n in open_prs], 'compare': compare or {}}
+                'open': [{'number': n} for n in open_prs], 'compare': compare or {},
+                'runSha': run_sha, 'commitPrs': commit_prs if commit_prs is not None else []}
     (tmp_path / 'gate.js').write_text(gate_script())
     (tmp_path / 'scenario.json').write_text(json.dumps(scenario))
     (tmp_path / 'harness.js').write_text(NODE_HARNESS)
@@ -191,7 +196,7 @@ def test_auto_merge_stays_only_on_a_non_critical_pr_into_main(tmp_path):
 
 
 @needs_node
-@pytest.mark.parametrize('event,files', [('pull_request_target', ['frontend/a.ts']),
+@pytest.mark.parametrize('event,files', [('workflow_dispatch', ['frontend/a.ts']),
                                          ('schedule', ['backend/alembic/versions/0029_x.py'])])
 def test_failing_to_switch_auto_merge_off_never_ends_green(tmp_path, event, files):
     """Review MRK-97 P1: a leftover auto-merge that cannot be switched off must not get a green status - else the
@@ -361,3 +366,47 @@ def test_too_many_files_to_compare_is_never_carried(tmp_path):
 def test_a_verdict_on_the_head_needs_no_comparison(tmp_path):
     out = run_gate(tmp_path, reviews=[review(MERGE, commit=OLD), review(MERGE, at='2026-11-09T12:00:00Z')])
     assert final(out) == 'success' and out['compared'] == []
+
+
+# ---------- trigger: the permission-less "Review signal" wakes the trusted gate (workflow_run) ----------
+
+SIGNAL = yaml.safe_load((ROOT / '.github' / 'workflows' / 'review-signal.yml').read_text(encoding='utf-8'))
+SIGNAL_TEXT = (ROOT / '.github' / 'workflows' / 'review-signal.yml').read_text(encoding='utf-8')
+
+
+def test_review_signal_is_permission_less_and_does_nothing():
+    """It runs the PR's own copy (pull_request / pull_request_review), so it must hold no token and no logic."""
+    assert SIGNAL['name'] == 'Review signal'                 # the name the gate's workflow_run listens to
+    assert SIGNAL['permissions'] == {}
+    triggers = SIGNAL[True]                                  # yaml 1.1 reads `on` as True
+    assert set(triggers) == {'pull_request', 'pull_request_review'}
+    assert set(triggers['pull_request']['types']) >= {'opened', 'synchronize', 'reopened', 'labeled', 'unlabeled'}
+    assert set(triggers['pull_request_review']['types']) == {'submitted', 'edited', 'dismissed'}
+    steps = [st for job in SIGNAL['jobs'].values() for st in job['steps']]
+    assert all(set(st) == {'run'} and st['run'].startswith('echo ') for st in steps)
+    assert 'uses:' not in SIGNAL_TEXT and 'secrets' not in SIGNAL_TEXT and '${{ github.event' not in SIGNAL_TEXT.split('jobs:')[1]
+
+
+SHA = 'c' * 40
+
+
+@needs_node
+def test_a_signal_evaluates_the_open_prs_whose_head_is_that_commit(tmp_path):
+    prs = [{'number': 7, 'state': 'open', 'head': {'sha': SHA}}, {'number': 8, 'state': 'closed', 'head': {'sha': SHA}},
+           {'number': 9, 'state': 'open', 'head': {'sha': 'd' * 40}}]   # 9: the commit is in it, but not its head
+    out = run_gate(tmp_path, reviews=[review(MERGE)], event='workflow_run', inp='', run_sha=SHA, commit_prs=prs)
+    assert out['lookedUp'] == [SHA] and out['evaluated'] == [7] and final(out) == 'success'
+
+
+@needs_node
+@pytest.mark.parametrize('run_sha', [None, 'main', 'c' * 39, 'C' * 40])
+def test_a_signal_without_a_valid_commit_evaluates_nothing(tmp_path, run_sha):
+    out = run_gate(tmp_path, reviews=[review(MERGE)], event='workflow_run', inp='', run_sha=run_sha,
+                   commit_prs=[{'number': 7, 'state': 'open', 'head': {'sha': SHA}}])
+    assert out['evaluated'] == [] and out['statuses'] == [] and out['failed']
+
+
+@needs_node
+def test_a_signal_for_a_commit_that_no_open_pr_has_as_head_is_a_no_op(tmp_path):
+    out = run_gate(tmp_path, reviews=[review(MERGE)], event='workflow_run', inp='', run_sha=SHA, commit_prs=[])
+    assert out['evaluated'] == [] and out['statuses'] == [] and not out['failed']

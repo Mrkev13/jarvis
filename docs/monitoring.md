@@ -150,6 +150,31 @@ hostnames or API responses. `failing` / `stale` sources also appear in Provozní
 where the connector offers it, can be re-fetched through `POST /system/errors/retry {"action": "connector:<key>"}`
 (same rules: only while the issue is active, Activity row in the same transaction).
 
+## Personal data consistency check (MRK-273)
+
+Systém → **Kontrola dat** (`backend/consistency_checks.py`). Read-only checks of clear domain invariants the database
+does not enforce itself (no foreign key, a cross-column state, or a duplicate the code assumes cannot exist):
+
+| Key | Invariant |
+|---|---|
+| `notifications_duplicate_open` | at most one unresolved notification per `dedupe_key` (the newer duplicate is reported) |
+| `notifications_orphan_reminder` | a `reminder` notification points to an existing reminder |
+| `deliveries_orphan_notification` / `deliveries_orphan_subscription` | a delivery points to its notification / Web Push subscription |
+| `deliveries_sent_without_time` | a `sent` delivery has `sent_at` |
+| `delivery_events_orphan` | delivery history belongs to an existing delivery |
+| `reminders_unknown_status` | reminder status is one of scheduled / fired / done / cancelled |
+| `memories_supersede_cycle` | following `supersedes_id` never leads back to the same memory (a cycle of any length; a recursive CTE with a depth limit of 500) |
+| `goals_progress_range` | goal progress is 0–100 |
+| `work_sessions_invalid` | a work session has 0 < hours ≤ 24 and a rate ≥ 0 |
+
+- **On request only** (`GET /system/consistency`, a button in the UI): no scheduling, no stored report, no automatic
+  repair and no write (the session is rolled back at the end). Every check returns the count and at most 10 sample ids –
+  numbers only, never content.
+- **Isolation**: an exception in one check is reported as `error` with the exception type name; the others still run.
+- **Finance separately** (MRK-60): `GET /system/consistency/finance` (404 when the module is off), its own button in
+  the UI. It checks that `effective_category_id` equals the override or the system category, and that a historical work
+  session → transaction link still exists. Never part of the core report, Operational errors or AI.
+
 ## Deferred integration and System panel contract
 
 After MRK-23/MRK-25 stabilize, add an authenticated read-only status endpoint:

@@ -518,7 +518,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
   const card = page.locator("[data-settings-history]");
   await card.waitFor();
   const links = await card.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-  check("nastavení: karta vede na Co se změnilo, Aktivitu, Paměť a Diagnostiku", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory", "/server#diagnostika"]), JSON.stringify(links));
+  check("nastavení: karta vede na Co se změnilo, Aktivitu, Paměť a Diagnostiku, Zdraví Hubu", JSON.stringify(links) === JSON.stringify(["/changes", "/activity", "/memory", "/server#diagnostika", "/system-health"]), JSON.stringify(links));
   check("nastavení: odkazy ≥ 44 px", (await card.locator("a").evaluateAll((as) => as.every((a) => a.getBoundingClientRect().height >= 44))));
   await card.locator('a[href="/activity"]').click();
   await page.waitForURL("**/activity", { timeout: 5000 }).catch(() => undefined);
@@ -947,6 +947,10 @@ async function aiSend(page, text) {
   await drawer.getByRole("button", { name: /^Plán na týden/ }).click();
   await page.waitForTimeout(700);
   check("ai mobil: výběr konverzace zavře Drawer", (await page.getByRole("dialog").count()) === 0);
+  // MRK-265: odpověď z historie – náhled kontextu se neukládá, UI to řekne
+  const histCtx = page.locator("[data-answer-context]").first();
+  await histCtx.locator("summary").click();
+  check("ai mobil: historie – kontext nedostupný", await histCtx.locator("[data-answer-context-unavailable]").isVisible());
   await aiSend(page, "Zapiš práci 2 h");
   await page.waitForTimeout(1500);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -1345,12 +1349,13 @@ async function qaType(page, text) {
   await qaType(page, "");
   await dialog.getByRole("button", { name: "6,5 h Workshop za 375 Kč/h" }).click();
   await page.waitForTimeout(450);
-  check("quick add: práce – sazba a výdělek", (await preview.getAttribute("data-kind")) === "work" && /2\s437,50\sKč/.test(await preview.innerText()) && (await dialog.getByLabel(/^Sazba/).inputValue()) === "375");
+  // rozbor běží po debounce – na pomalém runneru náhled přijde až po pevné pauze v qaType, proto eventually
+  check("quick add: práce – sazba a výdělek", await eventually(async () => (await preview.getAttribute("data-kind")) === "work" && /2\s437,50\sKč/.test(await preview.innerText()) && (await dialog.getByLabel(/^Sazba/).inputValue()) === "375", 3000));
   await page.screenshot({ path: `${OUT}quick-add-work.png` });
 
   // připomínka: relativní den
   await qaType(page, "zítra fyzio v 17:00");
-  check("quick add: připomínka zítra v 17:00", (await preview.getAttribute("data-kind")) === "reminder" && (await dialog.getByLabel(/^Kdy/).inputValue()) === "2026-10-12T17:00" && (await preview.getByText("zítra v 17:00").count()) === 1);
+  check("quick add: připomínka zítra v 17:00", await eventually(async () => (await preview.getAttribute("data-kind")) === "reminder" && (await dialog.getByLabel(/^Kdy/).inputValue()) === "2026-10-12T17:00" && (await preview.getByText("zítra v 17:00").count()) === 1, 3000));
   await page.screenshot({ path: `${OUT}quick-add-reminder.png` });
 
   // MRK-11: „od 14 hodin" = čas začátku → připomínka, ne 14 hodin práce; „práce 4 h" zůstává délkou
@@ -3813,6 +3818,13 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   check(`zdroje ${label}: chybějící data`, (await box.locator("[data-answer-missing]").innerText()).includes("připomínky"));
   check(`zdroje ${label}: bez přetečení`, (await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
   await box.screenshot({ path: `${OUT}ai-sources-${label === "mobil" ? "mobile" : "desktop"}.png` });
+  // MRK-265: náhled použitého kontextu – sbalený, po rozbalení oblasti a nástroje, neplatný název zahozen
+  const ctxBox = page.locator("[data-answer-context]").last();
+  check(`kontext ${label}: souhrn pod odpovědí`, (await ctxBox.locator("summary").innerText()).includes("3 oblasti · 2 nástroje"));
+  await ctxBox.locator("summary").click();
+  check(`kontext ${label}: nástroje a bez dat`, (await ctxBox.locator("[data-context-tool]").count()) === 2
+    && (await ctxBox.innerText()).includes("připomínky (bez dat)") && !(await ctxBox.innerText()).includes("script"));
+  await ctxBox.screenshot({ path: `${OUT}ai-context-${label === "mobil" ? "mobile" : "desktop"}.png` });
   await links.first().click();
   check(`zdroje ${label}: odkaz otevře záznam`, await eventually(() => new URL(page.url()).pathname === "/school" && new URL(page.url()).searchParams.get("exam") === "1", 5000), page.url());
   check(`zdroje ${label}: bez chyb JS`, errors.length === 0, errors.join("; "));
@@ -5026,6 +5038,21 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
       && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
     check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
+    // MRK-273: Kontrola dat – jen na požádání, nález s id, selhaná kontrola neblokuje ostatní, Finance zvlášť
+    const cons = page.locator("[data-consistency]");
+    check(`kontrola dat ${label}: nic se nespustí samo`, (await cons.locator("[data-consistency-report]").count()) === 0);
+    await cons.getByRole("button", { name: "Zkontrolovat data" }).click();
+    await cons.locator('[data-consistency-report="core"]').waitFor({ timeout: 5000 }).catch(() => undefined);
+    const consText = await cons.innerText().catch(() => "");
+    check(`kontrola dat ${label}: nález, selhání a v pořádku`,
+      (await cons.locator('[data-consistency-status="issues"]').count()) === 1 && (await cons.locator('[data-consistency-status="error"]').count()) === 1
+      && (await cons.locator('[data-consistency-status="ok"]').count()) === 2 && /12 záznamů \(prvních 10: id 3, 5/.test(consText)
+      && /Kontrola selhala \(OperationalError\) – ostatní běžely dál/.test(consText), consText.slice(0, 400));
+    check(`kontrola dat ${label}: selhání nahoře`, (await cons.locator("[data-consistency-check]").first().getAttribute("data-consistency-status")) === "error");
+    check(`kontrola dat ${label}: Finance zatím nespuštěné`, (await cons.locator('[data-consistency-report="finance"]').count()) === 0);
+    await cons.locator("[data-consistency-finance-run]").click();
+    check(`kontrola dat ${label}: Finance zvlášť`, await eventually(async () => (await cons.locator('[data-consistency-report="finance"]').count()) === 1, 4000));
+    await cons.screenshot({ path: `${OUT}consistency-${label}.png` });
     // MRK-249: Provozní chyby – skupiny podle zdroje, výskyty, opakování jen povolené akce (doručení), pak zmizí
     const ops = page.locator("[data-ops-errors]");
     await ops.locator("[data-ops-issue]").first().waitFor({ timeout: 6000 }).catch(() => undefined);
@@ -5555,6 +5582,43 @@ for (const width of [1366, 390]) {
   check(`vytíženost ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
   await ctx.close();
 }
+
+// Ranní rituál na /today: co hoří / termíny dnes / plán, výběr nejvýš 3 priorit, priority v Denní uzávěrce.
+for (const width of [1366, 390]) {
+  await fetch("http://127.0.0.1:8000/__mock/today/reset", { method: "POST" });
+  await fetch("http://127.0.0.1:8000/__mock/ritual/reset", { method: "POST" });
+  const { ctx, page, errors } = await open("/today", { width, height: 900 });
+  const card = page.locator("[data-morning-ritual]");
+  await card.waitFor({ timeout: 10000 });
+  const refs = (g) => card.locator(`[data-ritual-group="${g}"] [data-ritual-candidate]`).evaluateAll((els) => els.map((e) => e.getAttribute("data-ritual-candidate")));
+  check(`rituál ${width}: hoří / dnes / plán`, JSON.stringify([await refs("burning"), await refs("today"), await refs("plan")])
+    === JSON.stringify([["assignment:1", "exam:3", "reminder:5"], ["reminder:7", "reminder:1", "assignment:8", "exam:4"], ["assignment:5"]]));
+  for (const ref of ["assignment:1", "reminder:7", "reminder:6", "assignment:8"]) {
+    const btn = card.locator(`[data-ritual-candidate="${ref}"]`);
+    if ((await btn.count()) && (await btn.isEnabled())) await btn.click();
+  }
+  check(`rituál ${width}: nejvýš 3 vybrané`, (await card.locator('[data-ritual-candidate][aria-pressed="true"]').count()) === 3
+    && (await card.locator('[data-ritual-candidate="exam:4"]').isDisabled()));
+  const small = await card.locator("[data-ritual-candidate]").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).length);
+  check(`rituál ${width}: volby ≥ 44 px`, small === 0, String(small));
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(`rituál ${width}: bez vodorovného přetečení`, overflow <= 1, String(overflow));
+  await card.screenshot({ path: `${OUT}today-ritual-choose-${width}.png` });
+  await card.locator("[data-ritual-save]").click();
+  await page.locator('[data-morning-ritual][data-ritual-state="chosen"]').waitFor({ timeout: 5000 }).catch(() => undefined);
+  const puts = (await (await fetch("http://127.0.0.1:8000/__mock/ritual")).json()).puts;
+  check(`rituál ${width}: uložení výběru`, JSON.stringify(puts) === JSON.stringify([["assignment:1", "reminder:7", "assignment:8"]]), JSON.stringify(puts));
+  check(`rituál ${width}: priority dne se ukážou`, (await card.locator("[data-ritual-priority]").count()) === 3
+    && (await card.getByRole("heading", { name: "Priority dne" }).count()) === 1);
+  await card.screenshot({ path: `${OUT}today-ritual-chosen-${width}.png` });
+  await page.reload();
+  const evening = page.locator('[data-evening-review] [data-evening-group="priorities"] [data-evening-priority]');
+  await evening.first().waitFor({ timeout: 10000 }).catch(() => undefined);
+  check(`rituál ${width}: uzávěrka vyhodnotí priority`, (await evening.count()) === 3);
+  check(`rituál ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+await fetch("http://127.0.0.1:8000/__mock/ritual/reset", { method: "POST" });
 
 // Týdenní statistiky na /review: hodiny práce / studia / her, návyky, termíny; trend se znaménkem a slovem.
 for (const width of [1366, 390]) {

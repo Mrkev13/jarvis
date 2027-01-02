@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 import access_log
 import ai_metrics
+import consistency_checks
 import database
 import delivery_history
 import integration_status
@@ -35,6 +36,7 @@ router = APIRouter()
 router.include_router(ops_center.router)
 router.include_router(integration_status.router)  # MRK-247: Systém → Integrace
 router.include_router(delivery_history.router)  # MRK-248: historie doručení podle zařízení
+router.include_router(consistency_checks.router)  # MRK-273: read-only kontrola konzistence dat
 
 WEEKS = 8
 BACKUP_ROWS = 7
@@ -106,3 +108,8 @@ def system_diagnostics():
 from ai_budget_router import router as _ai_budget_router  # noqa: E402
 
 router.include_router(_ai_budget_router)
+
+# Systém → Zdraví Hubu (`/system/hub-health`) – jeden přehled provozu nad stejnými zdroji.
+from hub_health import router as _hub_health_router  # noqa: E402
+
+router.include_router(_hub_health_router)
