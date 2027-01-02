@@ -9,6 +9,7 @@ mod autostart;
 mod capture;
 mod chat_window;
 mod dragon_menu;
+mod focus_coach;
 mod look_cmd;
 mod perf_monitor;
 mod profiles_cmd;
@@ -214,7 +215,7 @@ fn agent_loop(shared: Arc<Shared>) {
                 .unwrap_or(0);
             let focusing = {
                 let mut st = lock(&shared.state);
-                agent_core::focus::finish_if_due(&mut st, now);
+                focus_coach::finish(&mut st, now);
                 agent_core::focus::active(&st, now)
             };
             if !focusing {
@@ -456,6 +457,7 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         timer_window::tick(&shared, &app);
         // MRK-209: které okno ukázat Jarvisovi (naposledy aktivní mimo Jarvise)
         vision_window::track_foreground(&app);
+        focus_coach::tick(&shared);
         if Instant::now() >= next_dragon {
             next_dragon = Instant::now() + DRAGON_EVERY;
             dragon_tick(&shared, &app, shared.mascot_shown());
@@ -799,7 +801,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     // MRK-216: doba soustředění uplynula → konec a jedna klidná bublina (okno se ptá několikrát za sekundu)
     let focus = {
         let mut st = lock(&shared.state);
-        agent_core::focus::finish_if_due(&mut st, now);
+        focus_coach::finish(&mut st, now);
         agent_core::focus::active(&st, now)
     };
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
@@ -1264,6 +1266,7 @@ fn main() {
             chat_window::chat_send,
             chat_window::chat_confirm,
             chat_window::chat_reject,
+            chat_window::chat_draft,
             timer_window::timers_state,
             timer_window::timers_action,
             timer_window::work_timer_state,
