@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod chat;
 pub mod client;
+pub mod coach;
 pub mod config;
 pub mod desk;
 pub mod events;
@@ -23,4 +24,5 @@ pub mod replays;
 pub mod roam;
 pub mod shortcuts;
 pub mod update;
+pub mod vision;
 pub mod wardrobe;

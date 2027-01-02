@@ -54,6 +54,8 @@ export function EveningReviewCard({ onChanged }: { onChanged?: () => void }) {
       ) : null}
       {notice ? <p role="status" className="mt-2 text-xs text-ink-muted" data-evening-notice>{notice}</p> : null}
 
+      {data.priorities.length ? <PrioritiesRecap data={data} /> : null}
+
       <div className="mt-3 grid gap-4 md:grid-cols-3">
         <Group title="Hotovo dnes" testid="done" items={data.done} total={data.doneCount} empty="Dnes nic odškrtnutého." />
         <OpenGroup data={data} onDone={reload} onNotice={setNotice} />
@@ -62,6 +64,29 @@ export function EveningReviewCard({ onChanged }: { onChanged?: () => void }) {
 
       <EveningSettingsForm settings={data.settings} onSaved={reload} />
     </Card>
+  );
+}
+
+/** Ranní rituál: jak dopadly priority dne (vyhodnotil Hub). */
+function PrioritiesRecap({ data }: { data: EveningReview }) {
+  const done = data.priorities.filter((p) => p.done).length;
+  return (
+    <section aria-label="Priority dne" data-evening-group="priorities" className="mt-3">
+      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+        Priority dne ({done}/{data.priorities.length})
+      </h3>
+      <ul className="space-y-0.5">
+        {data.priorities.map((p) => (
+          <li key={p.ref} className="flex min-w-0 items-center gap-2 text-sm" data-evening-priority={p.ref} data-done={p.done ? "1" : "0"}>
+            <span aria-hidden="true" className={p.done ? "text-success" : "text-warning"}>{p.done ? "✓" : "○"}</span>
+            <span className="min-w-0 flex-1 break-words">
+              {p.href ? <Link href={p.href} className="inline-flex min-h-10 items-center hover:underline">{p.title}</Link> : p.title}
+            </span>
+            <span className="text-xs text-ink-muted">{p.done ? "splněno" : "nesplněno"}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

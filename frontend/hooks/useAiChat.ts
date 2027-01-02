@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL, apiFetch, apiJson, errorMessage, jsonBody } from "@/lib/api";
 import { confirmedMessage, describeAction, rejectedMessage } from "@/lib/aiActions";
 import { answerSourcesFrom } from "@/lib/answerSources";
+import { answerContextFrom } from "@/lib/answerContext";
 import {
   chatHttpFailure,
   chatNetworkFailure,
@@ -164,7 +165,7 @@ export function useAiChat({
           return true;
         }
         const data = (await response.json()) as {
-          answer?: string; pending_actions?: unknown; planner_result?: unknown; message_id?: unknown; sources?: unknown; missing?: unknown;
+          answer?: string; pending_actions?: unknown; planner_result?: unknown; message_id?: unknown; sources?: unknown; missing?: unknown; context?: unknown;
         };
         setHistory((h) => [
           ...h,
@@ -175,6 +176,7 @@ export function useAiChat({
             createdAt: Date.now(),
             plannerCard: plannerCardFrom(data.planner_result),
             sources: answerSourcesFrom(data.sources, data.missing),
+            context: answerContextFrom(data.context), // MRK-265
             // MRK-168: id uložené odpovědi → jde nahlásit jako špatnou
             serverId: typeof data.message_id === "number" ? data.message_id : undefined,
           },

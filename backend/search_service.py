@@ -69,12 +69,14 @@ class SearchResult:
     score: int
 
 
-def _candidates(db: Session, q: str, access: ModuleAccess):
+def _candidates(db: Session, q: str, access: ModuleAccess, exclude_owners: frozenset[str] = frozenset()):
     """Kandidáti od zdrojů jádra a dostupných modulů (MRK-20: `ModuleIntegrations.search`), v pevném pořadí zdrojů.
 
     Zdroj, který selže, se přeskočí (log + rollback čtecí transakce) – ostatní moduly hledají dál.
+    `exclude_owners` = moduly, jejichž zdroje se vůbec nevolají (Téma napříč Hubem vynechává Finance).
     """
-    sources = sorted((src for _owner, src in access.contributions("search")), key=lambda src: src.order)
+    sources = sorted((src for owner, src in access.contributions("search") if owner not in exclude_owners),
+                     key=lambda src: src.order)
     for src in sources:
         try:
             # list(): chyba dotazu se projeví tady, ne až uprostřed řazení
@@ -82,6 +84,21 @@ def _candidates(db: Session, q: str, access: ModuleAccess):
         except Exception:  # noqa: BLE001 – jeden modul nesmí shodit vyhledávání
             log.exception("search: source %s failed", src.name)
             db.rollback()
+
+
+def scored(db: Session, q: str, access: ModuleAccess, *,
+           exclude_owners: frozenset[str] = frozenset()) -> list[SearchResult]:
+    """Všechny shody normalizovaného dotazu `q` seřazené podle skóre (u shody podle titulku), bez limitů.
+    Limity na typ a celkový drží volající (`search` pro Ctrl+K, `topic_service` pro Téma napříč Hubem)."""
+    found: list[SearchResult] = []
+    for typ, rid, title, subtitle, extra, area, href in _candidates(db, q, access, exclude_owners):
+        if not access.allows_entity(typ, "search"):  # pojistka: zdroj by neměl vracet cizí typy
+            continue
+        s = score_text(q, title, f"{subtitle} {extra}")
+        if s:
+            found.append(SearchResult(f"{typ}:{rid}", typ, str(title), subtitle, area, href, s))
+    found.sort(key=lambda r: (-r.score, normalize(r.title)))
+    return found
 
 
 def search(db: Session, raw_query: str, limit: int = MAX_RESULTS, *, access: ModuleAccess | None = None) -> dict:
@@ -92,15 +109,7 @@ def search(db: Session, raw_query: str, limit: int = MAX_RESULTS, *, access: Mod
     q = normalize(raw_query)[:MAX_QUERY]
     if len(q) < MIN_QUERY:
         return {"query": q, "results": [], "total": 0}
-    access = access or current_access()
-    found: list[SearchResult] = []
-    for typ, rid, title, subtitle, extra, area, href in _candidates(db, q, access):
-        if not access.allows_entity(typ, "search"):  # pojistka: zdroj by neměl vracet cizí typy
-            continue
-        s = score_text(q, title, f"{subtitle} {extra}")
-        if s:
-            found.append(SearchResult(f"{typ}:{rid}", typ, str(title), subtitle, area, href, s))
-    found.sort(key=lambda r: (-r.score, normalize(r.title)))
+    found = scored(db, q, access or current_access())
     per_type: dict[str, int] = {}
     out: list[SearchResult] = []
     for r in found:
