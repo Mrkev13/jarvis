@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod chat;
 pub mod client;
+pub mod coach;
 pub mod config;
 pub mod desk;
 pub mod events;
