@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <title>Ukázat Jarvisovi</title>
+  <link rel="stylesheet" href="chat.css">
+  <link rel="stylesheet" href="vision.css">
+</head>
+<body>
+  <!-- MRK-209: náhled snímku okna. Nic neodchází bez „Odeslat Jarvisovi“; zavření okna = Zrušit. -->
+  <header>
+    <div class="title">
+      <strong>Ukázat Jarvisovi</strong>
+      <span class="muted">Tažením přes obrázek zakryješ citlivá místa. Bez „Odeslat“ nic neodejde.</span>
+    </div>
+    <button type="button" class="ghost" id="undo" title="Odebrat poslední zakrytí" disabled>Krok zpět</button>
+  </header>
+  <main id="stage">
+    <p class="empty" id="status">Fotím okno…</p>
+    <div class="shot" id="shot" hidden>
+      <img id="image" alt="Náhled snímku okna" draggable="false">
+      <div class="covers" id="covers" aria-hidden="true"></div>
+    </div>
+  </main>
+  <p class="banner error" id="error" role="alert" hidden></p>
+  <div class="quick" id="quick" role="group" aria-label="Rychlé otázky"></div>
+  <form id="composer">
+    <textarea id="question" rows="2" maxlength="2000" placeholder="Na co se chceš zeptat? (Enter = odeslat)" aria-label="Otázka ke snímku"></textarea>
+    <div class="buttons">
+      <button type="submit" id="send" disabled>Odeslat Jarvisovi</button>
+      <button type="button" class="ghost" id="cancel">Zrušit</button>
+    </div>
+  </form>
+  <script type="module" src="vision.js"></script>
+</body>
+</html>
