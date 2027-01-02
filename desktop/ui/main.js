@@ -124,6 +124,7 @@ function renderMascot(v) {
   $("dragon-reactor").value = v.mascot_reactor || "cyan"; // MRK-199
   $("dragon-rewards").checked = v.mascot_rewards !== false; // MRK-215
   $("dragon-season").checked = v.mascot_season !== false; // MRK-214
+  renderWardrobe(v); // MRK-243
   $("dragon-size").value = String(v.mascot_size || 120); // MRK-205
   $("dragon-power").value = v.mascot_power || "smooth";
   $("dragon-sound").checked = !!v.mascot_sound; // MRK-189
@@ -298,6 +299,29 @@ $("dragon-reactor").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_look", { reactor: e.target.value }), "Barva reaktoru uložena."));
 $("dragon-rewards").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_rewards", { on: e.target.checked }), e.target.checked ? "Odznaky zapnuté." : "Odznaky vypnuté."));
+// MRK-243: inventář – předměty z agenta (zamčené jsou vidět, ale nejdou vybrat); výběr se uloží v configu agenta
+function renderWardrobe(v) {
+  const sel = $("dragon-accessory");
+  const items = Array.isArray(v.mascot_inventory) ? v.mascot_inventory : [];
+  const key = JSON.stringify(items);
+  if (sel.dataset.items !== key) {
+    sel.dataset.items = key;
+    for (const o of [...sel.options]) if (o.value !== "auto" && o.value !== "none") o.remove();
+    for (const it of items) {
+      const o = document.createElement("option");
+      o.value = it.id;
+      o.textContent = it.available ? it.label : `${it.label} – zamčeno`;
+      o.disabled = !it.available;
+      sel.append(o);
+    }
+  }
+  sel.value = v.mascot_accessory || "auto";
+  $("dragon-perch").value = v.mascot_perch || "none";
+}
+const saveWardrobe = (msg) =>
+  act(() => invoke("set_dragon_wardrobe", { accessory: $("dragon-accessory").value, perch: $("dragon-perch").value }), msg);
+$("dragon-accessory").addEventListener("change", () => saveWardrobe("Doplněk uložen."));
+$("dragon-perch").addEventListener("change", () => saveWardrobe("Bidýlko uloženo."));
 $("dragon-season").addEventListener("change", (e) =>
   act(() => invoke("set_dragon_season", { on: e.target.checked }), e.target.checked ? "Sezónní doplňky zapnuté." : "Sezónní doplňky vypnuté."));
 // MRK-205: velikost a režim výkonu draka

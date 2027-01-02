@@ -105,6 +105,14 @@ pub struct AgentConfig {
     /// MRK-210: vlastní zakázaná okna pro „Ukázat Jarvisovi“ (část názvu procesu nebo titulku). Jen v tomto PC.
     #[serde(default)]
     pub vision_blocked: Vec<String>,
+    /// MRK-243: doplněk na hlavě (`auto` = sezónní, `none`, předmět z inventáře) a vzhled bidýlka
+    #[serde(default = "crate::wardrobe::default_accessory")]
+    pub mascot_accessory: String,
+    #[serde(default = "crate::wardrobe::default_perch")]
+    pub mascot_perch: String,
+    /// MRK-243: odznaky, které už někdy přišly – odemykají předměty i po restartu
+    #[serde(default)]
+    pub mascot_unlocked: Vec<String>,
     /// MRK-188: ukotveno na bidýlku – dočasně žádné spontánní přesuny (z menu v liště)
     #[serde(default)]
     pub mascot_anchored: bool,
@@ -171,6 +179,9 @@ impl Default for AgentConfig {
             mascot_rewards: true,
             mascot_season: true,
             vision_blocked: Vec::new(),
+            mascot_accessory: crate::wardrobe::default_accessory(),
+            mascot_perch: crate::wardrobe::default_perch(),
+            mascot_unlocked: Vec::new(),
             mascot_anchored: false,
             mascot_click_through: false,
             shortcut_home: default_shortcut_home(),

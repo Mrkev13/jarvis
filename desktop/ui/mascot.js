@@ -49,6 +49,11 @@ async function refresh() {
     // MRK-214: sezónní doplňky (výchozí zapnuto; mascot3d.js je přidá podle data v Praze)
     const season = v.season === false ? "off" : "on";
     if (jarvis.dataset.season !== season) jarvis.dataset.season = season;
+    // MRK-243: doplněk z inventáře a bidýlko (agent posílá už ověřené hodnoty; výchozí = beze změny vzhledu)
+    const accessory = v.accessory || "auto";
+    if (jarvis.dataset.accessory !== accessory) jarvis.dataset.accessory = accessory;
+    const perch = v.perch || "none";
+    if (jarvis.dataset.perch !== perch) jarvis.dataset.perch = perch;
     // MRK-199: klidová barva reaktoru z nastavení (mascot3d.js ji čte při každém snímku)
     if (jarvis.dataset.reactor !== (v.reactor || "cyan")) jarvis.dataset.reactor = v.reactor || "cyan";
     // MRK-180: denní doba, únava a návrat k PC pro 3D draka – jen při změně
