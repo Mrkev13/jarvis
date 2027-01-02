@@ -68,6 +68,13 @@ export function visionPayload(payload) {
   return { conversationId: raw.conversation_id, suggestion };
 }
 
+// kouč soustředění: věta o bloku se vloží vždy (agent ji vydá jen jednou). Rozepsaný text zůstane a věta se
+// připojí na nový řádek – nic se neztratí (Codex review #326).
+export function withDraft(current, draft) {
+  if (!current.trim()) return draft;
+  return `${current.replace(/\s+$/, "")}\n${draft}`;
+}
+
 function mount() {
   const tauri = window.__TAURI__;
   if (!tauri) return;
@@ -275,9 +282,23 @@ function mount() {
     render();
     input.focus();
   });
+  // kouč soustředění: předvyplněná věta o bloku z menu draka – jen do políčka, odešle uživatel (Enter)
+  const takeDraft = async () => {
+    let text = null;
+    try {
+      text = await invoke("chat_draft");
+    } catch {
+      return;
+    }
+    if (typeof text !== "string" || !text) return;
+    input.value = withDraft(input.value, text);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
   // okno se při zavření jen schová; po znovuotevření načíst, co mezitím přibylo (třeba z Hubu)
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !state.waiting) load();
+    if (!document.hidden) takeDraft();
   });
   // MRK-209: odpověď na snímek z „Ukázat Jarvisovi“ je v konverzaci, kterou Hub právě založil
   tauri.event?.listen?.("chat-conversation", (e) => {
@@ -288,8 +309,10 @@ function mount() {
     state.suggestion = v.suggestion;
     load();
   });
+  tauri.event?.listen?.("chat-draft", () => takeDraft());
   load();
   input.focus();
+  takeDraft();
 }
 
 if (typeof document !== "undefined") mount();

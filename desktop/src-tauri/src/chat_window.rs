@@ -150,6 +150,12 @@ pub async fn chat_send(
     reply
 }
 
+/// Kouč soustředění: předvyplněná věta o bloku (jednou). Okno ji jen vloží do políčka – odešle uživatel.
+#[tauri::command]
+pub fn chat_draft() -> Option<String> {
+    crate::focus_coach::take_chat_draft()
+}
+
 /// Potvrzení návrhu změny – zapíše až Hub (stale check, audit).
 #[tauri::command]
 pub async fn chat_confirm(
