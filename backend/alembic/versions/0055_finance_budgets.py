@@ -5,13 +5,13 @@ do další změny; NULL = bez limitu od měsíce). Čerpání se neukládá (po�
 Jen nová tabulka, nic existujícího se nemění; downgrade ji zahodí.
 
 Revision ID: 0055_finance_budgets
-Revises: 0054_calendar_google_links
+Revises: 0055_inbox_items
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0055_finance_budgets"
-down_revision = "0054_calendar_google_links"
+down_revision = "0055_inbox_items"
 branch_labels = None
 depends_on = None
 

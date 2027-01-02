@@ -60,3 +60,9 @@ TASK_OPEN = "open"
 TASK_DONE = "done"
 TASK_STATUSES = (TASK_OPEN, TASK_DONE)
 TASK_PRIORITIES = ("low", "normal", "high")
+# MRK-235: položka Inboxu (InboxItem.status). new = nezpracovaná; processed = převedená na záznam (odkaz
+# result_type/result_id) nebo ručně vyřízená; archived = odložená bez výsledku (jde vrátit mezi nezpracované).
+INBOX_NEW = "new"
+INBOX_PROCESSED = "processed"
+INBOX_ARCHIVED = "archived"
+INBOX_STATUSES = (INBOX_NEW, INBOX_PROCESSED, INBOX_ARCHIVED)
