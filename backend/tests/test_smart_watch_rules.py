@@ -147,6 +147,25 @@ class HabitMissedTestCase(Base_):
         self.add(HabitEntry(habit_id=1, date=TODAY, state="done"))
         self.assertEqual(missed_alerts(self.ctx(MISSED_RULE)), [])
 
+    def test_long_outage_keeps_identity_and_snooze_survives_next_day(self):
+        """Regrese (Codex P2): výpadek delší než 60 dní nesmí den ode dne měnit klíč – odložení by se ztratilo."""
+        self.add(Habit(id=4, name="Dlouhý", created_at=local_to_utc(datetime(2026, 1, 1, 8))),
+                 HabitEntry(habit_id=4, date=date(2026, 3, 1), state="missed"))
+        keys = [a.dedupe_key for a in missed_alerts(self.ctx(MISSED_RULE)) if a.source_id == 4]
+        self.assertEqual(keys, ["habit_missed:4:2026-01-01"])
+        only = ModuleAccess({m: False for m in ("school", "life_admin", "tasks")})
+        pe.run(self.db, today=TODAY, now=NOW, force=True, access=only)
+        self.db.commit()
+        n = self.db.query(Notification).filter(Notification.source_id == 4).one()
+        pe.snooze(self.db, n.id, 24 * 7, now=NOW)
+        self.db.commit()
+        pe.run(self.db, today=TODAY + timedelta(days=1), now=NOW + timedelta(days=1), force=True, access=only)
+        self.db.commit()
+        rows = self.db.query(Notification).filter(Notification.source_id == 4).all()
+        self.assertEqual(len(rows), 1, "stejný výpadek = stále jedno upozornění")
+        self.assertIsNone(rows[0].resolved_at)
+        self.assertEqual(rows[0].snoozed_until, NOW + timedelta(days=7))
+
 
 class UnscheduledTestCase(Base_):
     def test_due_soon_without_reminder(self):
