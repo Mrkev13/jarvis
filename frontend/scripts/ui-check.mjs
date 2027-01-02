@@ -13,6 +13,9 @@ import { stubLongRequests } from "./network-stubs.mjs";
 import { fileURLToPath } from "node:url";
 // MRK-21: počet stránek navigace z registru (nový modul ui-check neupravuje); mock /modules = výchozí stav manifestu
 const { NAV_PAGES } = await import("../lib/navigation.ts");
+const { MODULES: MANIFEST_MODULES } = await import("../lib/modules.ts");
+// MRK-252: modul vypnutý z výroby (3D tisk) v navigaci mocku není
+const DEFAULT_NAV_COUNT = NAV_PAGES.filter((p) => !p.module || MANIFEST_MODULES.find((m) => m.id === p.module)?.defaultEnabled).length;
 
 const BASE = process.env.UI_BASE_URL || "http://127.0.0.1:3000";
 const OUT = fileURLToPath(new URL("./.ui-check/", import.meta.url));  // .pathname dává na Windows /C:/…
@@ -1086,7 +1089,7 @@ async function searchCalls() {
   const input = dialog.getByRole("combobox", { name: "Hledat stránku nebo záznam" });
   await page.waitForTimeout(80);
   check("hledání: fokus v poli (combobox s popiskem)", await input.evaluate((el) => el === document.activeElement));
-  check("hledání: prázdný dotaz ukáže navigaci", (await dialog.getByRole("group", { name: "Navigace" }).getByRole("option").count()) === NAV_PAGES.length); // jádro + moduly z manifestu
+  check("hledání: prázdný dotaz ukáže navigaci", (await dialog.getByRole("group", { name: "Navigace" }).getByRole("option").count()) === DEFAULT_NAV_COUNT); // jádro + moduly zapnuté z výroby
   await page.screenshot({ path: `${OUT}search-empty.png` });
 
   const first = async () => (await dialog.getByRole("option").first().innerText().catch(() => "")).split("\n")[0];
