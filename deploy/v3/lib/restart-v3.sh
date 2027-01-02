@@ -20,6 +20,10 @@
 # - Journal prepared -> recreating -> verifying -> restarted; on failure rollback_required -> rolled_back (previous
 #   environment, same image); after a crash --recover. A pending restart blocks deploy-transaction-v3 and
 #   deploy-migration-v3, and a pending deployment or migration blocks the restart.
+# - The backend must be healthy before the restart, except when only the scheduler degrades /health (MRK-261): then
+#   the restart is allowed, with the same environment too, because it resets the in-process failure counters that
+#   otherwise block every deployment. After the restart it must be healthy, as before; a rollback may return to the
+#   state the journal recorded before the change (preflight_health), never to a worse one.
 # - Configuration via DEPLOY_* variables with the production defaults (isolated tests: backend/tests/test_restart_v3.py).
 set -Eeuo pipefail
 umask 077
@@ -52,6 +56,7 @@ done
 TX='' JOURNAL=''
 advance() { python3 -I "$TRUSTED/restart-journal.py" "$JOURNAL" "$1"; }
 jget() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$JOURNAL" "$1"; }
+jget_or() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))' "$JOURNAL" "$1" "$2"; }
 image_id() { docker image inspect "$1" --format '{{.Id}}'; }
 running_id() { docker inspect standa-hub-backend --format '{{.Image}}'; }
 running_hash() { docker inspect standa-hub-backend --format '{{index .Config.Labels "com.docker.compose.config-hash"}}'; }
@@ -70,11 +75,44 @@ up_backend() {
     docker compose -p backend -f "$BACKEND_MANAGED" up -d --no-deps --no-build --pull never --force-recreate \
       --wait --wait-timeout 120 backend
 }
+# /health -> HEALTHY, SCHEDULER_ONLY_DEGRADED or nothing (anything else). SCHEDULER_ONLY_DEGRADED (MRK-261): the
+# database is reachable, migrations are current, the scheduler itself reports degraded (a job failed >= 3 times in a
+# row - a counter that lives in the process) and nothing else degrades health: backup fresh with its job on, off-site
+# fine. Only the restart preflight accepts it; the deployment and the migration stay strict.
+HEALTH_PY='
+import json,sys
+try: d=json.load(sys.stdin)
+except ValueError: raise SystemExit(1)
+if not (isinstance(d,dict) and (d.get("database") or {}).get("status")=="reachable"
+        and (d.get("migrations") or {}).get("status")=="current"):
+    raise SystemExit(1)
+if d.get("status")=="healthy":
+    print("HEALTHY"); raise SystemExit(0)
+sch=d.get("scheduler") or {}; bak=d.get("backup") or {}
+backup_ok=bak.get("state")=="disabled" or (bak.get("state")=="ok" and sch.get("backup_job_enabled") is True)
+if d.get("status")=="degraded" and sch.get("status")=="degraded" and backup_ok and not (d.get("offsite") or {}).get("degraded"):
+    print("SCHEDULER_ONLY_DEGRADED"); raise SystemExit(0)
+raise SystemExit(1)
+'
+backend_health() { curl -fsS --max-time 5 http://127.0.0.1:8000/health 2>/dev/null | python3 -I -c "$HEALTH_PY" 2>/dev/null; }
+# check_backend [SCHEDULER_ONLY_DEGRADED]: healthy; with the argument a scheduler-only degradation passes too (the
+# rollback: it may return to the state the restart started from, never to a worse one).
 check_backend() {
-  local i
+  local i result
   for i in $(seq 1 "$HEALTH_TRIES"); do
-    if curl -fsS --max-time 5 http://127.0.0.1:8000/health 2>/dev/null |
-      python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="healthy" and d["database"]["status"]=="reachable" and d["migrations"]["status"]=="current"' 2>/dev/null; then return 0; fi
+    result=$(backend_health || true)
+    [[ $result == HEALTHY || ( -n ${1:-} && $result == "$1" ) ]] && return 0
+    sleep "$HEALTH_SLEEP"
+  done
+  echo 'BACKEND_HEALTH_FAILED' >&2; return 1
+}
+# Before the restart: healthy, or degraded only by the scheduler - then the restart is the way out, because it resets
+# the in-process failure counters (a fix cannot be deployed while /health is degraded). Prints the result.
+preflight_backend() {
+  local i result
+  for i in $(seq 1 "$HEALTH_TRIES"); do
+    result=$(backend_health || true)
+    if [[ $result == HEALTHY || $result == SCHEDULER_ONLY_DEGRADED ]]; then echo "$result"; return 0; fi
     sleep "$HEALTH_SLEEP"
   done
   echo 'BACKEND_HEALTH_FAILED' >&2; return 1
@@ -212,7 +250,7 @@ rollback() {
   up_backend "$TX/env.previous" || failures=1
   [[ $(running_id) == "$expected_id" ]] || failures=1
   [[ $(running_hash) == "$prev_hash" ]] || failures=1
-  check_backend || failures=1
+  check_backend "$(jget_or preflight_health HEALTHY | grep -x SCHEDULER_ONLY_DEGRADED || true)" || failures=1
   if (( failures )); then echo 'ROLLBACK_FAILED_MANUAL_RECOVERY_REQUIRED' >&2; return 1; fi
   advance rolled_back
   echo 'ROLLBACK_VERIFIED'
@@ -263,7 +301,9 @@ fi
 
 pending "$MODE"
 read_current
-check_backend
+PREFLIGHT=$(preflight_backend)
+[[ $PREFLIGHT == SCHEDULER_ONLY_DEGRADED ]] &&
+  echo 'SCHEDULER_ONLY_DEGRADED: database reachable, migrations current, only the scheduler degrades /health'
 
 TX=$(mktemp -d "$STATE_DIR/.staging-restart-v3-XXXXXXXX")
 chmod 700 "$TX"
@@ -277,21 +317,26 @@ TARGET_HASH=$(render_hash "$TX/env.target")
 [[ -n $TARGET_HASH ]] || { echo 'ENV_RENDER_FAILED' >&2; exit 1; }
 env_changes "$TX/env.previous" "$TX/env.target"
 if [[ $TARGET_HASH == "$RUNNING_HASH" ]]; then
-  echo 'NOTHING_TO_RESTART: the backend already runs this environment'
-  exit 0
+  if [[ $PREFLIGHT != SCHEDULER_ONLY_DEGRADED ]]; then
+    echo 'NOTHING_TO_RESTART: the backend already runs this environment'
+    exit 0
+  fi
+  # Same environment: the recreate only resets the scheduler's in-process failure counters (MRK-261).
+  echo 'SAME_ENVIRONMENT_RESTART: recreating to reset the scheduler'
 fi
 validate_candidate "$TX/env.target"
 echo 'RESTART_PREFLIGHT_OK'
 if [[ $MODE == --check ]]; then echo 'NO_PRODUCTION_CHANGES'; exit 0; fi
 
 # --- apply: journal in the staging directory, published by one atomic rename before the container is touched ---
-python3 -I - "$TX" "$COMMIT" "$IMAGE_REF" "$IMAGE_ID" "$RUNNING_HASH" "$TARGET_HASH" <<'PY'
+python3 -I - "$TX" "$COMMIT" "$IMAGE_REF" "$IMAGE_ID" "$RUNNING_HASH" "$TARGET_HASH" "$PREFLIGHT" <<'PY'
 import json,os,sys,tempfile
 from datetime import datetime,timezone
 from pathlib import Path
 p=Path(sys.argv[1])
 d={'state':'prepared','created_at':datetime.now(timezone.utc).isoformat(),'app_commit':sys.argv[2],
-   'image_reference':sys.argv[3],'image_id':sys.argv[4],'previous_hash':sys.argv[5],'target_hash':sys.argv[6]}
+   'image_reference':sys.argv[3],'image_id':sys.argv[4],'previous_hash':sys.argv[5],'target_hash':sys.argv[6],
+   'preflight_health':sys.argv[7]}
 fd,tmp=tempfile.mkstemp(prefix='.journal.',dir=p)
 try:
     with os.fdopen(fd,'w') as f:

@@ -66,7 +66,13 @@ sudo $L/with-deployment-lock.sh $L/restart-v3.sh --recover   # after an interrup
 ```
 
 1. Preflight: no pending deployment / migration / restart; the backend runs, is healthy, its image tag still points
-   at the running image ID.
+   at the running image ID. **Exception (MRK-261):** `/health` `degraded` only because of the scheduler (database
+   `reachable`, migrations `current`, `scheduler.status` `degraded`, backup fresh with its job on or disabled,
+   off-site not degraded) prints `SCHEDULER_ONLY_DEGRADED` and the restart is allowed. A job with ≥ 3 failures in a
+   row keeps health degraded, the counter lives in the process, and the updater and the migration (which stay strict,
+   `healthy` only) cannot deploy the fix - the restart resets the counter. With an unchanged file it recreates with the
+   same environment (`SAME_ENVIRONMENT_RESTART`) instead of `NOTHING_TO_RESTART`. Anything else degraded or
+   unhealthy is still `BACKEND_HEALTH_FAILED`.
 2. The **previous environment** is reconstructed from the running container (its env minus the image's own env and
    `APP_COMMIT`) and accepted only if the managed template rendered with it gives exactly the running config-hash
    (`PREVIOUS_ENV_NOT_RECONSTRUCTABLE` otherwise). It is the rollback source, so an in-place edit is fine.
@@ -79,7 +85,9 @@ sudo $L/with-deployment-lock.sh $L/restart-v3.sh --recover   # after an interrup
    `.staging-restart-v3-*` and published by an atomic rename: `prepared → recreating → verifying → restarted`. The
    backend is recreated from the validated copy; image ID, config-hash and health are checked.
 5. Failure while recreating / verifying → `rollback_required → rolled_back`: the previous environment with the same
-   image, hash and health verified. The live file still holds the new values (`RESTART_ROLLED_BACK`), so the timer
+   image, hash and health verified. After the restart the backend must be `healthy`; the rollback may return to the
+   state recorded in the journal before the change (`preflight_health`: `HEALTHY` or `SCHEDULER_ONLY_DEGRADED`),
+   never to a worse one. The live file still holds the new values (`RESTART_ROLLED_BACK`), so the timer
    keeps refusing until it is fixed and restarted. After a crash `--recover` rolls back (or aborts `prepared`).
 6. A pending restart blocks `deploy-transaction-v3.sh` (`PENDING_RESTART`) and `deploy-migration-v3.sh`.
 

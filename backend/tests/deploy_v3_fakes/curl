@@ -24,5 +24,23 @@ if "prod_db" in state:  # MRK-114: the backend compares the database revision wi
     print(json.dumps({"status": "healthy" if current and not bad else "unhealthy", "database": {"status": "reachable"},
                       "migrations": {"status": "current" if current else "mismatch", "current": [rev], "head": [head]}}))
     sys.exit(0)
+# MRK-261: the running container reports a degraded part ("scheduler" / "backup" / "migrations"); a recreate makes a new
+# container without it (like the in-process failure counter), unless state["health_degraded_always"] names it.
+degraded = c.get("fake_degraded") or c.get("env", {}).get("FAKE_DEGRADED") or state.get("health_degraded_always")
+if not bad and degraded:
+    body = {"status": "degraded", "database": {"status": "reachable"}, "migrations": {"status": "current"},
+            "scheduler": {"status": "running", "backup_job_enabled": True}, "backup": {"state": "disabled"}}
+    if degraded == "scheduler":
+        body["scheduler"]["status"] = "degraded"
+    elif degraded == "backup":
+        body["backup"] = {"state": "warning"}
+    elif degraded == "scheduler+backup":
+        body["scheduler"]["status"] = "degraded"
+        body["backup"] = {"state": "warning"}
+    elif degraded == "scheduler+migrations":
+        body.update(status="unhealthy", migrations={"status": "mismatch"})
+        body["scheduler"]["status"] = "degraded"
+    print(json.dumps(body))
+    sys.exit(0)
 print(json.dumps({"status": "unhealthy" if bad else "healthy", "database": {"status": "reachable"},
                   "migrations": {"status": "current"}}))
