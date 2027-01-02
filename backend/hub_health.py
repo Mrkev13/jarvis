@@ -36,7 +36,8 @@ JOB_LABELS = {
     "standa_hub_evening_review": "Denní uzávěrka",
 }
 JOB_STATUSES = {"ok", "warning", "failed", "unknown"}
-_RANK = {"ok": 0, "unknown": 0, "warning": 1, "critical": 2}
+# Nezjištěný zdroj není úspěšná kontrola: bez warning/critical je celkový stav „unknown“, ne „ok“.
+_RANK = {"ok": 0, "unknown": 1, "warning": 2, "critical": 3}
 
 
 def _iso(value):
@@ -126,7 +127,7 @@ def collect(db: Session, health: dict, scheduler: dict | None, overview: dict | 
         "database": db_level, "backup": _backup_level(health), "scheduler": sched_level,
         "errors": errors["status"],
     }
-    worst = max(levels.values(), key=lambda v: _RANK.get(v, 0))
+    worst = max(levels.values(), key=lambda v: _RANK.get(v, 1))
     offsite = health.get("offsite") or {"configured": False, "status": "disabled"}
     return {
         "checked_at": _iso(now),

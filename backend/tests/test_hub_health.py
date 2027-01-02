@@ -104,6 +104,19 @@ class CollectTestCase(unittest.TestCase):
         self.assertEqual((out["levels"]["scheduler"], out["levels"]["errors"]), ("unknown", "unknown"))
         self.assertEqual(out["backup"]["offsite"]["configured"], False)
 
+    def test_unknown_source_is_not_reported_ok(self):
+        """Regrese (Codex P2 #337): výpadek sběru plánovače / chyb při jinak zdravém Hubu nesmí dát „V pořádku“."""
+        out = hub_health.collect(self.db, HEALTH, None, None, now=NOW)
+        self.assertEqual((out["levels"]["database"], out["levels"]["backup"]), ("ok", "ok"))
+        self.assertEqual((out["levels"]["scheduler"], out["levels"]["errors"]), ("unknown", "unknown"))
+        self.assertEqual(out["status"], "unknown")
+        self.assertEqual(hub_health.collect(self.db, HEALTH, SCHEDULER, None, now=NOW)["status"], "unknown")
+        self.assertEqual(hub_health.collect(self.db, HEALTH, SCHEDULER, {"status": "ok", "groups": []}, now=NOW)["status"],
+                         "ok")
+        # známý problém má přednost před nezjištěným zdrojem
+        stale = {**HEALTH, "offsite": {**HEALTH["offsite"], "status": "stale", "degraded": True}}
+        self.assertEqual(hub_health.collect(self.db, stale, None, None, now=NOW)["status"], "warning")
+
     def test_database_size_failure_is_none(self):
         with patch.object(self.db, "execute", side_effect=RuntimeError("password=x")):
             self.assertIsNone(hub_health.database_size(self.db))
