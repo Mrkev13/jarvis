@@ -118,6 +118,43 @@ const api = async (p) => (await fetch(API + p)).json();
   await ctx.close();
 }
 
+// 5) MRK-236: sdílení (Web Share Target GET) – náhled, uložení právě jednou i po obnovení, nebezpečný odkaz, fallback
+{
+  const q = "?title=" + encodeURIComponent("Recept na chleba") + "&text=" + encodeURIComponent("Vyzkoušet o víkendu")
+    + "&url=" + encodeURIComponent("https://example.com/chleba");
+  const { ctx, page, errors } = await open("/inbox/share" + q, 390);
+  const text = await page.getByTestId("share-text").inputValue();
+  check("share: náhled skládá název, text a odkaz", text === "Recept na chleba\nVyzkoušet o víkendu\nhttps://example.com/chleba", JSON.stringify(text));
+  check("share: nic se neuložilo samo", (await api("/inbox")).items.every((i) => !i.text.includes("Recept na chleba")));
+  await page.screenshot({ path: OUT + "inbox-share-mobile.png", fullPage: true });
+  await page.getByTestId("share-save").dblclick();
+  await page.getByTestId("share-saved").waitFor({ timeout: 5000 });
+  await page.reload({ waitUntil: "networkidle" });
+  check("share: po obnovení stránky ukáže Uloženo", (await page.getByTestId("share-saved").count()) === 1);
+  const saved = (await api("/inbox")).items.filter((i) => i.text.includes("Recept na chleba"));
+  check("share: uloženo právě jednou se zdrojem share", saved.length === 1 && saved[0].source === "share" && saved[0].url === "https://example.com/chleba", JSON.stringify(saved.map((i) => i.source)));
+  check("share: bez chyb stránky", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open("/inbox/share?text=klikni&url=" + encodeURIComponent("javascript:alert(1)"), 390);
+  check("share: javascript: odkaz zahozen s varováním", (await page.getByText(/nemá adresu http\(s\)/).count()) === 1
+    && (await page.getByTestId("share-url").count()) === 0);
+  await ctx.close();
+}
+{
+  const { ctx, page, errors } = await open("/inbox/share", 1366);
+  check("share: bez parametrů ruční alternativa", (await page.getByTestId("share-fallback").count()) === 1);
+  check("share: prázdné nejde uložit", await page.getByTestId("share-save").isDisabled());
+  await page.getByTestId("share-text").fill("Ručně vložená poznámka");
+  await page.getByTestId("share-save").click();
+  await page.getByTestId("share-saved").waitFor({ timeout: 5000 });
+  check("share: ruční vložení uloženo", (await api("/inbox")).items.some((i) => i.text === "Ručně vložená poznámka" && i.source === "share"));
+  await page.screenshot({ path: OUT + "inbox-share-desktop.png", fullPage: true });
+  check("share: ruční bez chyb stránky", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+
 // Codex P2 (#284): odkaz z hledání / Změn na zpracovanou a archivovanou položku otevře správný pohled
 {
   const jpost = (p, body) => fetch(API + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

@@ -71,6 +71,12 @@ declaration. Pilot types:
 | `inbox.item.processed` | `modules/inbox/service.mark_processed` (MRK-235; převod přes `inbox_conversions` ve stejné transakci jako vznik úkolu / připomínky, nebo ručně vyřízeno) | `item_id`, `result_type`, `result_id` |
 | `inbox.item.archived` | `modules/inbox/service.set_archived` (MRK-235; nic se nemaže) | `item_id` |
 | `inbox.item.restored` | `modules/inbox/service.set_archived` (MRK-235) | `item_id` |
+| `projects.project.completed` | `modules/projects/service.set_done` (MRK-234) | `project_id` |
+| `projects.project.reopened` | `modules/projects/service.set_done` (MRK-234) | `project_id` |
+| `projects.project.archived` | `modules/projects/service.set_archived` (MRK-234; milníky, odkazy i úkoly zůstávají) | `project_id` |
+| `projects.project.restored` | `modules/projects/service.set_archived` (MRK-234) | `project_id` |
+| `projects.milestone.completed` | `modules/projects/service.set_milestone_done` (MRK-234) | `project_id`, `milestone_id` |
+| `projects.milestone.reopened` | `modules/projects/service.set_milestone_done` (MRK-234) | `project_id`, `milestone_id` |
 | `fitness.exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.rehab_exercise.created` / `.updated` / `.archived` / `.restored` | `modules/fitness/service` | `id`, `active` |
 | `fitness.workout.created` / `.updated` | `modules/fitness/service` | `id`, `date`, `count` |
