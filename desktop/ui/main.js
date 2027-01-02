@@ -231,6 +231,7 @@ async function refresh() {
   renderMascot(v);
   renderDragon(v.dragon);
   renderApps(v.apps);
+  window.jarvisProfiles?.refresh(); // MRK-242: profily akcí (profiles.js)
   renderRecent(v.state.recent);
   $("version").textContent = `Verze ${v.version}`;
 }
