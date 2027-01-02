@@ -66,6 +66,7 @@ declaration. Pilot types:
 | `tasks.task.reopened` | `modules/tasks/service.reopen_task` (MRK-233; hotovou připomínku odpojí) | `task_id` |
 | `tasks.task.archived` | `modules/tasks/service.set_archived` (MRK-233; zruší aktivní připomínku, nic se nemaže) | `task_id` |
 | `quizzes.attempt.finished` | `modules/quizzes/service.finish_attempt` (MRK-239; odpovědi a skóre i v `quiz_attempt_items`) | `attempt_id`, `question_count`, `correct_count`, `score_pct` |
+| `games.game.finished` | `modules/games/service` (MRK-254; hra přešla do stavu „dohráno") | `game_id`, `previous_status`, `finished_on`, `rating` |
 | `printing.attempt.finished` | `modules/printing/service` (MRK-252; pokus o 3D tisk přešel do stavu success / failed / cancelled; úspěch udělá model „vytištěno" ve stejné transakci) | `attempt_id`, `model_id`, `status`, `previous_status`, `printed_on`, `quantity` (bez nákladu) |
 | `tasks.task.restored` | `modules/tasks/service.set_archived` (MRK-233) | `task_id` |
 | `flashcards.card.reviewed` | `modules/flashcards/service.review_card` (MRK-238; každé ohodnocení kartičky, historie i v `flashcard_reviews`) | `card_id`, `deck_id`, `grade`, `interval_days`, `due_on` |

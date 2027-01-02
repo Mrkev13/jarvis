@@ -59,6 +59,7 @@ other contribution). Errors are JSON `{ok: false, error, message}`: `invalid_for
 | fitness | workouts, workout_sets, rehab_sessions, rehab_entries (`performed_on`) |
 | calendar | events (`starts_at`) |
 | life_admin | subscriptions (–), documents (–) |
+| games | games (–) |
 | printing | models (–), attempts (`printed_on`) |
 | finance (PIN) | transactions (`booked_on`, voided rows included with `voided_at`), finance_goals (`created_at`) |
 

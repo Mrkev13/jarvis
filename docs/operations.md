@@ -354,19 +354,36 @@ are green**.
 
 The gate (`.github/workflows/review-gate.yml`) is green only when the newest review **on the PR's current head
 commit**, posted by the repository owner's account and not dismissed, contains the line `Codex-Verdict: MERGE`.
-`BLOCK` makes it red, no verdict keeps it pending, and every new push needs a new review. Each pass sets `pending`
-first and any API error ends in `error` (fail closed). The gate **never merges** and never enables GitHub
-auto-merge; a leftover auto-merge is switched off, and if that fails the status ends in `error`, never `success`.
+`BLOCK` makes it red, no verdict keeps it pending, and every new push needs a new review - with one exception:
+
+- **A clean merge of the base branch keeps the verdict.** When the head has no verdict of its own, the newest verdict
+  of the PR is `MERGE` on an older commit, that commit is an ancestor of the head, and the PR's own changes against
+  the base (`base...commit` via the compare API: file, status and hunk bodies, line numbers ignored - like
+  `git patch-id`) are identical on both commits, the verdict is carried to the head. The status says so
+  ("carried from abc1234: same PR changes after merging main"). A conflict resolved by hand, a new commit, a newer
+  `BLOCK`, a file without a patch (binary, too large) whose blob SHA differs or is missing, or 300+ changed files = no carry, a new review is needed.
+
+Each pass sets `pending` first and any API error ends in `error` (fail closed). The gate **never merges** and never
+enables GitHub auto-merge.
+
+**Auto-merge (optional).** Standa may turn on GitHub auto-merge (merge method *merge*) on a PR - himself, or by
+asking an agent to do it (button *Enable auto-merge* on the PR, or the GraphQL `enablePullRequestAutoMerge`). GitHub then merges it
+by itself once every required check and this status are green. The gate switches auto-merge **off** on every critical
+PR (`manual-merge`, see below) and on every PR that does not target the default branch (release PRs); if that fails
+the status ends in `error`, never `success`. The repository setting *Allow auto-merge* must be on.
 
 **The gate is trusted code.** It runs only the copy on `main` and never checks out or runs PR code:
-- `pull_request_target` (every push / label change) runs the base branch's file;
-- `schedule` every 10 minutes re-evaluates **all open PRs** - a review written, edited or dismissed is not an event
-  the trusted copy sees, so the status follows it within 10 minutes;
+- `workflow_run` after the workflow **Review signal** (`review-signal.yml`): that one runs on every push, label
+  change and review of a PR (`pull_request`, `pull_request_review`) from the PR's own copy, with **no permissions**
+  and only an `echo`. Its completion starts the gate from `main`, which takes just the head commit from the run and
+  finds the open PRs with that head through the API. GitHub blocks `pull_request_target` on public repositories by
+  default (the runs ended in `startup_failure`), which is why the gate does not use it;
+- `schedule` every 10 minutes re-evaluates **all open PRs** as a safety net (GitHub runs it less often under load);
 - `workflow_dispatch` (*Actions → Review gate → Run workflow*, branch `main`, PR number) for an immediate re-check;
   a dispatch from any other ref fails.
 
-Because `pull_request_target` checks land on the base commit, the result is a **commit status** on the PR head with
-the context `Review gate (Codex verdict)` - that is the required check.
+The result is a **commit status** on the PR head with the context `Review gate (Codex verdict)` - that is the
+required check. `Review signal` is not a required check.
 
 **Critical changes** get the label `manual-merge` (look at them extra carefully before merging):
 
@@ -394,10 +411,18 @@ they need a proper isolation boundary for the reviewer and the fixer (see that i
      `Architecture principles (ratchet)` (MRK-219), `Backend tests and pyflakes`, `PostgreSQL migration round-trip`,
      `Frontend lint, types, tests and build`, `UI checks (ui-check, module flags, changes)`, `Review gate (Codex verdict)`.
      A check is offered only after it has reported once, so add the gate after it ran on a PR;
+     The helper job `Changed areas` is not required: it only decides which jobs a PR needs (below);
    - leave *Require branches to be up to date* **off** (the gate is tied to the exact head commit anyway);
    - keep *Do not allow bypassing* **off**, so Standa can still merge by hand in an emergency.
 2. Check: open a PR, watch "Review gate" stay pending ("Waiting for a Codex review…"), and turn green within
    10 minutes after a `MERGE` review (or at once with *Run workflow*). Then merge by hand.
+
+**Lighter CI queue.** CI runs on `push` only for `main` and `mrk-101-ubuntu-production`; a PR branch is checked
+by its `pull_request` run (before, every push ran CI twice). The `Changed areas` job
+(`.github/scripts/ci_changes.py`) lets a PR that changes only `desktop/` skip the backend, frontend and UI jobs, and a
+PR without `backend/` changes skip the PostgreSQL round-trip. A skipped job counts as passed for a required check, so
+the rule fails closed: an empty diff, a change to CI itself or a failed `Changed areas` job runs everything. Push runs
+on `main` always run everything.
 
 ### Release to production (MRK-113)
 

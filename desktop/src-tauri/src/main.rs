@@ -6,14 +6,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod capture;
 mod chat_window;
 mod dragon_menu;
+mod focus_coach;
 mod look_cmd;
 mod perf_monitor;
+mod profiles_cmd;
 mod roaming;
 mod system;
 mod timer_window;
 mod tray;
+mod vision_window;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -210,7 +214,7 @@ fn agent_loop(shared: Arc<Shared>) {
                 .unwrap_or(0);
             let focusing = {
                 let mut st = lock(&shared.state);
-                agent_core::focus::finish_if_due(&mut st, now);
+                focus_coach::finish(&mut st, now);
                 agent_core::focus::active(&st, now)
             };
             if !focusing {
@@ -450,6 +454,9 @@ fn power_loop(shared: Arc<Shared>, app: AppHandle) {
         track_presence(&shared, &mut presence);
         sync_mascot(&shared, &app);
         timer_window::tick(&shared, &app);
+        // MRK-209: které okno ukázat Jarvisovi (naposledy aktivní mimo Jarvise)
+        vision_window::track_foreground(&app);
+        focus_coach::tick(&shared);
         if Instant::now() >= next_dragon {
             next_dragon = Instant::now() + DRAGON_EVERY;
             dragon_tick(&shared, &app, shared.mascot_shown());
@@ -650,6 +657,8 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
+    /// MRK-210
+    vision_blocked: Vec<String>,
     #[serde(flatten)] // MRK-243: inventář doplňků a bidýlko
     wardrobe: look_cmd::WardrobeView,
 }
@@ -688,6 +697,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
+        vision_blocked: cfg.vision_blocked.clone(),
         wardrobe: look_cmd::wardrobe_view(&cfg),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
@@ -790,7 +800,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
     // MRK-216: doba soustředění uplynula → konec a jedna klidná bublina (okno se ptá několikrát za sekundu)
     let focus = {
         let mut st = lock(&shared.state);
-        agent_core::focus::finish_if_due(&mut st, now);
+        focus_coach::finish(&mut st, now);
         agent_core::focus::active(&st, now)
     };
     let mut view = mascot::view(&lock(&shared.state), load_token().is_some(), paused, now);
@@ -979,6 +989,15 @@ fn set_dragon_sound(
     Ok(())
 }
 
+/// MRK-210: vlastní zakázaná okna pro „Ukázat Jarvisovi“ (řádky textu; ke vestavěnému seznamu se přidají).
+#[tauri::command]
+fn set_vision_blocked(shared: State<'_, Arc<Shared>>, text: String) -> Result<usize, String> {
+    let list = agent_core::vision::guard::clean_user_patterns(&text)?;
+    let n = list.len();
+    shared.update_config(|c| c.vision_blocked = list)?;
+    Ok(n)
+}
+
 /// MRK-188: pohyb draka, ukotvení, průchozí režim a globální zkratky z okna nastavení. Zkratky se uloží
 /// v jednotném zápisu; neplatné nebo kolizní vrátí chybu a uložené nastavení se nezmění.
 #[derive(Deserialize)]
@@ -1029,15 +1048,6 @@ fn set_dragon(
     let res = roaming::register_shortcuts(&shared, &app);
     *lock(&shared.shortcut_error) = res.clone().err();
     res
-}
-
-/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
-#[tauri::command]
-fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
-    let w = app
-        .get_webview_window(MASCOT)
-        .ok_or_else(|| "postavička není".to_string())?;
-    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
 }
 
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
@@ -1225,6 +1235,7 @@ fn main() {
             Some(vec!["--hidden"]),
         ))
         .manage(shared.clone())
+        .manage(vision_window::VisionShared::default())
         .invoke_handler(tauri::generate_handler![
             get_state,
             pair,
@@ -1247,11 +1258,13 @@ fn main() {
             look_cmd::set_dragon_rewards,
             look_cmd::set_dragon_season,
             look_cmd::set_dragon_wardrobe,
+            set_vision_blocked,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,
             chat_window::chat_confirm,
             chat_window::chat_reject,
+            chat_window::chat_draft,
             timer_window::timers_state,
             timer_window::timers_action,
             timer_window::work_timer_state,
@@ -1263,10 +1276,15 @@ fn main() {
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu,
+            dragon_menu::dragon_menu,
+            profiles_cmd::profile_command,
             perf_monitor::mascot_perf,
             perf_monitor::perf_report,
-            perf_monitor::perf_reset
+            perf_monitor::perf_reset,
+            vision_window::vision_current,
+            vision_window::vision_preview,
+            vision_window::vision_cancel,
+            vision_window::vision_send
         ])
         .setup(move |app| {
             tray::build_tray(app.handle())?;
@@ -1318,9 +1336,20 @@ fn main() {
             thread::Builder::new()
                 .name("perf".into())
                 .spawn(move || perf_monitor::perf_loop(s6))?;
+            let (s7, handle) = (shared.clone(), app.handle().clone());
+            thread::Builder::new()
+                .name("vision".into())
+                .spawn(move || vision_window::settings_loop(s7, handle))?;
             Ok(())
         })
         .on_window_event(|window, event| {
+            // MRK-209: zavření náhledu „Ukázat Jarvisovi“ = Zrušit; okno se opravdu zavře a snímek zahodí
+            if window.label() == vision_window::VISION {
+                if let WindowEvent::CloseRequested { .. } = event {
+                    vision_window::closed(window.app_handle());
+                }
+                return;
+            }
             // zavření okna jen skryje – agent běží dál v oznamovací oblasti
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

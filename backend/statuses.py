@@ -70,6 +70,13 @@ INBOX_STATUSES = (INBOX_NEW, INBOX_PROCESSED, INBOX_ARCHIVED)
 PROJECT_ACTIVE = "active"
 PROJECT_DONE = "done"
 PROJECT_STATUSES = (PROJECT_ACTIVE, PROJECT_DONE)
+
+# MRK-254: Hry – stav hry v osobní knihovně (modules/games)
+GAME_WISHLIST = "wishlist"
+GAME_PLAYING = "playing"
+GAME_FINISHED = "finished"
+GAME_SHELVED = "shelved"
+GAME_STATUSES = (GAME_WISHLIST, GAME_PLAYING, GAME_FINISHED, GAME_SHELVED)
 # MRK-252: 3D tisk – stav modelu (Print3dModel.status; archivace zvlášť přes `archived_at`) a pokusu o tisk
 # (PrintAttempt.status). Úspěšný pokus udělá z modelu „printed" ve stejné transakci (odvozeno z historie pokusů).
 PRINT_MODEL_IDEA = "idea"

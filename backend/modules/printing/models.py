@@ -1,4 +1,4 @@
-"""Modely 3D tisku (MRK-252). Migrace 0058_printing.
+"""Modely 3D tisku (MRK-252). Migrace 0059_printing.
 
 - `Print3dModel`: model / projekt k tisku – název, zdrojový odkaz, materiál, poznámka, stav (nápad / připraveno /
   vytištěno) a volitelný soubor modelu (STL / 3MF / OBJ). Soubor leží v MEDIA_DIR/printing pod názvem od serveru,

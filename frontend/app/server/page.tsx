@@ -63,7 +63,7 @@ export default function ServerStatusPage() {
             ))}
           </dl>
           <p className="mt-3 text-xs text-ink-muted">
-            {version ? `Verze ${version} · ` : ""}Počítač: <TextLink href="/devices">stránka Počítač</TextLink>
+            {version ? `Verze ${version} · ` : ""}Počítač: <TextLink href="/devices">stránka Počítač</TextLink> · <TextLink href="/system-health">Zdraví Hubu</TextLink>
           </p>
         </Card>
       )}
