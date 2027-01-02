@@ -275,6 +275,76 @@ def test_stale_staging_directory_is_removed(r):
 
 # ---------- refusals ----------
 
+# ---------- MRK-261: /health degraded only by the scheduler ----------
+
+def degrade(r, part):
+    r.mutate(lambda s: s['containers']['standa-hub-backend'].__setitem__('fake_degraded', part))
+
+
+def test_scheduler_only_degraded_allows_a_restart_with_the_same_environment(r):
+    """The in-process failure counter blocks every deployment; only a recreate resets it."""
+    before = r.backend()
+    degrade(r, 'scheduler')
+    blocked = r.tx('--check', r.running_commit())
+    assert blocked.returncode != 0, 'the updater stays strict'
+    check = r.rs('--check')
+    assert check.returncode == 0, out(check)
+    assert 'SCHEDULER_ONLY_DEGRADED' in check.stdout and 'NO_PRODUCTION_CHANGES' in check.stdout
+    assert r.up_calls() == [] and r.restarts() == []
+    result = r.rs('--apply')
+    assert result.returncode == 0, out(result)
+    assert 'SAME_ENVIRONMENT_RESTART' in result.stdout and 'RESTART_OK' in result.stdout
+    after = r.backend()
+    assert after['hash'] == before['hash'] and after['image_id'] == before['image_id'] and 'fake_degraded' not in after
+    assert len(r.up_calls()) == 1 and r.rjournal()['state'] == 'restarted'
+    assert r.tx('--check', r.running_commit()).returncode == 0, 'after the restart the updater can deploy again'
+    no_secret(result.stdout, result.stderr)
+
+
+def test_scheduler_only_degraded_also_allows_a_restart_with_a_new_environment(r):
+    degrade(r, 'scheduler')
+    r.write_env(NEW_ENV)
+    result = r.rs('--apply')
+    assert result.returncode == 0, out(result)
+    assert 'SCHEDULER_ONLY_DEGRADED' in result.stdout and 'SAME_ENVIRONMENT_RESTART' not in result.stdout
+    assert r.backend()['env']['SCHEDULER_ENABLED'] == 'true'
+
+
+@pytest.mark.parametrize('part', ['backup', 'scheduler+backup', 'scheduler+migrations'])
+def test_any_other_degradation_still_blocks_the_restart(r, part):
+    degrade(r, part)
+    before = r.backend()
+    result = r.rs('--apply')
+    assert result.returncode != 0 and 'BACKEND_HEALTH_FAILED' in result.stderr, out(result)
+    assert r.backend() == before and r.up_calls() == [] and r.restarts() == [] and r.staging() == []
+
+
+def test_a_scheduler_still_degraded_after_the_restart_is_rolled_back(r):
+    """After the restart the backend must be healthy, as before MRK-261."""
+    r.mutate(lambda s: s.__setitem__('health_degraded_always', 'scheduler'))
+    result = r.rs('--apply')
+    assert result.returncode != 0 and 'BACKEND_HEALTH_FAILED' in result.stderr, out(result)
+    # the rollback returns to the state the restart started from (recorded in the journal), no manual recovery
+    assert 'ROLLBACK_VERIFIED' in result.stdout and r.rjournal()['state'] == 'rolled_back'
+    assert r.rjournal()['preflight_health'] == 'SCHEDULER_ONLY_DEGRADED'
+
+
+def test_a_healthy_start_must_end_healthy(r):
+    """Started healthy: a new environment that leaves the scheduler degraded is rolled back to the healthy one."""
+    before = r.backend()
+    r.write_env({**NEW_ENV, 'FAKE_DEGRADED': 'scheduler'})
+    result = r.rs('--apply')
+    assert result.returncode != 0 and 'BACKEND_HEALTH_FAILED' in result.stderr, out(result)
+    assert 'ROLLBACK_VERIFIED' in result.stdout and r.rjournal()['preflight_health'] == 'HEALTHY'
+    assert r.backend()['hash'] == before['hash']
+
+
+def test_only_the_restart_accepts_scheduler_only_degraded():
+    """The deployment and the migration keep their strict health checks."""
+    for name in ('deploy-transaction-v3.sh', 'deploy-migration-v3.sh'):
+        assert 'SCHEDULER_ONLY_DEGRADED' not in (V3 / 'lib' / name).read_text()
+
+
 def test_pending_deployment_blocks_the_restart(r):
     d = r.state / 'transaction-v3-deadbeef'
     d.mkdir()

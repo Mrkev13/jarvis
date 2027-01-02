@@ -203,3 +203,18 @@ backup (all OK) → migrate → deploy backend and frontend → `MIGRATION_DEPLO
 
 Follow-up: until the weekly review for 21.–27. 12. succeeds (or the next week's review is generated), the
 `gave_up` loop can make `/health` `degraded` again after 3 checks (~45 min) and block the next automatic deploy.
+
+## MRK-261 – restart allowed when only the scheduler degrades /health (to install)
+
+Why: 30. 12. 2026 (see above) `/health` was `degraded` only because a scheduler job had ≥ 3 consecutive failures. The
+counter lives in the backend process; the updater, the migration and `restart-v3.sh` all required `healthy`, so
+neither the fix nor a restart could be applied without a manual `docker` step.
+
+Change in the repository: `lib/restart-v3.sh` accepts `SCHEDULER_ONLY_DEGRADED` in its preflight (database
+reachable, migrations current, only the scheduler degraded) and then recreates the backend, with the same environment
+if the file is unchanged. After the restart `healthy` is required as before; the rollback may return to the recorded
+preflight state. `deploy-transaction-v3.sh` and `deploy-migration-v3.sh` are unchanged (strict).
+
+Install (timer stopped, under the lock, as for MRK-120): copy `lib/restart-v3.sh` →
+`/usr/local/lib/standa-hub/restart-v3.sh` (root, 0755) and check SHA-256 `e13abd8ded049573eca748df65c3a064044b47e5e3aa0e87b4527b0a355c43c1`, then
+`restart-v3.sh --check` (expected `NOTHING_TO_RESTART` while healthy). Record the install date here once done.
