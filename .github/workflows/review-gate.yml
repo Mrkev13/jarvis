@@ -5,14 +5,16 @@ name: Review gate
 #   Codex-Verdict: MERGE      or      Codex-Verdict: BLOCK
 #
 # TRUSTED: this workflow always runs the copy on the default branch, never a PR's copy:
-# - pull_request_target runs the base branch's file; workflow_dispatch runs the file of --ref main; schedule runs
-#   the default branch. It never checks out or runs PR code; it only reads PRs through the API.
-# Because pull_request_target check runs land on the base commit, the result is a commit STATUS on the PR head:
-#   context "Review gate (Codex verdict)" - this is the required check in branch protection (docs/operations.md).
+# - workflow_run and schedule run the default branch's file; workflow_dispatch runs the file of --ref main. It never
+#   checks out or runs PR code; it only reads PRs through the API.
+# The result is a commit STATUS on the PR head: context "Review gate (Codex verdict)" - this is the required check in
+# branch protection (docs/operations.md).
 # Triggers:
-# - every push / label change of a PR (pull_request_target);
-# - every 10 minutes for ALL open PRs (schedule): a review that was written, edited or dismissed is not an event the
-#   trusted copy sees, so the periodic pass picks it up;
+# - every push, label change and review of a PR: the untrusted, permission-less workflow "Review signal"
+#   (review-signal.yml) runs on pull_request / pull_request_review, and its completion starts this trusted copy
+#   (workflow_run). GitHub blocks pull_request_target on public repositories by default (startup_failure), so the
+#   gate does not use it. The signal only says WHICH commit changed; the gate reads everything else from the API;
+# - every 10 minutes for ALL open PRs (schedule; GitHub runs it less often under load) as a safety net;
 # - by hand: Actions -> Review gate -> Run workflow (branch main, PR number).
 #
 # This workflow NEVER merges and never enables GitHub auto-merge. Standa merges by hand, or turns on GitHub
@@ -29,8 +31,9 @@ name: Review gate
 # critical (.github/) and the reviewer must block anything that touches this gate.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  workflow_run:
+    workflows: [Review signal]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr:
@@ -43,7 +46,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: review-gate-${{ github.event.pull_request.number || github.event.inputs.pr || 'all' }}
+  group: review-gate-${{ github.event.inputs.pr || github.event.workflow_run.head_sha || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -185,7 +188,18 @@ jobs:
               if (failed) core.setFailed('Some PRs could not be evaluated; their status is "error" (fail closed).');
               return;
             }
+            if (context.eventName === 'workflow_run') {
+              // The signal run names a commit; which open PRs have it as their head comes from the API, not from the
+              // untrusted run. Its pull_requests list is empty for forks, so the commit lookup is the source of truth.
+              const sha = String(context.payload.workflow_run.head_sha || '');
+              if (!/^[0-9a-f]{40}$/.test(sha)) { core.setFailed('No valid head commit.'); return; }
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: sha });
+              const numbers = [...new Set(prs.filter((p) => p.state === 'open' && p.head.sha === sha).map((p) => p.number))];
+              if (!numbers.length) { core.notice(`No open PR has ${sha.slice(0, 7)} as its head.`); return; }
+              for (const n of numbers) await evaluate(n);
+              return;
+            }
             const input = String(process.env.PR_INPUT || '');
-            const number = context.payload.pull_request ? context.payload.pull_request.number : (/^[0-9]{1,7}$/.test(input) ? Number(input) : 0);
+            const number = /^[0-9]{1,7}$/.test(input) ? Number(input) : 0;
             if (!Number.isInteger(number) || number <= 0) { core.setFailed('No valid PR number.'); return; }
             await evaluate(number);

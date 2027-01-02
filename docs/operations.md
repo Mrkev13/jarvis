@@ -373,14 +373,17 @@ PR (`manual-merge`, see below) and on every PR that does not target the default 
 the status ends in `error`, never `success`. The repository setting *Allow auto-merge* must be on.
 
 **The gate is trusted code.** It runs only the copy on `main` and never checks out or runs PR code:
-- `pull_request_target` (every push / label change) runs the base branch's file;
-- `schedule` every 10 minutes re-evaluates **all open PRs** - a review written, edited or dismissed is not an event
-  the trusted copy sees, so the status follows it within 10 minutes;
+- `workflow_run` after the workflow **Review signal** (`review-signal.yml`): that one runs on every push, label
+  change and review of a PR (`pull_request`, `pull_request_review`) from the PR's own copy, with **no permissions**
+  and only an `echo`. Its completion starts the gate from `main`, which takes just the head commit from the run and
+  finds the open PRs with that head through the API. GitHub blocks `pull_request_target` on public repositories by
+  default (the runs ended in `startup_failure`), which is why the gate does not use it;
+- `schedule` every 10 minutes re-evaluates **all open PRs** as a safety net (GitHub runs it less often under load);
 - `workflow_dispatch` (*Actions → Review gate → Run workflow*, branch `main`, PR number) for an immediate re-check;
   a dispatch from any other ref fails.
 
-Because `pull_request_target` checks land on the base commit, the result is a **commit status** on the PR head with
-the context `Review gate (Codex verdict)` - that is the required check.
+The result is a **commit status** on the PR head with the context `Review gate (Codex verdict)` - that is the
+required check. `Review signal` is not a required check.
 
 **Critical changes** get the label `manual-merge` (look at them extra carefully before merging):
 
