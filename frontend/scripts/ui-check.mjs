@@ -5038,6 +5038,21 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     check(`diagnostika ${label}: AI chat 24 h / 7 dní`, (await diag.locator("[data-diagnostics-ai-row]").count()) === 5
       && /1,8 s \/ 4,2 s/.test(diagText) && /118/.test(diagText), diagText.slice(0, 300));
     check(`diagnostika ${label}: české oblasti a velikost`, /Škola 14 · Práce 9 · Finance 6 · ostatní 5/.test(diagText) && /50 MB/.test(diagText) && /Selhala/.test(diagText), diagText.slice(0, 300));
+    // MRK-273: Kontrola dat – jen na požádání, nález s id, selhaná kontrola neblokuje ostatní, Finance zvlášť
+    const cons = page.locator("[data-consistency]");
+    check(`kontrola dat ${label}: nic se nespustí samo`, (await cons.locator("[data-consistency-report]").count()) === 0);
+    await cons.getByRole("button", { name: "Zkontrolovat data" }).click();
+    await cons.locator('[data-consistency-report="core"]').waitFor({ timeout: 5000 }).catch(() => undefined);
+    const consText = await cons.innerText().catch(() => "");
+    check(`kontrola dat ${label}: nález, selhání a v pořádku`,
+      (await cons.locator('[data-consistency-status="issues"]').count()) === 1 && (await cons.locator('[data-consistency-status="error"]').count()) === 1
+      && (await cons.locator('[data-consistency-status="ok"]').count()) === 2 && /12 záznamů \(prvních 10: id 3, 5/.test(consText)
+      && /Kontrola selhala \(OperationalError\) – ostatní běžely dál/.test(consText), consText.slice(0, 400));
+    check(`kontrola dat ${label}: selhání nahoře`, (await cons.locator("[data-consistency-check]").first().getAttribute("data-consistency-status")) === "error");
+    check(`kontrola dat ${label}: Finance zatím nespuštěné`, (await cons.locator('[data-consistency-report="finance"]').count()) === 0);
+    await cons.locator("[data-consistency-finance-run]").click();
+    check(`kontrola dat ${label}: Finance zvlášť`, await eventually(async () => (await cons.locator('[data-consistency-report="finance"]').count()) === 1, 4000));
+    await cons.screenshot({ path: `${OUT}consistency-${label}.png` });
     // MRK-249: Provozní chyby – skupiny podle zdroje, výskyty, opakování jen povolené akce (doručení), pak zmizí
     const ops = page.locator("[data-ops-errors]");
     await ops.locator("[data-ops-issue]").first().waitFor({ timeout: 6000 }).catch(() => undefined);

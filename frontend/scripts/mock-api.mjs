@@ -69,6 +69,24 @@ const EXPORT_CATALOG = {
 };
 const exportState = { calls: [] };
 
+// MRK-273: tvar `GET /system/consistency` (consistency_checks.run_checks) – pevné texty, počty a id, žádný obsah.
+const consistencyCheck = (key, label, status, count = 0, ids = [], error = null) => ({ key, area: "x", label,
+  hint: "Oprav záznam v příslušném modulu.", status, count, sample_ids: ids, error, duration_ms: 3 });
+const CONSISTENCY_REPORT = {
+  checked_at: "2027-01-10T09:00:00Z", sample_limit: 10, summary: { ok: 2, issues: 1, error: 1 },
+  checks: [
+    consistencyCheck("goals_progress_range", "Cíl s průběhem mimo 0–100 %", "ok"),
+    consistencyCheck("notifications_duplicate_open", "Víc nevyřešených upozornění se stejným klíčem", "issues", 12, [3, 5, 8, 9, 11, 14, 15, 20, 21, 22]),
+    consistencyCheck("delivery_events_orphan", "Historie doručení bez doručení", "error", 0, [], "OperationalError"),
+    consistencyCheck("work_sessions_invalid", "Směna s neplatnými hodinami nebo sazbou", "ok"),
+  ],
+};
+const CONSISTENCY_FINANCE = {
+  checked_at: "2027-01-10T09:00:00Z", sample_limit: 10, summary: { ok: 2, issues: 0, error: 0 },
+  checks: [consistencyCheck("finance_effective_category", "Transakce s účinnou kategorií jinou než ruční / pravidlová", "ok"),
+    consistencyCheck("work_sessions_missing_finance_tx", "Směna odkazuje na smazanou transakci", "ok")],
+};
+
 // MRK-269: tvar `GET /work/forecast` (work_forecast.forecast) – listopad, den 10, 5 směn, změna sazby 200 → 220.
 function workForecast(scenarioRaw) {
   const hours = scenarioRaw === null ? null : Number(scenarioRaw);
@@ -1948,6 +1966,9 @@ createServer(async (req, res) => {
     });
   }
   // MRK-249: Systém → Provozní chyby (tvar backend/ops_center.py); opakování doručení chybu vyřeší
+  // MRK-273: read-only kontrola konzistence (jedna kontrola s nálezem, jedna selhaná, zbytek v pořádku; Finance zvlášť)
+  if (url.pathname === "/system/consistency" && req.method === "GET") return respond(200, CONSISTENCY_REPORT, 150);
+  if (url.pathname === "/system/consistency/finance" && req.method === "GET") return respond(200, CONSISTENCY_FINANCE, 150);
   if (url.pathname === "/system/errors" && req.method === "GET") {
     const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
     const groups = [
