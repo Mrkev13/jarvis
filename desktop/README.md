@@ -253,6 +253,15 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
   se zaraduje. Snímek se posílá jen jednou: po chybě (limit, výpadek) je pryč a nový uděláš z menu.
 - Hub snímek neukládá (MRK-207); v konverzaci je jen otázka, „📷 snímek obrazovky (neuložen)“ a text odpovědi.
 
+**Výřez obrazovky (MRK-211, Vision 5):** rychlé menu draka → **Ukázat Jarvisovi výřez…** ztmaví monitor pod
+kurzorem; tažením vybereš obdélník, Esc nebo pravé tlačítko výběr zruší. Souřadnice se přepočítají na fyzické
+pixely podle DPI toho monitoru (funguje i na monitoru vlevo / nad hlavním). Po výběru se okno výběru zavře, agent
+vyfotí monitor, ořízne ho na výřez (zbytek hned zahodí) a dál je to stejné jako snímek okna: OCR, automatické
+zakrytí, náhled, Odeslat. **Kontrolují se všechna okna, která výřez protíná** (i jen okrajem nebo zakrytá jiným
+oknem): zakázané okno, okno, o kterém nejde nic zjistit, nebo okno Jarvise (chat, nastavení…) výřez zablokuje –
+monitor se pak vůbec nevyfotí. Totéž platí, když Windows nevydá úplný seznam oken (chyba výčtu nebo hranic okna) –
+vynechané okno by mohlo být zakázané. Drak sám výřez neblokuje (na snímku je jen jeho obrázek).
+
 **Místní ochrana citlivého obsahu (MRK-210, Vision 4)** – běží jen na PC, nic z ní neodchází:
 
 - **Zakázaná okna se nevyfotí vůbec:** správci hesel (KeePass, Bitwarden, 1Password…), bankovnictví (titulek),

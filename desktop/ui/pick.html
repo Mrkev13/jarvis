@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <title>Vyber výřez</title>
+  <style>
+    /* MRK-211: průhledné okno přes monitor – tažením výřez, Esc = zrušit */
+    html, body { margin: 0; height: 100%; background: rgba(2, 5, 11, .28); cursor: crosshair; user-select: none;
+      font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+    #hint { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: #0b1220; color: #e6edf7;
+      border: 1px solid #1c2a3f; border-radius: 10px; padding: 8px 14px; font-size: 14px; pointer-events: none; }
+    #hint.bad { color: #f87171; }
+    #box { position: fixed; border: 2px solid #22d3ee; background: rgba(34, 211, 238, .08);
+      box-shadow: 0 0 0 9999px rgba(2, 5, 11, .25); pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="hint" role="status">Táhni myší přes to, co chceš ukázat Jarvisovi. Esc nebo pravé tlačítko = zrušit.</div>
+  <div id="box" hidden></div>
+  <script type="module" src="pick.js"></script>
+</body>
+</html>
