@@ -61,6 +61,10 @@ Frontend, ve `frontend/`: `npm run lint && npx tsc --noEmit && npm test && npm r
   (žádný Groq), `next start`, kontroly (`ui-check.mjs`, `module-flags-check.mjs`, `changes-check.mjs`, `a11y-check.mjs` – MRK-274) a úklid
   serverů → screenshoty do `frontend/scripts/.ui-check/`. CI to spouští (job `ui`) a screenshoty nahraje jako
   artefakt `ui-check-screenshots`.
+- **Nové testy do vlastního souboru po issue** (méně konfliktů mezi PR): sekce UI kontroly →
+  `frontend/scripts/ui-check-sections/`, mock cesty → `frontend/scripts/mock-api-routes/`, testy draka →
+  `desktop/scripts/dragon/tests/`. Na konec `ui-check.mjs`, `mock-api.mjs` ani `dragon.test.mjs` nic nepřidávej
+  (README v každé složce).
 - Než napíšeš „hotovo“, spusť kontroly, kterých se změna týká. Neprošlo = napiš to i s výstupem.
 
 ## Nepřekročitelná pravidla kódu
