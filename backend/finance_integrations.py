@@ -18,6 +18,7 @@ from module_contracts import (
 )
 from modules.finance.importing.adapters import register_production_adapters
 from modules.finance.importing import core as import_core
+from modules.finance.budgets import router as finance_budgets_router  # MRK-255
 from modules.finance.router import (
     accounts_router as finance_accounts_router, categories_router as finance_categories_router,
     ledger_router as finance_ledger_router, overview_router as finance_overview_router, router as finance_router, rules_router as finance_rules_router,
@@ -300,6 +301,6 @@ INTEGRATIONS = ModuleIntegrations(
     quick_add_kinds=(QuickAddKind("finance", parse_finance, finance_tool_call, finance_display),),
     # MRK-62: import výpisů (REST) + hodinový úklid propadlých náhledů a dočasných souborů
     routers=(finance_router, finance_accounts_router, finance_categories_router, finance_rules_router,
-             finance_ledger_router, finance_overview_router),  # MRK-65, MRK-66
+             finance_ledger_router, finance_overview_router, finance_budgets_router),  # MRK-65, MRK-66, MRK-255
     hourly=(ScheduledStep("finance import cleanup", import_core.cleanup_expired),),
 )

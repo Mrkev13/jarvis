@@ -248,6 +248,25 @@ is generated from `tests/mbank_gpc_fixture.py` with invented values only.
 - **UI only**: the `/finance` page section „Roční přehled a období“ (year navigation, custom from–to). Never an AI tool,
   context or Jarvis on the PC (MRK-60); a test checks the AI layer does not reference it.
 
+## Category budgets (MRK-255, migration `0060_finance_budgets`)
+
+Monthly limits for top-level **expense** categories on the `/finance` page (section „Rozpočty“), REST
+`GET /finance/budgets?month=RRRR-MM` and `PUT /finance/budgets` (`{category_id, month, limit_minor | null}`)
+in `backend/modules/finance/budgets.py`.
+
+- **Limit, not ledger:** `finance_budgets` stores only the limit (CZK, minor units) valid from a month until the next
+  change; `null` = no limit from that month. Changing the same month overwrites that row, another month adds a row,
+  so earlier months keep their limit. Every change writes Activity (area `finance`, entity `FinanceBudget`) in the
+  same transaction.
+- **Spending is computed, never stored:** the same rule as the month overview (`overview.spending_by_top_category`):
+  Prague month by `booked_on`, CZK only, transfers and voided rows excluded, subcategories count to their parent.
+  An import, a re-import (duplicates are not recorded), a manual category correction or a void is reflected at once –
+  there is no second record to keep in sync. Expenses in another currency are not converted; only their count is shown.
+- **Alerts are local:** status `ok` / `warning` (≥ 80 %) / `over` and the „Rozpočty – přes limit …“ line exist only in
+  this API response for the Finance UI. No notification, no proactive rule, nothing in AI context, tools, briefing,
+  weekly or evening review or the dragon. `backend/tests/test_finance_budgets.py` runs the AI sieve paths with a budget
+  canary (category name + limit) and must find nothing.
+
 ## Real-data acceptance (MRK-68)
 
 After the real mBank import, `backend/scripts/finance_acceptance.py` checks the rest of the gate read-only and prints

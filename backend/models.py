@@ -1015,13 +1015,13 @@ from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry  # noqa: E402
 from modules.wow.models import WowCharacter, WowCollectionSnapshot, WowWish  # noqa: E402  (MRK-127, MRK-128)
 from modules.computer.models import Device, DeviceAppSession, DeviceCommand, DevicePairingCode  # noqa: E402  (MRK-155, MRK-164)
-from modules.finance.models import FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision  # noqa: E402
+from modules.finance.models import FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, FinanceBudget  # noqa: E402
 from modules.finance.legacy_compat import install_legacy_compat  # noqa: E402
 
 install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
-                 FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
+                 FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, FinanceBudget, WowCharacter,
                  WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState, InboxItem, PersonalProject, ProjectMilestone, ProjectTaskLink, RecordLink, Game, Print3dModel, PrintAttempt)
 
 

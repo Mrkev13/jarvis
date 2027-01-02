@@ -133,3 +133,23 @@ class FinanceTransactionRevision(Base):
     import_id = Column(Integer, ForeignKey("finance_imports.id", ondelete="RESTRICT"))
     changed = Column(Text, nullable=False)  # JSON {pole: stará hodnota}, jen allowlist importovaných polí
     created_at = Column(DateTime, nullable=False, default=utc_now)
+
+
+class FinanceBudget(Base):
+    """MRK-255: měsíční limit výdajové kategorie (nejvyšší úrovně) platný od měsíce `valid_from` (1. den měsíce)
+    do další změny. `limit_minor` NULL = od toho měsíce bez limitu. Historie se nepřepisuje jinak než pro týž měsíc.
+    Čerpání se neukládá – Hub ho počítá z ledgeru (žádná dvojí evidence). Nikdy do AI (MRK-60)."""
+    __tablename__ = "finance_budgets"
+    __table_args__ = (
+        UniqueConstraint("category_id", "valid_from", name="uq_finance_budgets_category_month"),
+        CheckConstraint("limit_minor IS NULL OR limit_minor > 0", name="ck_finance_budgets_limit"),
+        CheckConstraint("length(currency) = 3", name="ck_finance_budgets_currency"),
+        Index("ix_finance_budgets_category_id", "category_id"),
+    )
+    id = Column(Integer, primary_key=True)
+    category_id = Column(Integer, ForeignKey("finance_categories.id", ondelete="RESTRICT"), nullable=False)
+    valid_from = Column(Date, nullable=False)
+    limit_minor = Column(BigInteger)
+    currency = Column(String(3), nullable=False, default="CZK")
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    updated_at = Column(DateTime, nullable=False, default=utc_now)
