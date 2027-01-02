@@ -1,7 +1,8 @@
 /**
  * Offline režim pro Dnes a Inbox (varianta bez service workeru – MRK-24: SW dál nic necachuje ani nezachytává).
  *
- * - Snímek: poslední úspěšná odpověď GET /today a GET /inbox?view=… v localStorage zařízení (max. 7 dní). Když
+ * - Snímek: poslední úspěšná odpověď GET /today (TTL 24 h) a GET /inbox?view=… (7 dní) v localStorage zařízení, s verzí
+ *   tvaru; Dnes bez položek Financí a bez částek (`sanitizeForDevice`). Když
  *   spojení vypadne, stránka ukáže snímek s časem „data z …“. Odhlášení / vypršené přihlášení snímky i frontu smaže.
  * - Fronta zápisů: jen operace, které backend umí bezpečně zopakovat – zachycení do Inboxu (`client_key` → opakované
  *   odeslání vrátí tutéž položku) a hotovo / archivace / vrácení (`expected_updated_at` → po úspěchu by opakování
@@ -12,7 +13,36 @@
 
 export const OFFLINE_PREFIX = "standa-hub:offline:";
 export const QUEUE_KEY = `${OFFLINE_PREFIX}queue`;
-export const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+/** Verze tvaru snímku – jiná verze (starší build) se nečte, jen zahodí. */
+export const SNAPSHOT_VERSION = 1;
+/** TTL: Dnes je po dni bezcenný (24 h), Inbox se mění pomalu (7 dní). */
+export const SNAPSHOT_TTL_MS = { today: 24 * 3600 * 1000, inbox: 7 * 24 * 3600 * 1000 } as const;
+export const SNAPSHOT_MAX_AGE_MS = SNAPSHOT_TTL_MS.inbox;
+
+export function ttlFor(key: string): number {
+  return key === "today" || key.startsWith("today:") ? SNAPSHOT_TTL_MS.today : SNAPSHOT_TTL_MS.inbox;
+}
+
+// Částka s měnou („199 Kč“, „1 299,50 CZK“, „9,99 EUR“, „€5“) – do zařízení se neukládá (MRK-60 duch: Finance mimo).
+const MONEY_RE = /(\d[\d\s\u00a0.,]*\s?(Kč|CZK|EUR|USD|€|\$))|([€$]\s?\d)/i;
+
+/** Snímek Dnes bez Financí: vyhodí položky oblasti `finance` a z textů části s částkou (podtitul „Předplatné · 199 Kč · …“). */
+export function sanitizeForDevice(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (!MONEY_RE.test(value)) return value;
+    const parts = value.split(" · ").filter((p) => !MONEY_RE.test(p));
+    return parts.length ? parts.join(" · ") : "";
+  }
+  if (Array.isArray(value)) {
+    return value.filter((v) => !(v && typeof v === "object" && (v as { area?: unknown }).area === "finance")).map(sanitizeForDevice);
+  }
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    if (o.area === "finance") return null;
+    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, sanitizeForDevice(v)]));
+  }
+  return value;
+}
 export const QUEUE_MAX = 50;
 
 export type KV = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -43,7 +73,7 @@ const snapshotKey = (key: string) => `${OFFLINE_PREFIX}snap:${key}`;
 export function saveSnapshot<T>(key: string, data: T, now: Date = new Date(), kv: KV | null = storage()): void {
   if (!kv) return;
   try {
-    kv.setItem(snapshotKey(key), JSON.stringify({ data, saved_at: now.toISOString() }));
+    kv.setItem(snapshotKey(key), JSON.stringify({ v: SNAPSHOT_VERSION, data: ttlFor(key) === SNAPSHOT_TTL_MS.today ? sanitizeForDevice(data) : data, saved_at: now.toISOString() }));
   } catch {
     // plné úložiště – snímek je jen pohodlí
   }
@@ -52,11 +82,13 @@ export function saveSnapshot<T>(key: string, data: T, now: Date = new Date(), kv
 export function loadSnapshot<T>(key: string, now: Date = new Date(), kv: KV | null = storage()): Snapshot<T> | null {
   if (!kv) return null;
   try {
-    const raw = JSON.parse(kv.getItem(snapshotKey(key)) ?? "null") as Snapshot<T> | null;
-    if (!raw || typeof raw.saved_at !== "string" || raw.data === undefined) return null;
-    const age = now.getTime() - Date.parse(raw.saved_at);
-    if (!Number.isFinite(age) || age < 0 || age > SNAPSHOT_MAX_AGE_MS) return null;
-    return raw;
+    const raw = JSON.parse(kv.getItem(snapshotKey(key)) ?? "null") as (Snapshot<T> & { v?: unknown }) | null;
+    const age = raw && typeof raw.saved_at === "string" ? now.getTime() - Date.parse(raw.saved_at) : NaN;
+    if (!raw || raw.v !== SNAPSHOT_VERSION || raw.data === undefined || !Number.isFinite(age) || age < 0 || age > ttlFor(key)) {
+      kv.removeItem(snapshotKey(key)); // zastaralý / cizí verze / poškozený → pryč ze zařízení
+      return null;
+    }
+    return { data: raw.data, saved_at: raw.saved_at };
   } catch {
     return null;
   }
@@ -169,7 +201,7 @@ export function savedAtLabel(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   const sameDay = d.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }) === now.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" });
   const time = d.toLocaleTimeString("cs-CZ", { timeZone: "Europe/Prague", hour: "2-digit", minute: "2-digit" });
-  return sameDay ? `dnes ${time}` : `${d.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague", day: "numeric", month: "numeric" })} ${time}`;
+  return sameDay ? time : `${d.toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague", day: "numeric", month: "numeric" })} ${time}`;
 }
 
 export function flushMessage(s: FlushSummary): string | null {

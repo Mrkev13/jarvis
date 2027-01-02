@@ -10,7 +10,9 @@ export default async function pwaOfflineSection({ open, check, eventually, OUT, 
     await page.reload({ waitUntil: "domcontentloaded" });
     const banner = page.locator("[data-offline-banner]");
     check(`offline dnes ${width}: pruh se snímkem`, await eventually(async () => (await banner.count()) === 1, 8000));
-    check(`offline dnes ${width}: text pruhu`, /dnešek z dnes \d{2}:\d{2}/.test(await banner.innerText().catch(() => "")));
+    check(`offline dnes ${width}: text pruhu`, /Offline – data z \d{2}:\d{2}/.test(await banner.innerText().catch(() => "")));
+    const stored = await page.evaluate(() => localStorage.getItem("standa-hub:offline:snap:today") || "");
+    check(`offline dnes ${width}: snímek bez částek a Financí`, stored.length > 0 && !/Kč|CZK|EUR|"area":"finance"/.test(stored));
     check(`offline dnes ${width}: data ze snímku`, await page.locator("#today-next-title").isVisible());
     await page.screenshot({ path: `${OUT}offline-today-${width}.png`, fullPage: true });
     check(`offline dnes ${width}: bez chyb JS`, errors.length === 0, errors.join("; "));
@@ -45,6 +47,13 @@ export default async function pwaOfflineSection({ open, check, eventually, OUT, 
       !(await page.getByTestId("inbox-text").allInnerTexts()).includes("Podívat se na nový rozvrh"));
     await page.screenshot({ path: `${OUT}offline-inbox-synced-390.png`, fullPage: true });
     check("offline inbox: bez chyb JS", errors.length === 0, errors.join("; "));
+    // odhlášení / vypršené přihlášení: stránka přihlášení smaže snímky i frontu ze zařízení
+    check("offline: před odhlášením snímek existuje", await page.evaluate(() =>
+      Object.keys(localStorage).some((k) => k.startsWith("standa-hub:offline:"))));
+    await ctx.addCookies([{ name: "standa_hub_session", value: "expired", domain: "127.0.0.1", path: "/" }]);
+    await page.goto(`${page.url().split("/inbox")[0]}/login`, { waitUntil: "networkidle" });
+    check("offline: odhlášení smaže snímky i frontu", await eventually(async () => !(await page.evaluate(() =>
+      Object.keys(localStorage).some((k) => k.startsWith("standa-hub:offline:")))), 5000));
     await ctx.close();
   } finally {
     await fetch(`${MOCK}/__mock/inbox/reset`);

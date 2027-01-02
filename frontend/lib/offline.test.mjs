@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import {
   actionOp, captureOp, classifyStatus, clearOffline, enqueue, flushMessage, flushQueue, isNetworkError,
-  loadSnapshot, QUEUE_MAX, readQueue, saveSnapshot, savedAtLabel,
+  loadSnapshot, QUEUE_MAX, readQueue, sanitizeForDevice, saveSnapshot, savedAtLabel, SNAPSHOT_VERSION,
 } from "./offline.ts";
 
 function memory() {
@@ -20,11 +20,43 @@ test("snapshot roundtrip, expiry and corrupt data", () => {
   const kv = memory();
   saveSnapshot("today", { a: 1 }, NOW, kv);
   assert.deepEqual(loadSnapshot("today", NOW, kv), { data: { a: 1 }, saved_at: NOW.toISOString() });
-  assert.equal(loadSnapshot("today", new Date(NOW.getTime() + 8 * 86400000), kv), null, "starší než 7 dní");
+  assert.equal(JSON.parse(kv.getItem("standa-hub:offline:snap:today")).v, SNAPSHOT_VERSION);
+  assert.equal(loadSnapshot("today", new Date(NOW.getTime() + 25 * 3600000), kv), null, "Dnes: TTL 24 h");
+  assert.equal(kv.getItem("standa-hub:offline:snap:today"), null, "prošlý snímek se ze zařízení smaže");
+  saveSnapshot("inbox:new", { b: 1 }, NOW, kv);
+  assert.ok(loadSnapshot("inbox:new", new Date(NOW.getTime() + 6 * 86400000), kv), "Inbox: do 7 dní");
+  assert.equal(loadSnapshot("inbox:new", new Date(NOW.getTime() + 8 * 86400000), kv), null, "Inbox: TTL 7 dní");
+  kv.setItem("standa-hub:offline:snap:old", JSON.stringify({ v: 0, data: {}, saved_at: NOW.toISOString() }));
+  assert.equal(loadSnapshot("old", NOW, kv), null, "jiná verze se nečte");
   assert.equal(loadSnapshot("inbox", NOW, kv), null);
   kv.setItem("standa-hub:offline:snap:bad", "{");
   assert.equal(loadSnapshot("bad", NOW, kv), null);
   assert.equal(loadSnapshot("today", NOW, null), null, "bez úložiště");
+});
+
+test("Dnes snapshot never stores Finance items or amounts", () => {
+  const kv = memory();
+  const today = {
+    summary: { next: { title: "Netflix", subtitle: "Předplatné · 199 Kč · platba dnes", area: "life_admin" } },
+    attention: [
+      { id: "notification:2", title: "Cíl spoření stagnuje", area: "finance" },
+      { id: "life_subscription:1", title: "Spotify", subtitle: "Předplatné · 1 299,50 Kč · platba zítra", area: "life_admin" },
+      { id: "life_subscription:2", title: "iCloud", subtitle: "Předplatné · 9,99 EUR · platba za 3 dny", area: "life_admin" },
+    ],
+    timeline: [{ id: "reminder:1", title: "Lékař", subtitle: "Kontrola", area: "health" }],
+  };
+  saveSnapshot("today", today, NOW, kv);
+  const raw = kv.getItem("standa-hub:offline:snap:today");
+  assert.doesNotMatch(raw, /Kč|EUR|spoření|finance|199|1 299/);
+  const back = loadSnapshot("today", NOW, kv).data;
+  assert.deepEqual(back.attention.map((i) => i.subtitle), ["Předplatné · platba zítra", "Předplatné · platba za 3 dny"]);
+  assert.equal(back.summary.next.subtitle, "Předplatné · platba dnes");
+  assert.equal(back.timeline[0].subtitle, "Kontrola");
+  assert.equal(sanitizeForDevice({ area: "finance", x: 1 }), null);
+  assert.equal(sanitizeForDevice("€5 měsíčně"), "");
+  // Inbox: text uživatele se neupravuje (není to data Financí)
+  saveSnapshot("inbox:new", { items: [{ text: "Vrátit Petrovi 200 Kč" }] }, NOW, kv);
+  assert.equal(loadSnapshot("inbox:new", NOW, kv).data.items[0].text, "Vrátit Petrovi 200 Kč");
 });
 
 test("queue dedupes by id, caps size and only accepts inbox paths", () => {
@@ -91,7 +123,7 @@ test("clear removes only offline keys", () => {
 test("labels", () => {
   assert.equal(isNetworkError(new TypeError("Failed to fetch")), true);
   assert.equal(isNetworkError(new Error("HTTP 500")), false);
-  assert.equal(savedAtLabel("2026-10-12T06:30:00Z", NOW), "dnes 08:30");
+  assert.equal(savedAtLabel("2026-10-12T06:30:00Z", NOW), "08:30");
   assert.equal(savedAtLabel("2026-10-10T06:30:00Z", NOW), "10. 10. 08:30");
   assert.equal(flushMessage({ sent: 0, conflicts: 0, rejected: 0, remaining: 2 }), null);
   assert.equal(flushMessage({ sent: 2, conflicts: 1, rejected: 0, remaining: 1 }),

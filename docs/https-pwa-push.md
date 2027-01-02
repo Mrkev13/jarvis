@@ -148,9 +148,12 @@ origin.
 - `public/sw.js` handles only `push` and `notificationclick`. It has **no fetch handler and no Cache API**, so private
   data is always fetched live and never served stale from a cache. Clicks open only same-origin paths. Tests in
   `lib/pwa.test.mjs` enforce this.
-- **Offline Dnes / Inbox (bez service workeru):** `lib/offline.ts` keeps the last successful `GET /today` and
-  `GET /inbox?view=…` in the device's localStorage (max 7 days). When the API is unreachable while the app is open,
-  the page shows that snapshot with a banner *Bez spojení se serverem – … z HH:MM* (never silently as live data).
+- **Offline Dnes / Inbox (bez service workeru):** `lib/offline.ts` keeps the last successful `GET /today` (TTL 24 h)
+  and `GET /inbox?view=…` (TTL 7 days) in the device's localStorage, with a shape version (`v`); an expired, foreign
+  or corrupt snapshot is deleted on read. The Dnes snapshot never holds Finance: items of area `finance` are dropped
+  and text parts with an amount (subscription „199 Kč“) are removed before saving (`sanitizeForDevice`). When the
+  API is unreachable while the app is open, the page shows that snapshot with a banner *Offline – data z HH:MM*
+  (never silently as live data).
   Inbox writes that the backend can safely repeat go to a queue and are sent in order once the connection is back
   (`online` event, every 30 s): capture keeps its `client_key` (a replay returns the same item) and done / archive /
   restore keep `expected_updated_at` (a replay after success is a 409 = already done). Convert and the Dnes row
