@@ -39,9 +39,9 @@ export function FootballForm({ onSave, busy, workouts, rehab }: { onSave: (p: Fo
   </form>;
 }
 
-export function FootballOverview({ data, selected, busy, onArchive }: { data: FootballList; selected: number | null; busy: boolean; onArchive: (e: FootballEntry) => void }) {
+export function FootballOverview({ data, selected, busy, onArchive, onSeason }: { data: FootballList; selected: number | null; busy: boolean; onArchive: (e: FootballEntry) => void; onSeason: (start: number) => void }) {
   return <>
-    <Card data-testid="football-stats"><CardHeader title={`Sezóna ${data.season}`} />
+    <Card data-testid="football-stats"><CardHeader title={`Sezóna ${data.season}`} actions={<span className="flex items-center gap-1"><Button size="sm" variant="ghost" aria-label="Předchozí sezóna" disabled={data.season_start <= 2000} onClick={() => onSeason(data.season_start - 1)}>‹</Button><Button size="sm" variant="ghost" aria-label="Další sezóna" disabled={data.season_start >= 2100} onClick={() => onSeason(data.season_start + 1)}>›</Button></span>} />
       <dl className="grid gap-2 text-sm sm:grid-cols-3">{statLines(data.stats).map((l) => <div key={l.label}><dt className="text-ink-muted">{l.label}</dt><dd className="font-medium tabular-nums">{l.value}</dd></div>)}</dl>
       {data.stats.minutes_by_position.length ? <p className="mt-2 text-sm text-ink-muted">Minuty podle pozice: {data.stats.minutes_by_position.map((p) => `${p.position} ${p.minutes} min`).join(' · ')}</p> : null}
       <p className="mt-2 text-xs text-ink-faint">Jen evidence zápisů – žádné hodnocení zdraví ani doporučení k návratu.</p>

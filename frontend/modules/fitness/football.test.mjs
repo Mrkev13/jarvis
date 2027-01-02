@@ -1,7 +1,7 @@
 // MRK-251: fotbalová evidence – payload formuláře, texty historie a statistik.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFootballPayload, emptyDraft, entrySummary, seasonStart, statLines } from './football.ts';
+import { buildFootballPayload, emptyDraft, entrySummary, footballListPath, seasonStart, statLines } from './football.ts';
 
 const TODAY = '2026-10-09';
 
@@ -39,4 +39,12 @@ test('texty historie a statistik', () => {
   assert.ok(!JSON.stringify(lines).match(/doporuč|zdrav|návrat/i));
   assert.equal(seasonStart('2026-07-01'), 2026);
   assert.equal(seasonStart('2027-06-30'), 2026);
+});
+
+test('cesta seznamu: aktuální sezóna bez parametru, jinak season (odkaz z hledání na minulý ročník)', () => {
+  assert.equal(footballListPath(null), '/fitness/football?include_archived=true');
+  assert.equal(footballListPath(2025), '/fitness/football?include_archived=true&season=2025');
+  assert.equal(seasonStart('2025-10-01'), 2025);
+  assert.equal(seasonStart('2026-06-30'), 2025);
+  assert.equal(seasonStart('2026-07-01'), 2026);
 });

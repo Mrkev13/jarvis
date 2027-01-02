@@ -73,3 +73,8 @@ export function seasonStart(day: string): number {
   const [y, m] = day.split('-').map(Number);
   return m >= 7 ? y : y - 1;
 }
+
+/** Cesta seznamu: bez sezóny = aktuální (server, Praha); archivované vždy (UI je umí obnovit). */
+export function footballListPath(season: number | null): string {
+  return `/fitness/football?include_archived=true${season != null ? `&season=${season}` : ''}`;
+}

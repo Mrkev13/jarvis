@@ -9,7 +9,7 @@ import { DefinitionForm, DefinitionList, type DefinitionPayload } from './Defini
 import { RehabDetail, RehabHistory, WorkoutDetail, WorkoutHistory } from './History';
 import { SessionForm } from './SessionForm';
 import { FootballForm, FootballOverview } from './Football';
-import type { FootballEntry, FootballList, FootballPayload } from './football';
+import { footballListPath, seasonStart, type FootballEntry, type FootballList, type FootballPayload } from './football';
 import { measurementText, type Definition, type ExerciseProgress, type Progress, type RehabPayload, type RehabSession, type Workout, type WorkoutPayload } from './lib';
 
 type Tab = 'workouts'|'exercises'|'rehab'|'football';
@@ -34,11 +34,17 @@ export default function FitnessPage() {
   const rehabDefinitions=useApiResource<{exercises:Definition[]}>('/fitness/rehab/exercises');
   const workouts=useApiResource<{workouts:Workout[]}>(tab==='workouts'||tab==='football'?'/fitness/workouts':null);
   const rehabSessions=useApiResource<{sessions:RehabSession[]}>(tab==='rehab'||tab==='football'?'/fitness/rehab/sessions':null);
-  const football=useApiResource<FootballList>(tab==='football'?'/fitness/football?include_archived=true':null);  // MRK-251
+  // MRK-251: odkaz ?football={id} (hledání napříč sezónami) nejdřív načte cílový záznam a otevře jeho sezónu
+  const [chosenSeason,setChosenSeason]=useState<{season:number;query:string}|null>(null);
+  const footballTarget=useApiResource<FootballEntry>(footballId && tab==='football'?`/fitness/football/${footballId}`:null);
+  const targetPending=Boolean(footballId && tab==='football' && footballTarget.loading && !footballTarget.data && !footballTarget.error);
+  const season=chosenSeason?.query===query ? chosenSeason.season : footballTarget.data ? seasonStart(footballTarget.data.played_on) : null;
+  const football=useApiResource<FootballList>(tab==='football' && !targetPending?footballListPath(season):null);
   const selectedWorkout=useApiResource<Workout>(workoutId && tab==='workouts'?`/fitness/workouts/${workoutId}`:null);
   const selectedRehab=useApiResource<RehabSession>(rehabId && tab==='rehab'?`/fitness/rehab/sessions/${rehabId}`:null);
   const exerciseProgress=useApiResource<ExerciseProgress>(exerciseId && tab==='exercises'?`/fitness/exercises/${exerciseId}/progress`:null);
   const resources=[progress,definitions,rehabDefinitions,workouts,rehabSessions,selectedWorkout,selectedRehab,exerciseProgress,football];
+  // chybějící cílový záznam (smazaný / špatné id) neblokuje stránku – seznam ukáže aktuální sezónu
   const failed=resources.find(resource=>resource.error);
   const rehab=tab==='rehab';
   const currentDefinitions=rehab?rehabDefinitions:definitions;
@@ -80,7 +86,7 @@ export default function FitnessPage() {
         {definitions.data?<Card><CardHeader title="Cviky" /><DefinitionList definitions={definitions.data.exercises} rehab={false} onToggle={toggle} busy={busy} selected={exerciseId} /></Card>:null}
         {exerciseProgress.data?<Card><CardHeader title="Poslední výkon" />{exerciseProgress.data.last_performed_on?<><p className="text-sm">{exerciseProgress.data.last_performed_on}</p><ul className="text-sm text-ink-muted">{exerciseProgress.data.last_sets.map(set=><li key={set.id}>{set.exercise_name} · {measurementText(set)}</li>)}</ul><ul className="space-y-2 text-sm">{exerciseProgress.data.recent_sessions.map(id=><li key={id}><Link className="text-accent hover:underline" href={`/fitness?workout=${id}`}>Trénink #{id}</Link></li>)}</ul></>:<EmptyState>Zatím žádné dokončené série tohoto cviku.</EmptyState>}</Card>:null}
       </>:null}
-      {tab==='football'&&football.data?<FootballOverview data={football.data} selected={footballId} busy={busy} onArchive={toggleFootball} />:null}
+      {tab==='football'&&football.data?<FootballOverview data={football.data} selected={footballId} busy={busy} onArchive={toggleFootball} onSeason={start=>setChosenSeason({season:start,query})} />:null}
       {tab==='rehab'?<>
         {selectedRehab.data?<RehabDetail session={selectedRehab.data} />:null}
         {rehabDefinitions.data?<Card><CardHeader title="Rehab cviky" /><DefinitionList definitions={rehabDefinitions.data.exercises} rehab onToggle={toggle} busy={busy} selected={rehabExerciseId} /></Card>:null}

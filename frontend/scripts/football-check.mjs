@@ -12,6 +12,7 @@ const BASE=process.env.UI_BASE_URL||'http://127.0.0.1:3033';
 const workout={id:1,performed_on:'2026-10-08',title:'Testovací trénink',notes:null,duration_minutes:30,sets:[]};
 const entry=(o)=>({kind:'match',kind_label:'Zápas',played_on:'2026-10-04',attended:true,position:'Obránce',minutes:90,opponent:'Testovací FC',notes:null,workout_id:null,rehab_session_id:null,archived:false,season:'2026/27',...o});
 const entries=[entry({id:1}),entry({id:2,kind:'training',kind_label:'Trénink',opponent:null,minutes:null,position:null,workout_id:1,played_on:'2026-10-02'}),entry({id:3,attended:false,minutes:null,position:null,played_on:'2026-09-27'})];
+const past=entry({id:9,played_on:'2025-10-01',opponent:'Loňský FC',season:'2025/26'});
 const stats={matches:2,matches_played:1,matches_missed:1,minutes:90,avg_minutes:90,trainings:1,trainings_attended:1,training_attendance_pct:100,minutes_by_position:[{position:'Obránce',minutes:90}]};
 for(const width of [1366,390]) {
   const calls=[];
@@ -24,7 +25,11 @@ for(const width of [1366,390]) {
     if(path==='/fitness/workouts')body={workouts:[workout]};
     if(path==='/fitness/rehab/sessions')body={sessions:[]};
     if(path==='/fitness/progress')body={week_start:'2026-10-05',week_workouts:1,week_rehab_sessions:0,recent_workouts:[],recent_rehab_sessions:[]};
-    if(path==='/fitness/football')body={season:'2026/27',season_start:2026,entries,stats};
+    const season=new URL(req.url()).searchParams.get('season');
+    if(path==='/fitness/football')body=season==='2025'?{season:'2025/26',season_start:2025,entries:[past],stats:{...stats,matches:1,matches_played:1,trainings:0,trainings_attended:0,training_attendance_pct:null}}:season&&season!=='2026'?{season:`${season}/${String(Number(season)+1).slice(2)}`,season_start:Number(season),entries:[],stats}:{season:'2026/27',season_start:2026,entries,stats};
+    const detail=/^\/fitness\/football\/(\d+)$/.exec(path);
+    if(detail&&req.method()==='GET')body=[...entries,past].find(e=>e.id===Number(detail[1]))??{};
+    if(detail&&req.method()==='GET'&&!body.id){await route.fulfill({status:404,json:{detail:'Záznam neexistuje.'},headers:{'Access-Control-Allow-Origin':BASE,'Access-Control-Allow-Credentials':'true'}});return;}
     if(path.startsWith('/fitness/football')&&req.method()!=='GET'){calls.push({method:req.method(),path,body:req.postDataJSON()});body=entries[0];}
     if(path==='/notifications/summary')body={unread_count:0};
     await route.fulfill({status:200,json:body,headers:{'Access-Control-Allow-Origin':BASE,'Access-Control-Allow-Credentials':'true'}});
@@ -61,7 +66,20 @@ for(const width of [1366,390]) {
   await page.getByRole('button',{name:'Archivovat',exact:true}).first().click();
   await page.getByRole('status').filter({hasText:'Uloženo'}).waitFor();
   assert.deepEqual({method:calls[2].method,path:calls[2].path,body:calls[2].body},{method:'PATCH',path:'/fitness/football/1',body:{archived:true}});
+  // review #318: odkaz z hledání na záznam minulé sezóny otevře jeho sezónu a záznam zvýrazní
+  await page.goto(`${BASE}/fitness?football=9`);
+  await page.getByTestId('football-stats').getByText('Sezóna 2025/26',{exact:true}).waitFor();
+  const target=page.locator('#football-9');
+  await target.getByText('Zápas vs. Loňský FC · 90 min · Obránce',{exact:true}).waitFor();
+  assert.match(await target.getAttribute('class'),/bg-accent/,'cílový záznam je zvýrazněný');
+  await page.getByRole('button',{name:'Další sezóna',exact:true}).click();
+  await page.getByTestId('football-stats').getByText('Sezóna 2026/27',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Předchozí sezóna',exact:true}).click();
+  await page.getByTestId('football-stats').getByText('Sezóna 2025/26',{exact:true}).waitFor();
+  // neexistující cíl: stránka nespadne, ukáže aktuální sezónu
+  await page.goto(`${BASE}/fitness?football=404`);
+  await page.getByTestId('football-stats').getByText('Sezóna 2026/27',{exact:true}).waitFor();
   assert.equal(errors.length,0,errors.join('\n'));await ctx.close();
-  console.log(`Fotbal ${width}px: deep link, statistiky, formulář, neúčast, archivace, přetečení a screenshot PASS`);
+  console.log(`Fotbal ${width}px: deep link (i minulá sezóna), přepínání sezón, statistiky, formulář, neúčast, archivace, přetečení a screenshot PASS`);
 }
 await browser.close();
