@@ -8,7 +8,9 @@
 mod autostart;
 mod chat_window;
 mod dragon_menu;
+mod look_cmd;
 mod perf_monitor;
+mod profiles_cmd;
 mod roaming;
 mod system;
 mod timer_window;
@@ -273,6 +275,9 @@ fn show_events(shared: &Shared, hub: &HttpHub, tracker: &mut EventTracker) {
         {
             st.notice = None;
         }
+        let rewards = st.rewards.clone();
+        drop(st);
+        look_cmd::unlock(shared, &rewards); // MRK-243: odznak odemkne předmět natrvalo
     }
     let free = !system::fullscreen_busy() && mascot::bubble_free(&lock(&shared.state), now);
     let Some(notice) = tracker.next(free, now) else {
@@ -646,6 +651,8 @@ struct View {
     mascot_rewards: bool,
     /// MRK-214
     mascot_season: bool,
+    #[serde(flatten)] // MRK-243: inventář doplňků a bidýlko
+    wardrobe: look_cmd::WardrobeView,
 }
 
 #[tauri::command]
@@ -682,6 +689,7 @@ fn get_state(app: AppHandle, shared: State<'_, Arc<Shared>>) -> View {
         mascot_sound_quiet: cfg.mascot_sound_quiet,
         mascot_rewards: cfg.mascot_rewards,
         mascot_season: cfg.mascot_season,
+        wardrobe: look_cmd::wardrobe_view(&cfg),
         hub_url: cfg.hub_url,
         device_name: cfg.device_name,
         device_id: cfg.device_id,
@@ -792,6 +800,7 @@ fn mascot_state(shared: State<'_, Arc<Shared>>) -> MascotView {
         view.rewards.clear();
     }
     view.season = season;
+    look_cmd::dress(&mut view, &shared.config); // MRK-243
     view.power = power;
     // MRK-189: zvuky – stav Windows (Nerušit, celá obrazovka) se ptá jen se zapnutými zvuky
     let (on, volume, quiet) = sound;
@@ -932,15 +941,6 @@ fn set_mascot(
         .map(|_| ())
 }
 
-/// MRK-199: vzhled draka z okna nastavení (barva reaktoru); postavička si ho přečte v příštím `mascot_state`.
-#[tauri::command]
-fn set_dragon_look(shared: State<'_, Arc<Shared>>, reactor: String) -> Result<(), String> {
-    let reactor = look::validate_reactor(&reactor)?;
-    shared
-        .update_config(|c| c.mascot_reactor = reactor)
-        .map(|_| ())
-}
-
 /// MRK-205: velikost draka a režim výkonu z okna nastavení. Velikost se projeví hned (okno postavičky se zvětší
 /// nebo zmenší a zůstane stát na stejném místě).
 #[tauri::command]
@@ -977,20 +977,6 @@ fn set_dragon_sound(
         c.mascot_volume = volume;
         c.mascot_sound_quiet = quiet;
     })?;
-    Ok(())
-}
-
-/// MRK-215: odznaky za úspěšný týden zapnout / vypnout.
-#[tauri::command]
-fn set_dragon_rewards(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    shared.update_config(|c| c.mascot_rewards = on)?;
-    Ok(())
-}
-
-/// MRK-214: sezónní doplňky draka zapnout / vypnout.
-#[tauri::command]
-fn set_dragon_season(shared: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    shared.update_config(|c| c.mascot_season = on)?;
     Ok(())
 }
 
@@ -1044,15 +1030,6 @@ fn set_dragon(
     let res = roaming::register_shortcuts(&shared, &app);
     *lock(&shared.shortcut_error) = res.clone().err();
     res
-}
-
-/// MRK-202: rychlé menu draka u kurzoru (pravé tlačítko na postavičce).
-#[tauri::command]
-fn dragon_menu(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
-    let w = app
-        .get_webview_window(MASCOT)
-        .ok_or_else(|| "postavička není".to_string())?;
-    dragon_menu::popup(&app, &shared, &w).map_err(|e| e.to_string())
 }
 
 /// MRK-188: „Zpět na bidýlko“ z okna nastavení.
@@ -1259,8 +1236,9 @@ fn main() {
             dragon_record,
             notice_action,
             set_dragon_sound,
-            set_dragon_rewards,
-            set_dragon_season,
+            look_cmd::set_dragon_rewards,
+            look_cmd::set_dragon_season,
+            look_cmd::set_dragon_wardrobe,
             chat_window::chat_load,
             chat_window::chat_new,
             chat_window::chat_send,
@@ -1272,12 +1250,13 @@ fn main() {
             timer_window::work_timer_action,
             reset_dragon_history,
             set_dragon,
-            set_dragon_look,
+            look_cmd::set_dragon_look,
             set_dragon_display,
             dragon_home,
             set_reduced_motion,
             set_hit_mask,
-            dragon_menu,
+            dragon_menu::dragon_menu,
+            profiles_cmd::profile_command,
             perf_monitor::mascot_perf,
             perf_monitor::perf_report,
             perf_monitor::perf_reset
