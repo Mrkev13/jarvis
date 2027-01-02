@@ -13,6 +13,7 @@ from modules.life_admin import service
 from modules.life_admin.exports import EXPORTS
 from modules.life_admin.models import LifeDocument, LifeSubscription
 from modules.life_admin.router import router
+from modules.life_admin.watch import RENEWAL_RULE
 from text_utils import format_date_cz, join_parts
 from today_types import TodayItem
 
@@ -123,4 +124,5 @@ INTEGRATIONS = ModuleIntegrations(
     entity_refs=(EntityRef("life_subscription", "/life-admin?subscription={id}"),
                  EntityRef("life_document", "/life-admin?document={id}")),
     routers=(router,),
+    watch_rules=(RENEWAL_RULE,),  # obnova předplatného brzy (bez částky – upozornění čte i AI kontext)
 )

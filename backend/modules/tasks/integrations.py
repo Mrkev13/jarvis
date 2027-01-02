@@ -109,6 +109,33 @@ OVERDUE_RULE = WatchRule(
 )
 
 
+
+def unscheduled_alerts(ctx) -> list[WatchAlert]:
+    """Otevřený úkol s termínem dnes až za `days_ahead` dní (výchozí 1 = zítra) bez aktivní připomínky = bez
+    naplánovaného času. Přidání připomínky, splnění nebo posun termínu upozornění vyřeší."""
+    days = max(0, min(14, int(ctx.params.get("days_ahead", 1))))
+    out = []
+    for t, r in service.due_open_tasks(ctx.db, ctx.today, soon_days=days):
+        if t.due_on < ctx.today or service.reminder_active(r):
+            continue  # po termínu hlídá tasks.overdue
+        when = "dnes" if t.due_on == ctx.today else "zítra" if (t.due_on - ctx.today).days == 1 else format_date_cz(t.due_on)
+        out.append(WatchAlert(
+            dedupe_key=f"task_unscheduled:{t.id}:{t.due_on.isoformat()}", area="tasks",
+            title=f"Úkol na {when} bez naplánovaného času: {t.title}",
+            message=f"Termín {format_date_cz(t.due_on)}, ale žádná připomínka. Naplánuj si čas, nebo termín posuň.",
+            severity="warning" if t.due_on == ctx.today else "info", notification_type="task_unscheduled",
+            source_type="personal_task", source_id=t.id, action_url=HREF.format(id=t.id), expires_at=None,
+        ))
+    return out
+
+
+UNSCHEDULED_RULE = WatchRule(
+    id="tasks.due_unscheduled", label="Termín úkolu bez naplánovaného času",
+    description="Osobní úkol má termín dnes nebo brzy, ale žádnou připomínku (naplánovaný čas).",
+    area="tasks", evaluate=unscheduled_alerts, severity="info", interval_minutes=60, cooldown_hours=24,
+    push=False, params={"days_ahead": 1},
+)
+
 # ---------- AI kontext (CURRENT STATE) ----------
 
 
@@ -163,6 +190,6 @@ INTEGRATIONS = ModuleIntegrations(
     entity_refs=(EntityRef("personal_task", HREF),),
     context=(ContextSection("tasks", KEYWORDS, order=45, build=context_tasks, name_hints=task_names,
                             weak_keywords=("ukol",)),),
-    watch_rules=(OVERDUE_RULE,),
+    watch_rules=(OVERDUE_RULE, UNSCHEDULED_RULE),
     routers=(router,),
 )

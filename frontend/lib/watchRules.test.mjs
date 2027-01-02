@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { editableParams, formatParam, intervalLabel, parseParam, plural, ruleStatus } from "./watchRules.ts";
+import { editableParams, formatParam, intervalLabel, PARAM_LABELS, parseParam, plural, ruleStatus } from "./watchRules.ts";
 
 const rule = (over = {}) => ({
   id: "school.deadline_collision", label: "Kolize termínů", description: "", area: "school", module: "school",
@@ -52,4 +52,13 @@ test("interval labels and plural", () => {
   assert.deepEqual([30, 60, 180, 1440, 2880].map(intervalLabel),
     ["každých 30 min", "každou hodinu", "každé 3 h", "jednou denně", "každé 2 dny"]);
   assert.deepEqual([1, 2, 4, 5, 0].map((n) => plural(n, "a", "b", "c")), ["a", "b", "b", "c", "c"]);
+});
+
+test("chytrá upozornění: parametry mají popisky a rozsahy", () => {
+  assert.equal(parseParam("days_ahead", "0"), 0);
+  assert.equal(parseParam("days_ahead", "15"), null);
+  assert.equal(parseParam("missed_days", "1"), null);
+  assert.equal(parseParam("missed_days", "3"), 3);
+  assert.equal(parseParam("lookback_days", "2,5"), null);
+  assert.equal(PARAM_LABELS.lookback_days.unit, "dní");
 });
