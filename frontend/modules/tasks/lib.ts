@@ -139,6 +139,70 @@ export function targetTaskId(raw: string | null): number | null {
   return id > 0 ? id : null;
 }
 
+// ---------- hromadné akce (MRK-268) ----------
+
+export type BulkAction = "complete" | "archive";
+export const BULK_MAX = 100; // stejný strop jako backend (service.BULK_MAX)
+
+export interface BulkResult {
+  ok: boolean;
+  action: BulkAction;
+  counts: { done: number; already: number; failed: number };
+  results: { id: number; result: "done" | "already" | "failed"; title: string | null; error?: string | null }[];
+}
+
+/** Ve kterém pohledu jde vybírat: archiv ne (tam jen obnova po jednom). */
+export const selectableView = (view: TaskView): boolean => view !== "archived";
+
+/** Hromadné dokončení dává smysl jen u otevřených úkolů. */
+export const bulkActionsFor = (view: TaskView): BulkAction[] =>
+  view === "archived" ? [] : view === "done" ? ["archive"] : ["complete", "archive"];
+
+/** Přepne výběr jednoho úkolu (nový Set – React stav). */
+export function toggleSelected(selected: ReadonlySet<number>, id: number): Set<number> {
+  const next = new Set(selected);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
+/** Vše / nic z aktuálního seznamu (víc než BULK_MAX nevybere). */
+export function toggleAll(selected: ReadonlySet<number>, tasks: Task[]): Set<number> {
+  const ids = tasks.slice(0, BULK_MAX).map((t) => t.id);
+  return ids.length && ids.every((id) => selected.has(id)) ? new Set() : new Set(ids);
+}
+
+/** Výběr omezený na úkoly, které v seznamu pořád jsou (po načtení, přepnutí pohledu…). */
+export function pruneSelected(selected: ReadonlySet<number>, tasks: Task[]): Set<number> {
+  const visible = new Set(tasks.map((t) => t.id));
+  return new Set([...selected].filter((id) => visible.has(id)));
+}
+
+/** Tělo POST /tasks/bulk – s verzí každého úkolu (stale check po položkách). */
+export function bulkBody(action: BulkAction, tasks: Task[], selected: ReadonlySet<number>) {
+  const items = tasks.filter((t) => selected.has(t.id)).map((t) => ({ id: t.id, expected_updated_at: t.version }));
+  if (!items.length) throw new Error("Vyber aspoň jeden úkol.");
+  if (items.length > BULK_MAX) throw new Error(`Najednou jde nejvýš ${BULK_MAX} úkolů.`);
+  return { action, items };
+}
+
+const czCount = (n: number, one: string, few: string, many: string) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
+
+/** Souhrn výsledku: „Dokončeno 3 úkoly · 1 už byl hotový · 2 se nepovedly“ + seznam chyb po úkolech. */
+export function bulkSummary(r: BulkResult): { tone: "success" | "warning"; text: string; failures: string[] } {
+  const verb = r.action === "complete" ? "Dokončeno" : "Archivováno";
+  const parts = [`${verb} ${czCount(r.counts.done, "úkol", "úkoly", "úkolů")}`];
+  if (r.counts.already) {
+    const [one, many] = r.action === "complete" ? ["hotový", "hotové"] : ["archivovaný", "archivované"];
+    parts.push(r.counts.already === 1 ? `1 už byl ${one}` : `${r.counts.already} už byly ${many}`);
+  }
+  if (r.counts.failed) parts.push(r.counts.failed === 1 ? "1 se nepovedl" : `${r.counts.failed} se nepovedly`);
+  const failures = r.results
+    .filter((x) => x.result === "failed")
+    .map((x) => `${x.title ?? `Úkol #${x.id}`}: ${x.error ?? "nepovedlo se"}`);
+  return { tone: r.counts.failed ? "warning" : "success", text: parts.join(" · "), failures };
+}
+
 export const SORT_OPTIONS: { value: TaskSort; label: string }[] = [
   { value: "due", label: "Podle termínu" },
   { value: "urgency", label: "Podle naléhavosti" },

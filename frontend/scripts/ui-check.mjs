@@ -1243,7 +1243,8 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
     const help = page.getByTestId("shortcuts-dialog");
     check(`zkratky ${label}: ? otevře přehled`, await eventually(() => help.isVisible(), 3000));
     check(`zkratky ${label}: přehled má navigaci na Úkoly`, (await help.innerText()).includes("Přejít: Úkoly"));
-    check(`zkratky ${label}: fokus v přehledu`, await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))));
+    // fokus přesouvá useModal až po vykreslení – na pomalém runneru až chvíli po viditelnosti dialogu
+    check(`zkratky ${label}: fokus v přehledu`, await eventually(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="shortcuts-dialog"]'))), 2000));
     await help.screenshot({ path: `${OUT}shortcuts-desktop.png` });
     await page.keyboard.press("Escape");
     check(`zkratky ${label}: Esc zavře`, await eventually(async () => (await help.count()) === 0, 2000));
@@ -5062,6 +5063,22 @@ for (const [width, label] of [[1366, "desktop"], [390, "mobil"]]) {
   }
 }
 
+// Sekce po issue (ui-check-sections/*.mjs): nové kontroly patří do vlastního souboru, ne na konec tohohle – dva PR se
+// pak nesrazí. Soubor exportuje `default async function (ui)`, sekce běží v pořadí názvů (README ve složce).
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("./ui-check-sections/", import.meta.url);
+  const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+  const ui = { browser, BASE, OUT, MOCK, check, eventually, open, fixture };
+  for (const name of readdirSync(dir).filter((n) => n.endsWith(".mjs")).sort()) {
+    try {
+      await (await import(new URL(name, dir))).default(ui);
+    } catch (e) {
+      check(`sekce ${name}: doběhla bez výjimky`, false, String(e?.stack || e));
+    }
+  }
+}
+
 // MRK-64 – Finance: import výpisu (upload → náhled → potvrzení → výsledek, neplatné řádky se souhlasem, zrušení,
 // už importováno, neznámý formát). Syntetické soubory z paměti; v DOM nikdy nic z obsahu souboru (CANARY).
 {
@@ -5462,6 +5479,48 @@ for (const width of [1366, 390]) {
   await ctx.close();
 }
 await fetch("http://127.0.0.1:8000/__mock/school/reset", { method: "POST" });
+
+// MRK-267: tisknutelný týdenní plán – bez rámu aplikace, jen GET, bez financí a poznámek, A4, prázdný týden
+{
+  const methods = [];
+  const { ctx, page, errors } = await open("/today/print?week=2026-10-05", {
+    width: 1366, height: 900, setup: (p) => p.on("request", (r) => { if (r.url().startsWith("http://127.0.0.1:8000/")) methods.push(r.method()); }),
+  });
+  const sheet = page.locator("[data-print-sheet]");
+  await page.getByTestId("print-footer").waitFor({ timeout: 5000 });
+  check("tisk týdne: bez navigace a Jarvise", (await page.locator("aside, [data-jarvis-lane]").count()) === 0);
+  check("tisk týdne: rozsah týdne česky", (await page.getByTestId("print-range").innerText()) === "5. 10. – 11. 10. 2026");
+  check("tisk týdne: 7 dní", (await sheet.locator("[data-print-day]").count()) === 7);
+  const text = await sheet.innerText();
+  check("tisk týdne: práce bez sazby, výdělku a popisu", text.includes("Klient XYZ") && !/Workshop|2437|375|Kč/.test(text), text.slice(0, 300));
+  check("tisk týdne: nedostupný zdroj označen", (await page.getByTestId("print-footer").innerText()).includes("Nedostupné"));
+  check("tisk týdne: jen čtení (GET)", methods.length > 0 && methods.every((m) => m === "GET" || m === "OPTIONS"), methods.join(","));
+  await page.emulateMedia({ media: "print" });
+  check("tisk týdne: lišta se netiskne", !(await page.locator("[data-print-toolbar]").isVisible()));
+  check("tisk týdne: bílé pozadí v tisku", (await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(255, 255, 255)");
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: false });
+  const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
+  check("tisk týdne: vejde se na 1 list A4", pages === 1, String(pages));
+  await page.emulateMedia({ media: "screen" });
+  await page.screenshot({ path: `${OUT}today-print-desktop.png`, fullPage: true });
+  check("tisk týdne: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page, errors } = await open("/today/print?week=2031-01-06", { width: 390, height: 844 });
+  await page.getByTestId("print-footer").waitFor({ timeout: 5000 });
+  check("tisk týdne mobil: prázdný týden", await page.getByTestId("print-empty").isVisible());
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check("tisk týdne mobil: bez vodorovného přetečení", overflow <= 1, String(overflow));
+  await page.screenshot({ path: `${OUT}today-print-mobile.png`, fullPage: true });
+  check("tisk týdne mobil: bez chyb JS", errors.length === 0, errors.join("; "));
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open("/today", { width: 1366, height: 900 });
+  check("Dnes: odkaz na tisk týdne", (await page.getByRole("link", { name: "Tisk týdne" }).getAttribute("href")) === "/today/print");
+  await ctx.close();
+}
 
 // MRK-264: Kalendář – mapa vytíženosti 14 dní (desktop + mobil): dlaždice, detail dne, termíny s odkazy, odhad zvlášť
 // Mock API Kalendář nemá → /calendar a jeho read endpointy se tu podstrčí jen pro tuto sekci.
