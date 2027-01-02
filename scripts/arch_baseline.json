@@ -18,7 +18,6 @@
     "backend/tools.py": 1290,
     "backend/weekly_review_service.py": 616,
     "backend/weekly_snapshot.py": 636,
-    "desktop/agent-core/src/agent.rs": 1023,
     "desktop/src-tauri/src/main.rs": 1429,
     "desktop/ui/mascot3d.js": 978,
     "frontend/app/goals/page.tsx": 778,
