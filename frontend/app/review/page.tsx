@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import WeeklyReviewView from "@/components/WeeklyReviewView";
+import { WeeklyStatsCard } from "@/components/WeeklyStatsCard";
 import {
   AccentLine,
   Button,
@@ -93,6 +94,9 @@ export default function WeeklyReviewPage() {
       />
 
       {message ? <ErrorState message={message} /> : null}
+
+      {/* statistiky týdne: hotová čísla z Hubu (vlastní dotaz – selhání nerozbije přehled) */}
+      <WeeklyStatsCard weekStart={selected} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16rem] lg:items-start">
         <Card aria-busy={review.loading || busy} className="min-w-0 overflow-hidden p-0 md:p-0">
