@@ -150,9 +150,11 @@ fn mood_view(
         } else {
             Mood::Idle
         };
+        // kouč: jediná bublina, která při soustředění projde – tiché připomenutí rušivé aplikace
+        let nudge = crate::coach::visible_notice(state, now_unix).map(|n| n.text.clone());
         return (
             mood,
-            None,
+            nudge,
             crate::focus::title(f.remaining_minutes(now_unix)),
         );
     }
