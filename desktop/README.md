@@ -227,7 +227,8 @@ pixely podle DPI toho monitoru (funguje i na monitoru vlevo / nad hlavním). Po 
 vyfotí monitor, ořízne ho na výřez (zbytek hned zahodí) a dál je to stejné jako snímek okna: OCR, automatické
 zakrytí, náhled, Odeslat. **Kontrolují se všechna okna, která výřez protíná** (i jen okrajem nebo zakrytá jiným
 oknem): zakázané okno, okno, o kterém nejde nic zjistit, nebo okno Jarvise (chat, nastavení…) výřez zablokuje –
-monitor se pak vůbec nevyfotí. Drak sám výřez neblokuje (na snímku je jen jeho obrázek).
+monitor se pak vůbec nevyfotí. Totéž platí, když Windows nevydá úplný seznam oken (chyba výčtu nebo hranic okna) –
+vynechané okno by mohlo být zakázané. Drak sám výřez neblokuje (na snímku je jen jeho obrázek).
 
 **Místní ochrana citlivého obsahu (MRK-210, Vision 4)** – běží jen na PC, nic z ní neodchází:
 
