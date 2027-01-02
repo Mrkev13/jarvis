@@ -221,12 +221,28 @@ function mount() {
     render();
     input.focus();
   });
+  // kouč soustředění: předvyplněná věta o bloku z menu draka – jen do políčka, odešle uživatel (Enter)
+  const takeDraft = async () => {
+    let text = null;
+    try {
+      text = await invoke("chat_draft");
+    } catch {
+      return;
+    }
+    if (typeof text !== "string" || !text) return;
+    if (!input.value.trim()) input.value = text;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
   // okno se při zavření jen schová; po znovuotevření načíst, co mezitím přibylo (třeba z Hubu)
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !state.waiting) load();
+    if (!document.hidden) takeDraft();
   });
+  tauri.event?.listen?.("chat-draft", () => takeDraft());
   load();
   input.focus();
+  takeDraft();
 }
 
 if (typeof document !== "undefined") mount();

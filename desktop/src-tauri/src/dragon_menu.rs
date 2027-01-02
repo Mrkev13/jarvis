@@ -7,7 +7,9 @@ use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{chat_window, lock, open_hub_now, roaming, show_window, timer_window, Shared};
+use crate::{
+    chat_window, focus_coach, lock, open_hub_now, roaming, show_window, timer_window, Shared,
+};
 
 /// Položky rychlého menu mají předponu, aby je nezpracoval i handler menu v liště.
 const POPUP: &str = "pop_";
@@ -27,6 +29,8 @@ pub enum Action {
     /// MRK-216: soustředění na tolik minut / ukončit
     Focus(u32),
     FocusEnd,
+    /// kouč soustředění: otevřít chat s předvyplněným zápisem bloku (odešle až uživatel)
+    FocusLog,
 }
 
 /// Id položky (z lišty nebo z rychlého menu) → akce draka.
@@ -41,6 +45,7 @@ pub fn parse(id: &str) -> Option<Action> {
         "dragon_chat" => Action::Chat,
         "dragon_timer" => Action::Timer,
         "dragon_focus_end" => Action::FocusEnd,
+        "dragon_focus_log" => Action::FocusLog,
         other => {
             let minutes: u32 = other.strip_prefix("dragon_focus_")?.parse().ok()?;
             if !agent_core::focus::DURATIONS.contains(&minutes) {
@@ -71,10 +76,11 @@ pub fn run(app: &AppHandle, action: Action) {
         }
         // MRK-216: drak si sedne na bidýlko (stranou) a ztichne; výlety a uhýbání hlídá `bubble_free`
         Action::Focus(minutes) => {
-            agent_core::focus::begin(&mut lock(&shared.state), minutes, now_unix());
+            focus_coach::begin(&shared, minutes);
             roaming::go_home(&shared, app);
         }
-        Action::FocusEnd => agent_core::focus::cancel(&mut lock(&shared.state)),
+        Action::FocusEnd => focus_coach::cancel(&shared),
+        Action::FocusLog => focus_coach::log_block(app, &shared),
     }
 }
 
@@ -105,6 +111,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         .focus
         .filter(|f| f.active(now_unix()))
         .map(|f| f.remaining_minutes(now_unix()));
+    let block = focus_coach::offer(shared);
     let id = |s: &str| format!("{POPUP}{s}");
     let home = MenuItem::with_id(
         app,
@@ -147,7 +154,7 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
         None::<&str>,
     )?;
     // MRK-216: soustředění – při běhu jen ukončení se zbývajícím časem
-    let focus_items: Vec<MenuItem<tauri::Wry>> = match focus {
+    let mut focus_items: Vec<MenuItem<tauri::Wry>> = match focus {
         Some(left) => vec![MenuItem::with_id(
             app,
             id("dragon_focus_end"),
@@ -168,6 +175,15 @@ pub fn popup(app: &AppHandle, shared: &Shared, w: &WebviewWindow) -> tauri::Resu
             })
             .collect::<tauri::Result<_>>()?,
     };
+    if let Some(b) = block {
+        focus_items.push(MenuItem::with_id(
+            app,
+            id("dragon_focus_log"),
+            agent_core::coach::menu_label(&b),
+            true,
+            None::<&str>,
+        )?);
+    }
     let sep = PredefinedMenuItem::separator(app)?;
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&chat, &timer, &sep];
     items.extend(
@@ -215,6 +231,7 @@ mod tests {
         assert_eq!(parse("pop_dragon_focus_25"), Some(Action::Focus(25)));
         assert_eq!(parse("dragon_focus_90"), Some(Action::Focus(90)));
         assert_eq!(parse("pop_dragon_focus_end"), Some(Action::FocusEnd));
+        assert_eq!(parse("pop_dragon_focus_log"), Some(Action::FocusLog));
         assert_eq!(parse("pop_dragon_focus_7"), None);
         assert_eq!(parse("pop_dragon_focus_x"), None);
     }

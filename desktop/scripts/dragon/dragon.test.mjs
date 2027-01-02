@@ -884,7 +884,7 @@ test("chat je napojený: okno v oprávněních, příkazy v agentovi, položka v
   const caps = JSON.parse(await read("../../src-tauri/capabilities/default.json"));
   assert.ok(caps.windows.includes("chat"));
   const main = await read("../../src-tauri/src/main.rs");
-  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject"]) {
+  for (const cmd of ["chat_load", "chat_new", "chat_send", "chat_confirm", "chat_reject", "chat_draft"]) {
     assert.match(main, new RegExp(`chat_window::${cmd},`), cmd);
   }
   assert.match(await read("../../src-tauri/src/dragon_menu.rs"), /"dragon_chat" => Action::Chat/);

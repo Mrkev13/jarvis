@@ -204,6 +204,20 @@ V okně → Nastavení jde automatické aktualizace vypnout nebo je zkontrolovat
 - Po uplynutí doby drak jednou nenápadně řekne, že je konec. Ruční ukončení je bez bubliny.
 - Stav drží jen paměť agenta: restart Jarvise soustředění ukončí. Logika je v `agent-core/src/focus.rs` s testy.
 
+**Drak jako kouč soustředění** (`agent-core/src/coach.rs`):
+
+- Během soustředění se agent každou sekundu podívá, který **proces** je v popředí (jen název exe, žádný titulek ani
+  obsah; nikam se neposílá). Rušivé aplikace jsou pevný seznam: herní launchery a hry (Steam, Epic, Battle.net,
+  Wargaming, World of Tanks/Warcraft, LoL, Valorant, Minecraft, Roblox), Discord, TikTok, Netflix. Prohlížeč se
+  nesoudí.
+- Když rušivá aplikace drží popředí déle než 45 s, drak tiše (bez zvuku) řekne „Soustředění ještě N min – X počká.“
+  Nejvýš 3× za blok a ne častěji než po 10 minutách. Je to jediná bublina, která při soustředění projde.
+- Po konci bloku (uplynul, nebo jsi ho ukončil po aspoň 10 min) nabídne rychlé menu do 3 hodin položku
+  **Zapsat blok do Hubu (N min)…**. Otevře chat u draka s předvyplněnou větou („Zapiš do Hubu můj blok soustředění:
+  dnes 14:05–14:30, 25 min… Šlo o: “). Nic se neodešle samo: doplníš, o co šlo (práce, učení…), a odešleš. Jarvis
+  pak navrhne běžnou akci a zápis proběhne až po **Potvrdit** (pending action, audit, undo). Agent sám do Hubu
+  nic nezapisuje.
+
 ## Napájení
 
 - **Vypnout**, **uspat** a **zamknout** běží přes časovač v aplikaci (0 s až 4 h).
