@@ -59,6 +59,7 @@ other contribution). Errors are JSON `{ok: false, error, message}`: `invalid_for
 | fitness | workouts, workout_sets, rehab_sessions, rehab_entries (`performed_on`) |
 | calendar | events (`starts_at`) |
 | life_admin | subscriptions (–), documents (–) |
+| learning | learning_items (–), learning_milestones (–), learning_time (`day`) |
 | finance (PIN) | transactions (`booked_on`, voided rows included with `voided_at`), finance_goals (`created_at`) |
 
 A new module adds `exports=(ExportDataset(…),)` to its `ModuleIntegrations` ([module-framework.md](module-framework.md)).

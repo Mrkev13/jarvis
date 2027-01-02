@@ -1006,6 +1006,7 @@ from modules.calendar.models import CalendarSource, CalendarEvent, CalendarGoogl
 from integration_models import IntegrationSyncState  # noqa: E402  (MRK-247)
 from delivery_models import DeliveryEvent  # noqa: E402  (MRK-248)
 from modules.quizzes.models import QuizAttempt, QuizAttemptItem, QuizQuestion  # noqa: E402  (MRK-239)
+from modules.learning.models import LearningItem, LearningMilestone, LearningTimeEntry  # noqa: E402  (MRK-253)
 from modules.school.models import SchoolAttendance, StudyCourse, StudyMaterial  # noqa: E402
 from modules.fitness.models import Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry  # noqa: E402
 from modules.wow.models import WowCharacter, WowCollectionSnapshot, WowWish  # noqa: E402  (MRK-127, MRK-128)
@@ -1019,7 +1020,7 @@ install_legacy_compat(FinanceTransaction)
 
 MODULE_MODELS = (Habit, HabitEntry, CalendarSource, CalendarEvent, StudyCourse, StudyMaterial, SchoolAttendance, Exercise, WorkoutSession, WorkoutSet, RehabExercise, RehabSession, RehabEntry,
                  FinanceAccount, FinanceCategory, FinanceImport, FinanceImportIssue, FinanceRule, FinanceTransactionRevision, WowCharacter,
-                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState)
+                 WowCollectionSnapshot, WowWish, Device, DevicePairingCode, DeviceCommand, DeviceAppSession, LifeSubscription, LifeDocument, IntegrationSyncState, PersonalTask, DeliveryEvent, FlashcardDeck, Flashcard, FlashcardReview, QuizQuestion, QuizAttempt, QuizAttemptItem, CalendarGoogleLink, CalendarGoogleSyncState, LearningItem, LearningMilestone, LearningTimeEntry)
 
 
 class DomainEvent(Base):
