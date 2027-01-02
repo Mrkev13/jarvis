@@ -46,6 +46,9 @@ export interface TasksPayload {
   tasks: Task[];
 }
 
+export const TASK_VIEWS: readonly TaskView[] = ["today", "upcoming", "done", "archived"];
+export const DEFAULT_TASK_VIEW: TaskView = "today";
+
 export const VIEW_OPTIONS: { value: TaskView; label: string; empty: string }[] = [
   { value: "today", label: "Dnes", empty: "Na dnes nic – úkoly bez termínu a po termínu se ukážou tady." },
   { value: "upcoming", label: "Nadcházející", empty: "Žádné úkoly s budoucím termínem." },
